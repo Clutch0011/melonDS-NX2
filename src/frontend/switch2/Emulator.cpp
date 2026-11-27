@@ -1,0 +1,1300 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#include "Emulator.h"
+
+#include <algorithm>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <vector>
+
+#include <switch.h>
+
+#include "ARCodeFile.h"
+#include "Args.h"
+#include "DSi.h"
+#include "DSi_NAND.h"
+#include "FreeBIOS.h"
+#include "GPU_Soft.h"
+#ifdef OGLRENDERER_ENABLED
+#include "GPU_OpenGL.h"
+#endif
+#include "NDS.h"
+#include "NDSCart.h"
+#include "RTC.h"
+#include "SPI_Firmware.h"
+#include "Savestate.h"
+#include "frontend/mic_blow.h"
+
+#ifdef JIT_ENABLED
+#include "ARMJIT_Global.h"
+#endif
+
+#include "Lang.h"
+#include "SaveManager.h"
+#include "Util.h"
+
+using namespace melonDS;
+using melonDS::Platform::Log;
+using melonDS::Platform::LogLevel;
+
+namespace Switch2
+{
+
+// The core's software renderer, timing its scanline drawing on the emulation
+// thread for the frame statistics. DrawScanline also waits for the 3D render
+// thread (SoftRenderer3D::GetLine); those waits are taken out, since they
+// are counted as waits for the 3D thread.
+class TimedSoftRenderer : public SoftRenderer
+{
+public:
+    explicit TimedSoftRenderer(melonDS::NDS& nds) : SoftRenderer(nds) {}
+
+    void DrawScanline(u32 line) override
+    {
+        const u64 waitBefore = MainThreadWaitTicks();
+        const u64 start = armGetSystemTick();
+        SoftRenderer::DrawScanline(line);
+        DrawTicks += armGetSystemTick() - start;
+        WaitTicks += MainThreadWaitTicks() - waitBefore;
+    }
+
+    void DrawSprites(u32 line) override
+    {
+        const u64 start = armGetSystemTick();
+        SoftRenderer::DrawSprites(line);
+        DrawTicks += armGetSystemTick() - start;
+    }
+
+    u64 TakeDrawTicks()
+    {
+        const u64 ticks = DrawTicks > WaitTicks ? DrawTicks - WaitTicks : 0;
+        DrawTicks = WaitTicks = 0;
+        return ticks;
+    }
+
+private:
+    u64 DrawTicks = 0;
+    u64 WaitTicks = 0;
+};
+
+#ifdef OGLRENDERER_ENABLED
+// The core's OpenGL renderer (the classic one; the compute shader 3D
+// renderer is left out), timing its work on the emulation thread for the
+// frame statistics (RendererStats).
+//
+// Early flush (not in upstream): glFlush after the final pass (VBlank, line
+// 192) and after the 3D start (line 215). Zink submits a frame's GL work only
+// at a flush, which otherwise is the swap: with the one-frame queue the GPU
+// then starts only after the whole frame is emulated, and emulation + GPU
+// work must fit one refresh. Flushing early lets the GPU draw while the rest
+// of the frame (the game's VBlank work) is emulated: 54 -> 60 fps in Log 30,
+// 7 us per flush on this thread. See SWITCH2-UPSTREAM.md.
+class TimedGLRenderer : public GLRenderer
+{
+public:
+    explicit TimedGLRenderer(melonDS::NDS& nds) : GLRenderer(nds, false) {}
+
+    void DrawScanline(u32 line) override
+    {
+        const u64 start = armGetSystemTick();
+        GLRenderer::DrawScanline(line);
+        Add(Stats.Ticks2D, start);
+    }
+
+    void DrawSprites(u32 line) override
+    {
+        const u64 start = armGetSystemTick();
+        GLRenderer::DrawSprites(line);
+        Add(Stats.Ticks2D, start);
+    }
+
+    void VBlank() override
+    {
+        const u64 start = armGetSystemTick();
+        GLRenderer::VBlank();
+        Add(Stats.TicksScreen, start);
+        Stats.Frames++;
+        ScreenDoneTick = Flush();
+    }
+
+    void Start3DRendering() override
+    {
+        const u64 start = armGetSystemTick();
+        GLRenderer::Start3DRendering();
+        Add(Stats.Ticks3D, start);
+        Start3DDoneTick = Flush();
+    }
+
+    void Finish3DRendering() override
+    {
+        const u64 start = armGetSystemTick();
+        GLRenderer::Finish3DRendering();
+        Add(Stats.Ticks3D, start);
+    }
+
+    void Restart3DRendering() override
+    {
+        const u64 start = armGetSystemTick();
+        GLRenderer::Restart3DRendering();
+        Add(Stats.Ticks3D, start);
+    }
+
+    void SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete) override
+    {
+        const u64 t0 = armGetSystemTick();
+        GLRenderer::SyncVRAMCapture(bank, start, len, complete);
+        const u64 ticks = armGetSystemTick() - t0;
+        Stats.TicksCapture += ticks;
+        Stats.CaptureMaxTicks = std::max(Stats.CaptureMaxTicks, ticks);
+        Stats.CaptureSyncs++;
+        FrameTicks += ticks;
+    }
+
+    // Right after RunFrame: also counts the time left after the final pass
+    // and the 3D start (with fast-forward, of the last frame only).
+    u64 TakeFrameTicks()
+    {
+        const u64 now = armGetSystemTick();
+        if (ScreenDoneTick)
+        {
+            Stats.LeadFrames++;
+            Stats.LeadScreenTicks += now - ScreenDoneTick;
+            if (Start3DDoneTick > ScreenDoneTick)
+                Stats.Lead3DTicks += now - Start3DDoneTick;
+        }
+        ScreenDoneTick = Start3DDoneTick = 0;
+
+        const u64 ticks = FrameTicks;
+        FrameTicks = 0;
+        return ticks;
+    }
+
+    RendererStats TakeStats()
+    {
+        RendererStats s = Stats;
+        s.GL = true;
+        Stats = RendererStats();
+        return s;
+    }
+
+private:
+    // The early flush: hands the queued work to the GPU. With Mesa's GL
+    // thread, glFlush only queues the flush for it (7 us here, Log 30).
+    // Returns the tick after it.
+    u64 Flush()
+    {
+        const u64 start = armGetSystemTick();
+        glFlush();
+        Add(Stats.TicksFlush, start);
+        Stats.Flushes++;
+        return armGetSystemTick();
+    }
+
+    void Add(u64& to, u64 start)
+    {
+        const u64 ticks = armGetSystemTick() - start;
+        to += ticks;
+        FrameTicks += ticks;
+    }
+
+    RendererStats Stats;
+    u64 FrameTicks = 0;      // all of it, since TakeFrameTicks
+    u64 ScreenDoneTick = 0;  // after this frame's final pass (and its flush), 0 before
+    u64 Start3DDoneTick = 0; // after this frame's 3D start (and its flush), 0 before
+};
+#else
+class TimedGLRenderer {};
+#endif
+
+const char* RendererKindName(RendererKind kind)
+{
+    switch (kind)
+    {
+    case RendererKind::OpenGL: return "OpenGL";
+    default: return "software";
+    }
+}
+
+// Larger files are not DS ROMs (the biggest retail cartridge is 512 MiB).
+constexpr long kMaxROMSize = 512 * 1024 * 1024;
+
+static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, u32& length)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+
+    if (size <= 0 || size > kMaxROMSize)
+    {
+        fclose(f);
+        return false;
+    }
+
+    data = std::make_unique<u8[]>(size);
+    bool ok = fread(data.get(), size, 1, f) == 1;
+    fclose(f);
+
+    length = (u32)size;
+    return ok;
+}
+
+// BIOS, firmware and NAND files in the data directory, with the Qt
+// frontend's default names.
+static const char* kBios9 = "bios9.bin";
+static const char* kBios7 = "bios7.bin";
+static const char* kFirmware = "firmware.bin";
+static const char* kDSiBios9 = "dsibios9.bin";
+static const char* kDSiBios7 = "dsibios7.bin";
+static const char* kDSiFirmware = "dsifirmware.bin";
+static const char* kDSiNand = "dsinand.bin";
+
+static long FileSizeOf(const std::string& path)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return -1;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fclose(f);
+    return size;
+}
+
+static bool IsFirmwareSize(long size)
+{
+    return size == 0x20000 || size == 0x40000 || size == 0x80000;
+}
+
+BiosStatus Emulator::CheckBios()
+{
+    BiosStatus st;
+    st.DSBios = FileSizeOf(DataPath(kBios9)) == (long)ARM9BIOSSize &&
+                FileSizeOf(DataPath(kBios7)) == (long)ARM7BIOSSize;
+
+    const long fw = FileSizeOf(DataPath(kFirmware));
+    if (IsFirmwareSize(fw))
+    {
+        st.FirmwareSize = (u32)fw;
+        // The console type is byte 0x1D of the header.
+        if (FILE* f = fopen(DataPath(kFirmware).c_str(), "rb"))
+        {
+            if (fseek(f, 0x1D, SEEK_SET) == 0 && fread(&st.FirmwareConsole, 1, 1, f) != 1)
+                st.FirmwareConsole = 0;
+            fclose(f);
+        }
+        st.FirmwareBootable = fw != 0x20000;
+    }
+
+    st.DSiBios = FileSizeOf(DataPath(kDSiBios9)) == (long)DSiBIOSSize &&
+                 FileSizeOf(DataPath(kDSiBios7)) == (long)DSiBIOSSize;
+    st.DSiFirmware = FileSizeOf(DataPath(kDSiFirmware)) == 0x20000;
+    st.DSiNand = FileSizeOf(DataPath(kDSiNand)) > 0;
+    return st;
+}
+
+std::string BiosStatus::Missing(bool dsi) const
+{
+    std::string m;
+    auto add = [&](const char* what) { m += (m.empty() ? "" : ", "); m += what; };
+    if (dsi)
+    {
+        if (!DSiBios)
+            add(T("dsibios9.bin and dsibios7.bin (64 KB each)"));
+        if (!DSiFirmware)
+            add("dsifirmware.bin (128 KB)");
+        if (!DSiNand)
+            add("dsinand.bin");
+    }
+    else
+    {
+        if (!DSBios)
+            add(T("bios9.bin (4 KB) and bios7.bin (16 KB)"));
+        if (!FirmwareSize)
+            add("firmware.bin");
+        else if (!FirmwareBootable)
+            add(T("a bootable firmware.bin (this one is 128 KB, from a DSi or 3DS)"));
+    }
+    return m;
+}
+
+const char* BiosStatus::ConsoleName(u8 type)
+{
+    switch (type)
+    {
+    case Firmware::FirmwareConsoleType::DS: return "DS";
+    case Firmware::FirmwareConsoleType::DSLite: return "DS Lite";
+    case Firmware::FirmwareConsoleType::DSi: return "DSi";
+    case Firmware::FirmwareConsoleType::iQueDS: return "iQue DS";
+    case Firmware::FirmwareConsoleType::iQueDSLite: return "iQue DS Lite";
+    default: return nullptr;
+    }
+}
+
+// The DS BIOS and firmware from the data directory when they are all there
+// with the right sizes; otherwise the console keeps FreeBIOS and a
+// generated firmware, which boot games directly.
+static bool LoadDSBios(NDSArgs& args, const BiosStatus& st)
+{
+    std::unique_ptr<u8[]> bios9, bios7, firmware;
+    u32 len9 = 0, len7 = 0, lenfw = 0;
+    if (!st.DSExternal() ||
+        !ReadWholeFile(DataPath(kBios9), bios9, len9) || len9 != ARM9BIOSSize ||
+        !ReadWholeFile(DataPath(kBios7), bios7, len7) || len7 != ARM7BIOSSize ||
+        !ReadWholeFile(DataPath(kFirmware), firmware, lenfw) || !IsFirmwareSize(lenfw))
+        return false;
+
+    args.ARM9BIOS = std::make_unique<ARM9BIOSImage>();
+    memcpy(args.ARM9BIOS->data(), bios9.get(), ARM9BIOSSize);
+    args.ARM7BIOS = std::make_unique<ARM7BIOSImage>();
+    memcpy(args.ARM7BIOS->data(), bios7.get(), ARM7BIOSSize);
+    args.Firmware = Firmware(firmware.get(), lenfw);
+    return true;
+}
+
+static std::unique_ptr<DSiBIOSImage> LoadDSiBiosFile(const char* name)
+{
+    std::unique_ptr<u8[]> data;
+    u32 len = 0;
+    if (!ReadWholeFile(DataPath(name), data, len) || len != DSiBIOSSize)
+        return nullptr;
+    auto bios = std::make_unique<DSiBIOSImage>();
+    memcpy(bios->data(), data.get(), DSiBIOSSize);
+    return bios;
+}
+
+// A local date and time, and its count of seconds since 1970-01-01 in the
+// same (local) time scale: H. Hinnant's days_from_civil / civil_from_days.
+namespace
+{
+struct DateTime
+{
+    int Year, Month, Day, Hour, Minute, Second;
+};
+}
+
+static s64 DaysFromCivil(int y, int m, int d)
+{
+    y -= m <= 2;
+    const s64 era = (y >= 0 ? y : y - 399) / 400;
+    const s64 yoe = y - era * 400;                                 // [0, 399]
+    const s64 doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1; // [0, 365]
+    const s64 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;         // [0, 146096]
+    return era * 146097 + doe - 719468;
+}
+
+static s64 ToSeconds(const DateTime& t)
+{
+    return DaysFromCivil(t.Year, t.Month, t.Day) * 86400 + t.Hour * 3600 + t.Minute * 60 + t.Second;
+}
+
+static DateTime FromSeconds(s64 seconds)
+{
+    s64 days = seconds / 86400;
+    s64 rest = seconds % 86400;
+    if (rest < 0)
+    {
+        rest += 86400;
+        days--;
+    }
+
+    const s64 z = days + 719468;
+    const s64 era = (z >= 0 ? z : z - 146096) / 146097;
+    const s64 doe = z - era * 146097;
+    const s64 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const s64 doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const s64 mp = (5 * doy + 2) / 153;
+
+    DateTime t;
+    t.Day = (int)(doy - (153 * mp + 2) / 5 + 1);
+    t.Month = (int)(mp < 10 ? mp + 3 : mp - 9);
+    t.Year = (int)(yoe + era * 400 + (t.Month <= 2));
+    t.Hour = (int)(rest / 3600);
+    t.Minute = (int)(rest / 60 % 60);
+    t.Second = (int)(rest % 60);
+    return t;
+}
+
+Emulator::Emulator() = default;
+
+Emulator::~Emulator()
+{
+    Unload();
+}
+
+bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
+                             std::unique_ptr<NDSCart::CartCommon> cart, std::string& err)
+{
+    const BiosStatus st = CheckBios();
+
+    NDSArgs args;
+    const bool dsExternal = LoadDSBios(args, st);
+#ifdef JIT_ENABLED
+    // Fast memory needs memory faults, which kaiHEN does not deliver.
+    if (options.JIT)
+        args.JIT = JITArgs{.MaxBlockSize = (unsigned)std::clamp(options.JITBlockSize, 1, 32),
+                           .LiteralOptimizations = options.JITLiteral,
+                           .BranchOptimizations = options.JITBranch,
+                           .FastMemory = false};
+    else
+        args.JIT = std::nullopt;
+#else
+    args.JIT = std::nullopt;
+#endif
+    args.OutputSampleRate = audioSampleRate;
+
+    std::string what;
+    if (options.DSi)
+    {
+        // The DSi BIOS and firmware from files when both are there,
+        // otherwise FreeBIOS and a generated DSi firmware. The NAND needs
+        // the real ARM7 BIOS (its keys), and is optional for direct boot.
+        std::unique_ptr<DSiBIOSImage> bios9i, bios7i;
+        bool dsiExternal = false;
+        if (st.DSiExternal())
+        {
+            bios9i = LoadDSiBiosFile(kDSiBios9);
+            bios7i = LoadDSiBiosFile(kDSiBios7);
+            std::unique_ptr<u8[]> fw;
+            u32 fwlen = 0;
+            if (bios9i && bios7i && ReadWholeFile(DataPath(kDSiFirmware), fw, fwlen) && fwlen == 0x20000)
+            {
+                args.Firmware = Firmware(fw.get(), fwlen);
+                dsiExternal = true;
+            }
+        }
+        if (!dsiExternal)
+        {
+            bios9i = std::make_unique<DSiBIOSImage>(FreeBIOSGetTwlArm9());
+            bios7i = std::make_unique<DSiBIOSImage>(FreeBIOSGetTwlArm7());
+            args.Firmware = Firmware(1);
+        }
+
+        std::optional<DSi_NAND::NANDImage> nand;
+        if (dsiExternal && st.DSiNand)
+        {
+            if (Platform::FileHandle* file = Platform::OpenLocalFile(kDSiNand, Platform::FileMode::ReadWriteExisting))
+            {
+                DSi_NAND::NANDImage image(file, &(*bios7i)[0x8308]);
+                if (image)
+                    nand = std::move(image);
+                else
+                    Log(LogLevel::Warn, "dsinand.bin could not be read with these DSi BIOS files\n");
+            }
+        }
+
+        if (!nand && (!options.DirectBoot || !cart))
+        {
+            err = TF("The DSi menu needs %s in %s", st.Missing(true).c_str(), kDataDir);
+            if (st.Missing(true).empty())
+                err = T("dsinand.bin could not be opened");
+            return false;
+        }
+
+        what = std::string("DSi, ") + (dsiExternal ? "DSi BIOS and firmware from files" : "FreeBIOS") +
+               (nand ? ", NAND" : ", no NAND");
+        DSiArgs dsiArgs {
+            std::move(args),
+            std::move(bios9i),
+            std::move(bios7i),
+            std::move(nand),
+            std::nullopt, // no SD card
+            false,        // DSP: low-level emulation
+        };
+        NDS = std::make_unique<DSi>(std::move(dsiArgs), this);
+    }
+    else
+    {
+        what = dsExternal ? "DS, BIOS and firmware from files" : "DS, FreeBIOS and a generated firmware";
+        NDS = std::make_unique<melonDS::NDS>(std::move(args), this);
+    }
+    Log(LogLevel::Info, "Console: %s, JIT %s, at %p\n", what.c_str(),
+        options.JIT && JITAvailable() ? "on" : "off", (void*)NDS.get());
+
+    UseJIT = options.JIT && JITAvailable();
+    ConsoleDSi = options.DSi;
+
+    LoadRTC(); // NDS::Reset leaves the RTC's registers alone
+    // The sound is resampled so that 60 frames make one second of it. The
+    // audio clock paces the emulator (Audio::Pace), so it then runs at
+    // 60 fps, 0.3% faster than a DS, and each frame stays on the 60 Hz screen
+    // for exactly one refresh. Kept across resets (SPU::InitOutput).
+    NDS->SPU.SetOutputSkew(kBaseOutputSkew);
+    CreateRenderer(options);
+
+    // Same order as the Qt frontend: reset, insert the cart, reset again.
+    NDS->Reset();
+    if (cart)
+    {
+        NDS->SetNDSCart(std::move(cart));
+        NDS->Reset();
+    }
+    return true;
+}
+
+void Emulator::CreateRenderer(const BootOptions& options)
+{
+    TimedRenderer = nullptr;
+    TimedGL = nullptr;
+    RendererInUse = RendererKind::Software;
+    RendererScale = 1;
+    RendererMessage.clear();
+
+#ifdef OGLRENDERER_ENABLED
+    const RendererKind want = options.Renderer;
+    if (want != RendererKind::Software)
+    {
+        const int scale = std::clamp(options.RenderScale, 1, 4);
+        const u64 t0 = armGetSystemTick();
+        auto renderer = std::make_unique<TimedGLRenderer>(*NDS);
+        TimedGLRenderer* gl = renderer.get();
+        NDS->SetRenderer(std::move(renderer));
+        // GPU::SetRenderer falls back to a software renderer of its own when
+        // Init() fails (its shaders do not compile, for one).
+        if (&NDS->GetRenderer() == gl)
+        {
+            RendererSettings settings {
+                .ScaleFactor = scale,
+                .Threaded = false,
+                .HiresCoordinates = false, // compute renderer only
+                .BetterPolygons = options.BetterPolygons,
+            };
+            NDS->GetRenderer().SetRenderSettings(settings);
+            TimedGL = gl;
+            RendererInUse = want;
+            RendererScale = scale;
+            Log(LogLevel::Info, "renderer: %s %dx%s, started in %.1f ms\n", RendererKindName(want), scale,
+                options.BetterPolygons ? ", improved polygon splitting" : "",
+                armTicksToNs(armGetSystemTick() - t0) / 1e6);
+            return;
+        }
+        Log(LogLevel::Error, "renderer: %s could not start; software instead\n", RendererKindName(want));
+        RendererMessage = TF("The %s renderer could not start: software instead", RendererKindName(want));
+    }
+#else
+    if (options.Renderer != RendererKind::Software)
+    {
+        Log(LogLevel::Warn, "renderer: this build has no OpenGL renderer\n");
+        RendererMessage = T("This build has no OpenGL renderer: software instead");
+    }
+#endif
+
+    auto renderer = std::make_unique<TimedSoftRenderer>(*NDS);
+    TimedSoftRenderer* timed = renderer.get();
+    NDS->SetRenderer(std::move(renderer));
+    TimedRenderer = (&NDS->GetRenderer() == timed) ? timed : nullptr;
+
+    RendererSettings settings {
+        .ScaleFactor = 1,
+        .Threaded = true,
+        .HiresCoordinates = false,
+        .BetterPolygons = false,
+    };
+    NDS->GetRenderer().SetRenderSettings(settings);
+    Log(LogLevel::Info, "renderer: software, threaded 3D\n");
+}
+
+std::string Emulator::RendererLabel() const
+{
+    switch (RendererInUse)
+    {
+    case RendererKind::OpenGL: return "opengl " + std::to_string(RendererScale) + "x";
+    default: return "software";
+    }
+}
+
+RendererStats Emulator::TakeRendererStats()
+{
+#ifdef OGLRENDERER_ENABLED
+    if (TimedGL)
+        return TimedGL->TakeStats();
+#endif
+    return RendererStats();
+}
+
+bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err)
+{
+    Unload();
+
+    std::unique_ptr<u8[]> romData;
+    u32 romLength = 0;
+    if (!ReadWholeFile(path, romData, romLength))
+    {
+        err = TF("Could not read %s", FileNameOf(path).c_str());
+        return false;
+    }
+
+    std::string savePath = SavePathForROM(path);
+    std::unique_ptr<u8[]> saveData;
+    u32 saveLength = 0;
+    if (ReadWholeFile(savePath, saveData, saveLength))
+        Log(LogLevel::Info, "Loaded save %s (%u bytes)\n", savePath.c_str(), saveLength);
+
+    NDSCart::NDSCartArgs cartArgs {
+        .SDCard = std::nullopt,
+        .SRAM = std::move(saveData),
+        .SRAMLength = saveLength,
+    };
+
+    auto cart = NDSCart::ParseROM(std::move(romData), romLength, this, std::move(cartArgs));
+    if (!cart)
+    {
+        err = TF("%s is not a DS ROM", FileNameOf(path).c_str());
+        return false;
+    }
+
+    const NDSHeader& header = cart->GetHeader();
+    Log(LogLevel::Info, "ROM: \"%.12s\" (%.4s), %u bytes, %s, save %u bytes\n",
+        header.GameTitle, header.GameCode, romLength,
+        header.IsDSiWare() ? "DSiWare" : (header.IsDSi() ? "DSi-enhanced" : "DS"), saveLength);
+    if (header.IsDSiWare() && !options.DSi)
+    {
+        err = TF("%s is DSiWare: set Console to DSi in Settings > Emulation", FileNameOf(path).c_str());
+        return false;
+    }
+
+    // Without the files for the firmware's menu, the game starts directly
+    // (the settings screen says so).
+    BootOptions o = options;
+    if (!CheckBios().CanBootFirmware(o.DSi))
+        o.DirectBoot = true;
+    if (!CreateConsole(audioSampleRate, o, std::move(cart), err))
+        return false;
+
+    // Without a bootable firmware the console must start the game itself.
+    const bool direct = o.DirectBoot || NDS->NeedsDirectBoot();
+    if (direct)
+        NDS->SetupDirectBoot(FileNameOf(path));
+    Log(LogLevel::Info, "Boot: %s\n", direct ? "directly" : "through the firmware");
+    RomPath = path;
+    DirectBooted = direct;
+    LoadCheatFile();
+    InitHostClock();
+    SyncRTC(true);
+    NDS->Start();
+
+    // Created last, as in the Qt frontend. The game has not run yet, so any
+    // save write the core reports during setup only repeats the loaded file.
+    Save = std::make_unique<SaveManager>(savePath);
+    Stopped = false;
+
+    Log(LogLevel::Info, "Started %s\n", path.c_str());
+    return true;
+}
+
+bool Emulator::BootFirmware(double audioSampleRate, const BootOptions& options, std::string& err)
+{
+    Unload();
+
+    const BiosStatus st = CheckBios();
+    if (!st.CanBootFirmware(options.DSi))
+    {
+        err = TF("Booting the firmware needs %s in %s", st.Missing(options.DSi).c_str(), kDataDir);
+        return false;
+    }
+
+    BootOptions o = options;
+    o.DirectBoot = false;
+    if (!CreateConsole(audioSampleRate, o, nullptr, err))
+        return false;
+    if (NDS->NeedsDirectBoot())
+    {
+        err = T("This firmware cannot boot");
+        NDS.reset();
+        TimedRenderer = nullptr;
+        TimedGL = nullptr;
+        return false;
+    }
+
+    RomPath.clear();
+    DirectBooted = false;
+    InitHostClock();
+    SyncRTC(true);
+    NDS->Start();
+    Stopped = false;
+    Log(LogLevel::Info, "Started the %s firmware\n", options.DSi ? "DSi" : "DS");
+    return true;
+}
+
+void Emulator::Unload()
+{
+    if (!NDS)
+        return;
+
+    NDS->Stop();
+    {
+        // The display-capture blocks the console leaves marked: before the
+        // fix in GPU.h, a new console placed in this memory crashed in its
+        // constructor when one was marked and not yet read back.
+        int marked = 0;
+        for (u32 b = 0; b < 16; b++)
+            if (NDS->GPU.GetCaptureBlock_LCDC(b << 15) >= 0)
+                marked++;
+        Log(LogLevel::Info, "console: stopping %p, %d of 16 display-capture blocks marked\n", (void*)NDS.get(),
+            marked);
+    }
+    SaveRTC();
+    QuickState.reset();
+    UndoState.reset();
+    CheatFile.reset();
+    CheatFilePath.clear();
+    RomPath.clear();
+    TimedRenderer = nullptr;
+    TimedGL = nullptr;
+    NDS.reset();
+    // After the console, so that nothing it reports while shutting down is
+    // lost; SaveManager's destructor writes whatever is still pending.
+    Save.reset();
+}
+
+u64 Emulator::TakeRender2DTicks()
+{
+#ifdef OGLRENDERER_ENABLED
+    if (TimedGL)
+        return TimedGL->TakeFrameTicks();
+#endif
+    return TimedRenderer ? TimedRenderer->TakeDrawTicks() : 0;
+}
+
+void Emulator::SetInput(u32 keyMask, bool touching, int touchX, int touchY)
+{
+    if (!NDS)
+        return;
+
+    NDS->SetKeyMask(keyMask);
+    if (touching)
+        NDS->TouchScreen(touchX, touchY);
+    else
+        NDS->ReleaseScreen();
+}
+
+void Emulator::RunFrame()
+{
+    if (NDS && !Stopped)
+    {
+        SyncRTC(false);
+        NDS->RunFrame();
+    }
+}
+
+void Emulator::CheckSaveFlush()
+{
+    // The time this takes (copying a changed save for the writer thread, or
+    // waiting while it writes the file) is "save" in the frame statistics.
+    if (Save)
+        Save->CheckFlush();
+}
+
+void Emulator::OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength)
+{
+    if (Save)
+        Save->RequestFlush(data, length, writeOffset, writeLength);
+}
+
+bool Emulator::QuickSave()
+{
+    if (!NDS)
+        return false;
+    const u64 start = TimeUS();
+    auto state = std::make_unique<Savestate>();
+    if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
+    {
+        Log(LogLevel::Error, "quick save failed\n");
+        return false;
+    }
+    state->Finish();
+    QuickState = std::move(state);
+    Log(LogLevel::Info, "quick save: %u KB in %.1f ms\n", QuickState->Length() / 1024, (TimeUS() - start) / 1000.0);
+    return true;
+}
+
+bool Emulator::QuickLoad()
+{
+    if (!NDS || !QuickState)
+        return false;
+    return LoadStateBuffer(QuickState->Buffer(), QuickState->Length(), "quick load");
+}
+
+bool Emulator::LoadStateBuffer(void* data, u32 length, const char* what)
+{
+    const u64 start = TimeUS();
+
+    // The state to go back to (Undo load, or a state that does not load).
+    auto backup = std::make_unique<Savestate>();
+    if (backup->Error || !NDS->DoSavestate(backup.get()) || backup->Error)
+    {
+        Log(LogLevel::Error, "%s: cannot keep the current state; not loaded\n", what);
+        return false;
+    }
+    backup->Finish();
+    const u64 backedUp = TimeUS();
+
+    Savestate state(data, length, false);
+    if (state.Error || !NDS->DoSavestate(&state) || state.Error)
+    {
+        // The console may be half loaded: put the kept state back.
+        Savestate undo(backup->Buffer(), backup->Length(), false);
+        const bool restored = !undo.Error && NDS->DoSavestate(&undo) && !undo.Error;
+        Log(LogLevel::Error, "%s failed; %s\n", what,
+            restored ? "the game is back where it was" : "and the game could not be put back");
+        return false;
+    }
+    UndoState = std::move(backup);
+    Log(LogLevel::Info, "%s: %.1f ms (keeping the earlier state %.1f ms)\n", what,
+        (TimeUS() - start) / 1000.0, (backedUp - start) / 1000.0);
+    return true;
+}
+
+bool Emulator::UndoLoad()
+{
+    if (!NDS || !UndoState)
+        return false;
+    const u64 start = TimeUS();
+    Savestate state(UndoState->Buffer(), UndoState->Length(), false);
+    if (state.Error || !NDS->DoSavestate(&state) || state.Error)
+    {
+        Log(LogLevel::Error, "undo load failed\n");
+        return false;
+    }
+    UndoState.reset();
+    Log(LogLevel::Info, "undo load: %.1f ms\n", (TimeUS() - start) / 1000.0);
+    return true;
+}
+
+bool Emulator::SaveStateFile(const std::string& path, std::string& err)
+{
+    if (!NDS)
+        return false;
+    const u64 start = TimeUS();
+    auto state = std::make_unique<Savestate>();
+    if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
+    {
+        err = T("The state could not be made");
+        return false;
+    }
+    state->Finish();
+    const u64 made = TimeUS();
+
+    // A whole new file, then in place of the old one (the SD card's file
+    // system does not replace on rename).
+    const std::string temp = path + ".tmp";
+    FILE* f = fopen(temp.c_str(), "wb");
+    if (!f)
+    {
+        err = T("Cannot write next to the ROM");
+        Log(LogLevel::Error, "save state: cannot create %s\n", temp.c_str());
+        return false;
+    }
+    const bool written = fwrite(state->Buffer(), state->Length(), 1, f) == 1;
+    const bool closed = fclose(f) == 0;
+    const u64 wrote = TimeUS();
+    if (!written || !closed)
+    {
+        remove(temp.c_str());
+        err = T("The file could not be written (is the SD card full?)");
+        Log(LogLevel::Error, "save state: writing %s failed\n", temp.c_str());
+        return false;
+    }
+    remove(path.c_str());
+    if (rename(temp.c_str(), path.c_str()) != 0)
+    {
+        err = T("The file could not be renamed");
+        Log(LogLevel::Error, "save state: cannot rename %s\n", temp.c_str());
+        return false;
+    }
+    Log(LogLevel::Info, "save state: %s, %u KB, made in %.1f ms, written in %.1f ms (%.1f MB/s), renamed in %.1f ms\n",
+        FileNameOf(path).c_str(), state->Length() / 1024, (made - start) / 1000.0, (wrote - made) / 1000.0,
+        state->Length() / 1048576.0 / std::max(1e-6, (wrote - made) / 1e6), (TimeUS() - wrote) / 1000.0);
+    return true;
+}
+
+bool Emulator::LoadStateFile(const std::string& path, std::string& err)
+{
+    if (!NDS)
+        return false;
+    const u64 start = TimeUS();
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+    {
+        err = T("The state file is missing");
+        return false;
+    }
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    // A state holds at least the DS's 4 MB of RAM; the core's states fit in
+    // its 32 MB buffer.
+    if (size < 16 || size > (long)Savestate::DEFAULT_SIZE * 2)
+    {
+        fclose(f);
+        err = T("This is not a state file");
+        return false;
+    }
+    std::vector<u8> data(size);
+    const bool ok = fread(data.data(), size, 1, f) == 1;
+    fclose(f);
+    if (!ok)
+    {
+        err = T("The state file could not be read");
+        return false;
+    }
+    Log(LogLevel::Info, "load state: %s, %ld KB read in %.1f ms\n", FileNameOf(path).c_str(), size / 1024,
+        (TimeUS() - start) / 1000.0);
+    if (!LoadStateBuffer(data.data(), (u32)size, "load state"))
+    {
+        err = T("This state does not fit this game or this version");
+        return false;
+    }
+    return true;
+}
+
+bool Emulator::TopScreenRGBA(u8* out) const
+{
+    if (!NDS)
+        return false;
+    void* top = nullptr;
+    void* bottom = nullptr;
+    if (!NDS->GPU.GetFramebuffers(&top, &bottom) || !top)
+        return false;
+    // The software renderer's framebuffer: B, G, R, X bytes.
+    const u8* in = static_cast<const u8*>(top);
+    for (int i = 0; i < 256 * 192; i++)
+    {
+        out[i * 4 + 0] = in[i * 4 + 2];
+        out[i * 4 + 1] = in[i * 4 + 1];
+        out[i * 4 + 2] = in[i * 4 + 0];
+        out[i * 4 + 3] = 255;
+    }
+    return true;
+}
+
+void Emulator::Reset()
+{
+    if (!NDS)
+        return;
+    // As the Qt frontend: reset, set the game up again when it started
+    // directly, start. The lid opens (NDS::Reset).
+    NDS->Reset();
+    if (!RomPath.empty() && DirectBooted)
+        NDS->SetupDirectBoot(FileNameOf(RomPath));
+    SyncRTC(true);
+    NDS->Start();
+    Stopped = false;
+    ApplyCheats();
+    Log(LogLevel::Info, "reset\n");
+}
+
+void Emulator::SetLidClosed(bool closed)
+{
+    if (!NDS)
+        return;
+    NDS->SetLidClosed(closed);
+    Log(LogLevel::Info, "lid %s\n", closed ? "closed" : "opened");
+}
+
+bool Emulator::LidClosed() const
+{
+    return NDS && NDS->IsLidClosed();
+}
+
+void Emulator::LoadCheatFile()
+{
+    CheatFile.reset();
+    CheatFilePath = PathForROM(RomPath, ".mch");
+    if (!FileExists(CheatFilePath))
+    {
+        ApplyCheats();
+        return;
+    }
+    // ARCodeFile reads the file in its constructor (Error if it is malformed).
+    CheatFile = std::make_unique<ARCodeFile>(CheatFilePath);
+    if (CheatFile->Error)
+    {
+        Log(LogLevel::Warn, "cheats: %s could not be read\n", FileNameOf(CheatFilePath).c_str());
+        CheatFile.reset();
+    }
+    else
+    {
+        const std::vector<ARCode> codes = CheatFile->GetCodes();
+        size_t enabled = 0;
+        for (const ARCode& c : codes)
+            enabled += c.Enabled ? 1 : 0;
+        Log(LogLevel::Info, "cheats: %s, %zu codes, %zu enabled\n", FileNameOf(CheatFilePath).c_str(),
+            codes.size(), enabled);
+    }
+    ApplyCheats();
+}
+
+void Emulator::SetCheatsEnabled(bool on)
+{
+    if (on == CheatsOn)
+        return;
+    CheatsOn = on;
+    if (NDS)
+        Log(LogLevel::Info, "cheats: %s\n", on ? "on" : "off");
+    ApplyCheats();
+}
+
+void Emulator::ApplyCheats()
+{
+    if (!NDS)
+        return;
+    // All the codes; the engine runs the enabled ones.
+    if (CheatsOn && CheatFile)
+        NDS->AREngine.Cheats = CheatFile->GetCodes();
+    else
+        NDS->AREngine.Cheats.clear();
+}
+
+bool Emulator::SaveCheats()
+{
+    if (!CheatFile)
+        return false;
+    const bool ok = CheatFile->Save();
+    if (!ok)
+        Log(LogLevel::Error, "cheats: cannot write %s\n", CheatFilePath.c_str());
+    return ok;
+}
+
+int Emulator::OnMicRead(s16* data, int maxLength)
+{
+    if (!MicBlow)
+    {
+        MicPos = 0;
+        memset(data, 0, maxLength * sizeof(s16));
+        return maxLength;
+    }
+    constexpr int kLength = sizeof(mic_blow) / sizeof(mic_blow[0]);
+    for (int i = 0; i < maxLength; i++)
+    {
+        data[i] = (s16)mic_blow[MicPos];
+        if (++MicPos >= kLength)
+            MicPos = 0;
+    }
+    return maxLength;
+}
+
+void Emulator::OnStop(Platform::StopReason reason)
+{
+    Log(LogLevel::Info, "Console stopped (reason %d)\n", (int)reason);
+    Stopped = true;
+}
+
+void Emulator::LoadRTC()
+{
+    if (FILE* f = fopen(DataPath("rtc.bin").c_str(), "rb"))
+    {
+        RTC::StateData state;
+        if (fread(&state, sizeof(state), 1, f) == 1)
+            NDS->RTC.SetState(state);
+        fclose(f);
+    }
+
+    if (!RTCOffsetLoaded)
+    {
+        RTCOffsetLoaded = true;
+        if (FILE* f = fopen(DataPath("rtc_offset.txt").c_str(), "r"))
+        {
+            char line[64] = {};
+            if (fgets(line, sizeof(line), f))
+            {
+                char* end = nullptr;
+                const long long value = strtoll(line, &end, 10);
+                if (end != line)
+                    RTCOffset = value;
+            }
+            fclose(f);
+        }
+    }
+}
+
+void Emulator::SaveRTC()
+{
+    if (FILE* f = fopen(DataPath("rtc.bin").c_str(), "wb"))
+    {
+        RTC::StateData state;
+        NDS->RTC.GetState(state);
+        fwrite(&state, sizeof(state), 1, f);
+        fclose(f);
+    }
+
+    if (RTCOffsetChanged)
+    {
+        if (FILE* f = fopen(DataPath("rtc_offset.txt").c_str(), "w"))
+        {
+            fprintf(f, "%lld\n", (long long)RTCOffset);
+            fclose(f);
+            RTCOffsetChanged = false;
+        }
+    }
+
+    if (RTCCatchUps || RTCStepsBack)
+        Log(LogLevel::Info, "rtc: %u corrections forward (largest %lld s), %u back by a second\n",
+            RTCCatchUps, (long long)RTCLargestCatchUp, RTCStepsBack);
+}
+
+// The user system clock is the Switch's own clock (set in System Settings or
+// from the network). The time zone's offset is read once per game, so a
+// daylight saving change during a game shows from the next one.
+void Emulator::InitHostClock()
+{
+    RTCCatchUps = RTCStepsBack = 0;
+    RTCLargestCatchUp = 0;
+
+    u64 utc = 0;
+    TimeCalendarTime cal = {};
+    TimeCalendarAdditionalInfo info = {};
+    Result rc = timeGetCurrentTime(TimeType_Default, &utc);
+    if (R_SUCCEEDED(rc))
+        rc = timeToCalendarTimeWithMyRule(utc, &cal, &info);
+    HostClockOK = R_SUCCEEDED(rc);
+    if (!HostClockOK)
+    {
+        Log(LogLevel::Warn, "rtc: cannot read the Switch's clock (0x%x); the DS clock runs on its own\n", rc);
+        return;
+    }
+    TimeZoneOffset = info.offset;
+
+    // What reading the clock costs, since SyncRTC does it every frame.
+    u64 maxTicks = 0, totalTicks = 0;
+    constexpr int kReads = 16;
+    for (int i = 0; i < kReads; i++)
+    {
+        const u64 start = armGetSystemTick();
+        timeGetCurrentTime(TimeType_Default, &utc);
+        const u64 ticks = armGetSystemTick() - start;
+        totalTicks += ticks;
+        if (ticks > maxTicks)
+            maxTicks = ticks;
+    }
+
+    char name[sizeof(info.timezoneName) + 1] = {};
+    memcpy(name, info.timezoneName, sizeof(info.timezoneName));
+    const s32 tz = info.offset < 0 ? -info.offset : info.offset;
+    Log(LogLevel::Info, "rtc: Switch time %04u-%02u-%02u %02u:%02u:%02u %s (UTC%c%02d:%02d%s) | "
+        "DS clock is Switch time %+lld s | clock read avg %.1f max %.1f us\n",
+        cal.year, cal.month, cal.day, cal.hour, cal.minute, cal.second, name,
+        info.offset < 0 ? '-' : '+', tz / 3600, tz / 60 % 60, info.DST ? ", DST" : "",
+        (long long)RTCOffset, armTicksToNs(totalTicks) / 1000.0 / kReads, armTicksToNs(maxTicks) / 1000.0);
+}
+
+bool Emulator::HostLocalSeconds(s64& out) const
+{
+    u64 utc = 0;
+    if (!HostClockOK || R_FAILED(timeGetCurrentTime(TimeType_Default, &utc)))
+        return false;
+    out = (s64)utc + TimeZoneOffset;
+    return true;
+}
+
+// The RTC counts seconds itself in emulated time, which runs 0.3% fast (60
+// frames a second instead of 59.83) and stops while the emulator does. It is
+// left alone while it shows the Switch's second or the next one, so that it
+// never flickers between two seconds as resetting it every frame would; it
+// steps back one second about every six minutes instead.
+void Emulator::SyncRTC(bool force)
+{
+    s64 host = 0;
+    if (!HostLocalSeconds(host))
+        return;
+    const s64 target = host + RTCOffset;
+
+    DateTime now;
+    NDS->RTC.GetDateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second);
+    const s64 shown = ToSeconds(now);
+
+    s64 set = target;
+    if (!force)
+    {
+        if (shown >= target && shown <= target + 1)
+            return;
+        if (shown == target + 2)
+        {
+            set = target + 1;
+            RTCStepsBack++;
+        }
+        else if (shown > target + 2)
+        {
+            // Not the drift: the Switch's clock was set back during the game.
+            Log(LogLevel::Info, "rtc: %lld s ahead of the Switch's time, set back\n",
+                (long long)(shown - target));
+        }
+        else
+        {
+            const s64 behind = target - shown;
+            RTCCatchUps++;
+            if (behind > RTCLargestCatchUp)
+                RTCLargestCatchUp = behind;
+            if (behind >= 2)
+                Log(LogLevel::Info, "rtc: %lld s behind the Switch's time, caught up\n", (long long)behind);
+        }
+    }
+
+    const DateTime t = FromSeconds(set);
+    NDS->RTC.SetDateTime(t.Year, t.Month, t.Day, t.Hour, t.Minute, t.Second);
+}
+
+void Emulator::OnRTCWrite(int year, int month, int day, int hour, int minute, int second)
+{
+    s64 host = 0;
+    if (!HostLocalSeconds(host))
+        return;
+
+    RTCOffset = ToSeconds(DateTime{year, month, day, hour, minute, second}) - host;
+    RTCOffsetChanged = true;
+    Log(LogLevel::Info, "rtc: the game set the clock to %04d-%02d-%02d %02d:%02d:%02d (Switch time %+lld s)\n",
+        year, month, day, hour, minute, second, (long long)RTCOffset);
+}
+
+bool Emulator::JITAvailable()
+{
+#ifdef JIT_ENABLED
+    return true;
+#else
+    return false;
+#endif
+}
+
+JITStats Emulator::TakeJITStats()
+{
+    JITStats out;
+#ifdef JIT_ENABLED
+    const ARMJIT_Global::CodeMemStats s = ARMJIT_Global::TakeCodeMemStats();
+    out.Available = true;
+    out.Publishes = s.Requests;
+    out.Bytes = s.Bytes;
+    out.TotalUS = armTicksToNs(s.Ticks) / 1000;
+    out.MaxUS = armTicksToNs(s.MaxTicks) / 1000;
+    out.Failures = s.Failures;
+#endif
+    return out;
+}
+
+void Emulator::ShutdownJIT()
+{
+#ifdef JIT_ENABLED
+    ARMJIT_Global::ShutdownCodeMem();
+#endif
+}
+
+}

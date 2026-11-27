@@ -1,0 +1,1290 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#include "SettingsUi.h"
+
+#include <algorithm>
+#include <math.h>
+#include <stdio.h>
+
+#include <switch.h>
+
+#include "Lang.h"
+#include "Theme.h"
+#include "UiFont.h"
+#include "UiRender.h"
+#include "Util.h"
+
+namespace Switch2
+{
+
+namespace
+{
+
+// Layout, in logical pixels of the 1280x720 screen. The help panel on the
+// right is where the library's detail panel is.
+constexpr float kHelpX = 820;
+constexpr float kHelpW = UiRender::kWidth - kHelpX;
+constexpr float kFooterY = 664;
+constexpr float kFooterH = 56;
+constexpr float kHeaderH = 84;
+// The category list: one card per category.
+constexpr float kCardX = 36;
+constexpr float kCardW = kHelpX - 2 * kCardX;
+constexpr float kCardsTop = 100;
+constexpr float kCardH = 66;
+constexpr float kCardStep = 74;
+// A category's settings.
+constexpr float kRowsX = 20;
+constexpr float kRowsW = kHelpX - kRowsX - 8;
+constexpr float kRowsTop = 92;
+constexpr float kRowsBottom = kFooterY - 8;
+constexpr float kRowH = 56;
+constexpr float kRowStep = 62;
+constexpr float kRowX = kRowsX + 16; // the row's fill
+constexpr float kRowW = kRowsW - 32;
+constexpr float kValueRight = kRowX + kRowW - 20;
+// Pop-ups under a row.
+constexpr float kItemH = 46;
+constexpr float kPopupPad = 6;
+
+constexpr int kRepeatDelay = 15;
+constexpr int kRepeatRate = 5;
+constexpr float kDragThreshold = 12;
+
+constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
+constexpr u64 kDown = HidNpadButton_Down | HidNpadButton_StickLDown;
+constexpr u64 kLeft = HidNpadButton_Left | HidNpadButton_StickLLeft;
+constexpr u64 kRight = HidNpadButton_Right | HidNpadButton_StickLRight;
+
+constexpr int kCategories = (int)SettingCategory::Count;
+constexpr u64 kCaptureTimeoutMS = 10000;
+
+const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
+const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
+
+// A small triangle pointing down: a choice opens a list.
+void DrawCaret(UiRender& ui, float x, float y, u32 color)
+{
+    ui.Rect(x, y, 10, 2, color);
+    ui.Rect(x + 2, y + 2, 6, 2, color);
+    ui.Rect(x + 4, y + 4, 2, 2, color);
+}
+
+std::string FirmwareLine(const BiosStatus& st)
+{
+    if (!st.FirmwareSize)
+        return T("missing");
+    const char* console = BiosStatus::ConsoleName(st.FirmwareConsole);
+    char type[16];
+    if (!console)
+    {
+        snprintf(type, sizeof(type), "type %02X", st.FirmwareConsole);
+        console = type;
+    }
+    return st.FirmwareBootable ? TF("%u KB, %s", st.FirmwareSize / 1024, console)
+                               : TF("%u KB, %s, cannot boot", st.FirmwareSize / 1024, console);
+}
+
+}
+
+void SettingsScreen::Open(const std::string& game, const std::string& title, const SettingsContext& context)
+{
+    GameKeyName = game;
+    GameTitle = title;
+    Context = context;
+    // The list of categories first, the last one used highlighted.
+    Shown = Level::Home;
+    Category = std::clamp(Category, 0, CategoryCount() - 1);
+    PopupKind = Popup::None;
+    RepeatFrames = 0;
+    PendingDown = 0;
+    TouchWasDown = Dragging = false;
+    Rows.clear();
+    Selected = 0;
+    Scroll = ScrollTarget = 0;
+}
+
+int SettingsScreen::CategoryCount() const
+{
+    return kCategories + (GameKeyName.empty() ? 0 : 1);
+}
+
+int SettingsScreen::Value(SettingId id) const
+{
+    return GameKeyName.empty() ? Cfg.Get(id) : Cfg.Get(id, GameKeyName);
+}
+
+void SettingsScreen::SetValue(SettingId id, int value)
+{
+    if (GameKeyName.empty())
+        Cfg.Set(id, value);
+    else
+        Cfg.SetGame(id, GameKeyName, value);
+}
+
+bool SettingsScreen::Overridden(SettingId id) const
+{
+    return Cfg.Overrides(id, GameKeyName);
+}
+
+std::string SettingsScreen::DisabledReason(SettingId id) const
+{
+    const SettingDef& d = Setting(id);
+    if (!GameKeyName.empty() && !d.PerGame)
+        return T("This one applies to every game: change it in Settings from the side menu.");
+
+    switch (id)
+    {
+    case SettingId::JIT:
+        if (!Context.JITAvailable)
+            return T("This build has no JIT recompiler.");
+        break;
+    case SettingId::JITBlockSize:
+    case SettingId::JITBranch:
+    case SettingId::JITLiteral:
+        if (!Context.JITAvailable)
+            return T("This build has no JIT recompiler.");
+        if (!Value(SettingId::JIT))
+            return T("Turn the JIT recompiler on first.");
+        break;
+    case SettingId::DirectBoot:
+    {
+        const bool dsi = Value(SettingId::Console) == kConsoleDSi;
+        if (!Context.Bios.CanBootFirmware(dsi))
+            return TF("Games always start directly: going through the %s menu needs %s in %s.", dsi ? "DSi" : "DS",
+                      Context.Bios.Missing(dsi).c_str(), kDataDir);
+        break;
+    }
+    case SettingId::RenderScale:
+        if (Value(SettingId::Renderer) == kRendererSoftware)
+            return T("The software renderer draws at the DS's own resolution: choose OpenGL first.");
+        break;
+    case SettingId::BetterPolygons:
+        if (Value(SettingId::Renderer) != kRendererOpenGL)
+            return T("Only for the OpenGL renderer.");
+        break;
+    case SettingId::CpuClock:
+        if (!Context.ClockAvailable)
+            return T("The CPU clock cannot be changed: the clock service did not open.");
+        break;
+    case SettingId::GpuClock:
+        if (!Context.GpuClockAvailable)
+            return T("The GPU clock cannot be changed: the clock service did not open.");
+        break;
+    default:
+        break;
+    }
+    return "";
+}
+
+void SettingsScreen::BuildRows()
+{
+    Rows.clear();
+    if (Category >= kCategories)
+        return;
+
+    const SettingCategory cat = (SettingCategory)Category;
+    for (int i = 0; i < (int)SettingId::Count; i++)
+    {
+        const SettingDef& d = Setting((SettingId)i);
+        if (d.Category != cat)
+            continue;
+        Row r;
+        r.Id = d.Id;
+        Rows.push_back(r);
+
+        if (d.Id == SettingId::JITLiteral)
+        {
+            Row fast;
+            fast.IsSetting = false;
+            fast.Name = T("Fast memory");
+            fast.Value = T("Off");
+            fast.Help = T("Maps the DS's memory straight into the Switch's, so that the JIT can reach it "
+                          "without checks.");
+            fast.Disabled = T("Not possible on the Switch 2: it needs memory faults, which kaiHEN does not "
+                              "deliver.");
+            Rows.push_back(fast);
+        }
+    }
+
+    if (cat == SettingCategory::Input)
+    {
+        for (Bind b : BindingRows())
+        {
+            Row r;
+            r.IsSetting = false;
+            r.IsBind = true;
+            r.BindId = b;
+            Rows.push_back(r);
+        }
+    }
+
+    if (cat == SettingCategory::Emulation)
+    {
+        const BiosStatus& st = Context.Bios;
+        const bool dsi = Value(SettingId::Console) == kConsoleDSi;
+        Row bios;
+        bios.IsSetting = false;
+        bios.Name = T("BIOS and firmware");
+        bios.Value = (dsi ? st.DSiExternal() : st.DSExternal()) ? T("From files") : "FreeBIOS";
+        auto found = [](bool f) { return T(f ? "found" : "missing"); };
+        bios.Help = TF("Files in %s:", kDataDir) + "\n" +
+                    TF("DS BIOS (bios9.bin, bios7.bin): %s", found(st.DSBios)) + "\n" +
+                    TF("DS firmware (firmware.bin): %s", FirmwareLine(st).c_str()) + "\n" +
+                    TF("DSi BIOS (dsibios9.bin, dsibios7.bin): %s", found(st.DSiBios)) + "\n" +
+                    TF("DSi firmware (dsifirmware.bin): %s", found(st.DSiFirmware)) + "\n" +
+                    TF("DSi NAND (dsinand.bin): %s", found(st.DSiNand)) + "\n" +
+                    T("Without them the console uses the built-in FreeBIOS and a generated firmware, which "
+                      "start games directly.");
+        Rows.push_back(bios);
+    }
+}
+
+void SettingsScreen::EnterCategory(int index)
+{
+    Category = std::clamp(index, 0, kCategories - 1);
+    Shown = Level::Category;
+    PopupKind = Popup::None;
+    BuildRows();
+    Selected = 0;
+    Scroll = ScrollTarget = 0;
+}
+
+void SettingsScreen::SelectRow(int index)
+{
+    if (Rows.empty())
+    {
+        Selected = 0;
+        return;
+    }
+    Selected = std::clamp(index, 0, (int)Rows.size() - 1);
+    KeepRowVisible();
+}
+
+void SettingsScreen::KeepRowVisible()
+{
+    const float view = kRowsBottom - kRowsTop;
+    const float top = Selected * kRowStep;
+    const float bottom = top + kRowH;
+    if (top < ScrollTarget)
+        ScrollTarget = top;
+    if (bottom > ScrollTarget + view)
+        ScrollTarget = bottom - view;
+    const float maxScroll = std::max(0.f, Rows.size() * kRowStep - (kRowStep - kRowH) - view);
+    ScrollTarget = std::clamp(ScrollTarget, 0.f, maxScroll);
+}
+
+float SettingsScreen::RowTop(int index) const
+{
+    return kRowsTop + index * kRowStep - Scroll;
+}
+
+bool SettingsScreen::Changeable() const
+{
+    return !Rows.empty() && Rows[Selected].IsSetting && DisabledReason(Rows[Selected].Id).empty();
+}
+
+bool SettingsScreen::Change(int direction, bool wrap)
+{
+    if (Rows.empty() || !Rows[Selected].IsSetting)
+        return false;
+    const SettingId id = Rows[Selected].Id;
+    if (!DisabledReason(id).empty())
+        return false;
+
+    const SettingDef& d = Setting(id);
+    const int v = Value(id);
+    int nv = v;
+    switch (d.Type)
+    {
+    case SettingType::Toggle:
+        nv = v ? 0 : 1;
+        break;
+    case SettingType::Choice:
+    {
+        const int n = (int)d.Values.size();
+        nv = v + direction;
+        nv = wrap ? (nv % n + n) % n : std::clamp(nv, 0, n - 1);
+        break;
+    }
+    case SettingType::Number:
+        nv = v + direction;
+        if (wrap && nv > d.Max)
+            nv = d.Min;
+        nv = d.Clamp(nv);
+        break;
+    }
+    if (nv == v)
+        return false;
+    SetValue(id, nv);
+    BuildRows();
+    return true;
+}
+
+bool SettingsScreen::ResetSelected()
+{
+    if (!Rows.empty() && Rows[Selected].IsBind && GameKeyName.empty())
+    {
+        const Bind b = Rows[Selected].BindId;
+        if (Cfg.GetBind(b) == Binding(b).Default)
+            return false;
+        Cfg.ResetBind(b);
+        return true;
+    }
+    if (Rows.empty() || !Rows[Selected].IsSetting)
+        return false;
+    const SettingId id = Rows[Selected].Id;
+    if (!DisabledReason(id).empty())
+        return false;
+    if (!GameKeyName.empty())
+    {
+        if (!Overridden(id))
+            return false;
+        Cfg.ClearGame(id, GameKeyName);
+    }
+    else
+    {
+        if (Cfg.Get(id) == Setting(id).Default)
+            return false;
+        Cfg.Reset(id);
+    }
+    BuildRows();
+    return true;
+}
+
+bool SettingsScreen::Activate()
+{
+    if (!Changeable())
+        return false;
+    const SettingDef& d = Setting(Rows[Selected].Id);
+    switch (d.Type)
+    {
+    case SettingType::Toggle:
+        return Change(1, true);
+    case SettingType::Choice:
+        PopupKind = Popup::Choice;
+        PopupValue = Value(d.Id);
+        KeepRowVisible();
+        return false;
+    case SettingType::Number:
+        PopupKind = Popup::Number;
+        PopupValue = Value(d.Id);
+        KeepRowVisible();
+        return false;
+    }
+    return false;
+}
+
+void SettingsScreen::ClosePopup(bool apply, Action& action)
+{
+    if (apply && Changeable())
+    {
+        const SettingId id = Rows[Selected].Id;
+        const int v = Setting(id).Clamp(PopupValue);
+        if (v != Value(id))
+        {
+            SetValue(id, v);
+            BuildRows();
+            action = Action::Changed;
+        }
+    }
+    PopupKind = Popup::None;
+    PopupBox = MinusBox = PlusBox = NumberBox = Box();
+}
+
+SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
+{
+    if (Capture != CapturePhase::None)
+        return UpdateCapture(held, touching, touchX, touchY);
+
+    Action action = Action::None;
+    down |= PendingDown;
+    PendingDown = 0;
+
+    HandleTouch(touching, touchX, touchY, action);
+    if (action != Action::None || Capture != CapturePhase::None)
+        return action;
+
+    // Directions fire on press, then repeat while held.
+    const u64 dirMask = kUp | kDown | kLeft | kRight;
+    u64 nav = 0;
+    if (down & dirMask)
+    {
+        RepeatFrames = 0;
+        nav = down & dirMask;
+    }
+    else if (held & dirMask)
+    {
+        RepeatFrames++;
+        if (RepeatFrames >= kRepeatDelay && (RepeatFrames - kRepeatDelay) % kRepeatRate == 0)
+            nav = held & dirMask;
+    }
+    else
+    {
+        RepeatFrames = 0;
+    }
+
+    if (PopupKind != Popup::None)
+        return UpdatePopup(down, nav);
+    if (Shown == Level::Home)
+        return UpdateHome(down, nav);
+    return UpdateCategory(down, nav);
+}
+
+SettingsScreen::Action SettingsScreen::UpdateHome(u64 down, u64 nav)
+{
+    Action action = Action::None;
+    const int count = CategoryCount();
+    if (nav & kUp)
+        Category = std::max(0, Category - 1);
+    else if (nav & kDown)
+        Category = std::min(count - 1, Category + 1);
+
+    if (down & (HidNpadButton_A | kRight))
+    {
+        if (Category < kCategories)
+            EnterCategory(Category);
+        else if ((down & HidNpadButton_A) && Cfg.HasGame(GameKeyName))
+        {
+            Cfg.ClearGame(GameKeyName);
+            action = Action::Changed;
+        }
+    }
+    else if (down & HidNpadButton_B)
+    {
+        action = Action::Close;
+    }
+    return action;
+}
+
+SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
+{
+    Action action = Action::None;
+    if (down & HidNpadButton_B)
+    {
+        Shown = Level::Home;
+        return action;
+    }
+
+    // L and R step through the categories.
+    if (down & (HidNpadButton_L | HidNpadButton_R))
+    {
+        const int next = std::clamp(Category + ((down & HidNpadButton_L) ? -1 : 1), 0, kCategories - 1);
+        if (next != Category)
+            EnterCategory(next);
+        return action;
+    }
+
+    if (nav & kUp)
+        SelectRow(Selected - 1);
+    else if (nav & kDown)
+        SelectRow(Selected + 1);
+
+    if (!Rows.empty() && Rows[Selected].IsBind)
+    {
+        // Bindings can only be changed for all games.
+        if (!GameKeyName.empty())
+            return action;
+        const Bind b = Rows[Selected].BindId;
+        if (down & HidNpadButton_A)
+            StartCapture(b);
+        else if ((down & HidNpadButton_X) && Cfg.GetBind(b))
+        {
+            Cfg.SetBind(b, 0);
+            action = Action::Changed;
+        }
+        else if ((down & HidNpadButton_Y) && ResetSelected())
+            action = Action::Changed;
+        return action;
+    }
+
+    bool changed = false;
+    if (nav & kLeft)
+        changed = Change(-1, false);
+    else if (nav & kRight)
+        changed = Change(1, false);
+    else if (down & HidNpadButton_A)
+        changed = Activate();
+    else if (down & HidNpadButton_Y)
+        changed = ResetSelected();
+    if (changed)
+        action = Action::Changed;
+    return action;
+}
+
+SettingsScreen::Action SettingsScreen::UpdatePopup(u64 down, u64 nav)
+{
+    Action action = Action::None;
+    if (!Changeable())
+    {
+        ClosePopup(false, action);
+        return action;
+    }
+    const SettingDef& d = Setting(Rows[Selected].Id);
+    if (PopupKind == Popup::Choice)
+    {
+        const int n = (int)d.Values.size();
+        if (nav & kUp)
+            PopupValue = std::max(0, PopupValue - 1);
+        else if (nav & kDown)
+            PopupValue = std::min(n - 1, PopupValue + 1);
+    }
+    else
+    {
+        if (nav & (kLeft | kDown))
+            PopupValue = d.Clamp(PopupValue - 1);
+        else if (nav & (kRight | kUp))
+            PopupValue = d.Clamp(PopupValue + 1);
+    }
+
+    if (down & HidNpadButton_A)
+        ClosePopup(true, action);
+    else if (down & HidNpadButton_B)
+        ClosePopup(false, action);
+    return action;
+}
+
+void SettingsScreen::HandleTouch(bool touching, float x, float y, Action& action)
+{
+    if (touching && !TouchWasDown)
+    {
+        TouchStartX = x;
+        TouchStartY = y;
+        TouchLastY = y;
+        Dragging = false;
+    }
+    else if (touching && TouchWasDown)
+    {
+        const bool inRows = Shown == Level::Category && PopupKind == Popup::None &&
+                            TouchStartX >= kRowsX && TouchStartX < kRowsX + kRowsW &&
+                            TouchStartY >= kRowsTop && TouchStartY < kRowsBottom;
+        if (inRows)
+        {
+            if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
+                Dragging = true;
+            if (Dragging)
+            {
+                const float view = kRowsBottom - kRowsTop;
+                const float maxScroll = std::max(0.f, Rows.size() * kRowStep - (kRowStep - kRowH) - view);
+                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, maxScroll);
+                ScrollTarget = Scroll;
+            }
+        }
+        TouchLastY = y;
+    }
+    else if (!touching && TouchWasDown)
+    {
+        if (!Dragging)
+            Tap(TouchStartX, TouchStartY, action);
+        Dragging = false;
+    }
+    TouchWasDown = touching;
+}
+
+void SettingsScreen::Tap(float x, float y, Action& action)
+{
+    // The button hints are the buttons.
+    for (const Hint& h : Hints)
+    {
+        if (x >= h.X && x < h.X + h.W && y >= h.Y && y < h.Y + h.H)
+        {
+            PendingDown |= h.Button;
+            return;
+        }
+    }
+
+    if (PopupKind != Popup::None)
+    {
+        TapPopup(x, y, action);
+        return;
+    }
+
+    if (BackBox.Contains(x, y))
+    {
+        if (Shown == Level::Category)
+            Shown = Level::Home;
+        else
+            action = Action::Close;
+        return;
+    }
+
+    if (Shown == Level::Home)
+    {
+        const int index = (int)floorf((y - kCardsTop) / kCardStep);
+        if (x < kCardX || x >= kCardX + kCardW || index < 0 || index >= CategoryCount() ||
+            y - kCardsTop - index * kCardStep >= kCardH)
+            return;
+        Category = index;
+        if (index < kCategories)
+            EnterCategory(index);
+        else if (Cfg.HasGame(GameKeyName))
+        {
+            Cfg.ClearGame(GameKeyName);
+            action = Action::Changed;
+        }
+        return;
+    }
+
+    if (x >= kRowsX && x < kRowsX + kRowsW && y >= kRowsTop && y < kRowsBottom)
+    {
+        const float offset = y - kRowsTop + Scroll;
+        const int index = (int)floorf(offset / kRowStep);
+        if (index < 0 || index >= (int)Rows.size() || offset - index * kRowStep >= kRowH)
+            return;
+        if (index != Selected)
+        {
+            SelectRow(index);
+            return;
+        }
+        // The selected row again: as A.
+        if (Rows[index].IsBind)
+        {
+            if (GameKeyName.empty())
+                StartCapture(Rows[index].BindId);
+        }
+        else if (Activate())
+            action = Action::Changed;
+    }
+}
+
+void SettingsScreen::TapPopup(float x, float y, Action& action)
+{
+    if (PopupKind == Popup::Choice)
+    {
+        if (PopupBox.Contains(x, y))
+        {
+            const int index = (int)floorf((y - PopupItemsTop) / kItemH);
+            if (index >= 0 && Changeable() && index < (int)Setting(Rows[Selected].Id).Values.size())
+            {
+                PopupValue = index;
+                ClosePopup(true, action);
+            }
+            return;
+        }
+        ClosePopup(false, action); // outside: as B
+        return;
+    }
+
+    if (Changeable())
+    {
+        const SettingDef& d = Setting(Rows[Selected].Id);
+        if (MinusBox.Contains(x, y))
+        {
+            PopupValue = d.Clamp(PopupValue - 1);
+            return;
+        }
+        if (PlusBox.Contains(x, y))
+        {
+            PopupValue = d.Clamp(PopupValue + 1);
+            return;
+        }
+        if (NumberBox.Contains(x, y))
+        {
+            ClosePopup(true, action);
+            return;
+        }
+        if (PopupBox.Contains(x, y))
+            return;
+    }
+    ClosePopup(false, action);
+}
+
+void SettingsScreen::StartCapture(Bind bind)
+{
+    Capture = CapturePhase::WaitRelease;
+    CaptureBind = bind;
+    CaptureMask = 0;
+    CaptureStartMS = TimeMS();
+}
+
+SettingsScreen::Action SettingsScreen::UpdateCapture(u64 held, bool touching, float x, float y)
+{
+    // Touch: Cancel (on release, as everywhere).
+    if (!touching && TouchWasDown && !Dragging &&
+        TouchStartX >= CancelX && TouchStartX < CancelX + CancelW &&
+        TouchStartY >= CancelY && TouchStartY < CancelY + CancelH)
+    {
+        TouchWasDown = false;
+        Capture = CapturePhase::None;
+        return Action::None;
+    }
+    if (touching && !TouchWasDown)
+    {
+        TouchStartX = x;
+        TouchStartY = y;
+        Dragging = false;
+    }
+    TouchWasDown = touching;
+
+    held &= Button::All;
+    const u64 now = TimeMS();
+    switch (Capture)
+    {
+    case CapturePhase::WaitRelease:
+        if (!held)
+        {
+            Capture = CapturePhase::Listen;
+            CaptureStartMS = now;
+        }
+        break;
+    case CapturePhase::Listen:
+        if (held)
+        {
+            Capture = CapturePhase::Hold;
+            CaptureMask = held;
+        }
+        else if (now - CaptureStartMS > kCaptureTimeoutMS)
+        {
+            Capture = CapturePhase::None;
+        }
+        break;
+    case CapturePhase::Hold:
+        CaptureMask |= held;
+        if (!held)
+        {
+            Capture = CapturePhase::None;
+            Cfg.SetBind(CaptureBind, CaptureMask);
+            RepeatFrames = 0;
+            return Action::Changed;
+        }
+        break;
+    default:
+        break;
+    }
+    return Action::None;
+}
+
+std::string SettingsScreen::BindHelp(Bind bind) const
+{
+    const BindDef& d = Binding(bind);
+    std::string help;
+    if (d.Hotkey)
+        help = std::string(T(d.Help)) + "\n" +
+               T("Press A and then the buttons together: the hotkey works while all of them are held. Its "
+                 "buttons do not reach the DS while it does.");
+    else
+        help = TF("The Switch buttons that press %s. Press A and then one button, or several together: any of "
+                  "them presses it.", T(d.Name));
+
+    // Other bindings on the same buttons.
+    const u64 mine = Cfg.GetBind(bind);
+    std::string shared;
+    for (Bind other : BindingRows())
+    {
+        if (other == bind || !(Cfg.GetBind(other) & mine))
+            continue;
+        const BindDef& o = Binding(other);
+        shared += shared.empty() ? "" : ", ";
+        shared += std::string(T(o.Name)) + " (" + ButtonsLabel(Cfg.GetBind(other), o.Hotkey) + ")";
+    }
+    if (!shared.empty())
+        help += "\n" + TF("Shares buttons with: %s.", shared.c_str());
+    return help;
+}
+
+void SettingsScreen::DrawCapture(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    const BindDef& d = Binding(CaptureBind);
+    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x99000000);
+
+    const float w = 600, h = 300, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2;
+    ui.Rect(x, y, w, h, c.Panel, 20);
+    const std::string title = d.Hotkey ? TF("Press the buttons for %s", T(d.Name)) : TF("Press the button for %s", T(d.Name));
+    Font.Draw(ui, x + 32, y + 28, title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
+    Font.Draw(ui, x + 32, y + 66,
+              T(d.Hotkey ? "Hold them together, then let go." : "One button, or several at once; then let go."),
+              16, c.Dim, FontWeight::Regular, w - 64);
+
+    const char* waiting = T(Capture == CapturePhase::WaitRelease ? "Let go of the buttons first\xE2\x80\xA6" : "Waiting\xE2\x80\xA6");
+    const std::string shown = Capture == CapturePhase::Hold ? ButtonsLabel(CaptureMask, d.Hotkey) : waiting;
+    const float sw = Font.Measure(shown.c_str(), 26, FontWeight::Medium);
+    Font.Draw(ui, x + (w - sw) / 2, y + 116, shown.c_str(), 26,
+              Capture == CapturePhase::Hold ? c.Accent : c.Faint, FontWeight::Medium);
+
+    // Time left before it gives up.
+    if (Capture == CapturePhase::Listen)
+    {
+        const u64 elapsed = std::min<u64>(TimeMS() - CaptureStartMS, kCaptureTimeoutMS);
+        const float frac = 1.f - (float)elapsed / kCaptureTimeoutMS;
+        ui.Rect(x + 32, y + 178, w - 64, 6, c.Line, 3);
+        ui.Rect(x + 32, y + 178, (w - 64) * frac, 6, c.Accent, 3);
+    }
+
+    const std::string now = TF("Now: %s", ButtonsLabel(Cfg.GetBind(CaptureBind), d.Hotkey).c_str());
+    Font.Draw(ui, x + 32, y + 204, now.c_str(), 15, c.Dim, FontWeight::Regular, w - 64 - 140);
+
+    // Cancel, by touch (every button can be bound).
+    const float bw = 120, bh = 44;
+    CancelX = x + w - 32 - bw;
+    CancelY = y + h - 28 - bh;
+    CancelW = bw;
+    CancelH = bh;
+    ui.Rect(CancelX, CancelY, bw, bh, c.Chip, bh / 2);
+    const char* cancel = T("Cancel");
+    const float cw = Font.Measure(cancel, 17, FontWeight::Medium);
+    Font.Draw(ui, CancelX + (bw - cw) / 2, CancelY + 11, cancel, 17, c.ChipInk, FontWeight::Medium);
+    Font.Draw(ui, x + 32, y + h - 28 - 34, T("Touch Cancel, or wait 10 s."), 14, c.Faint, FontWeight::Regular, w - 64 - bw - 16);
+}
+
+// ---------------------------------------------------------------- drawing
+
+void SettingsScreen::Render(UiRender& ui)
+{
+    Font.SetScale(ui.Scale());
+    const float d = ScrollTarget - Scroll;
+    Scroll = fabsf(d) < 0.5f ? ScrollTarget : Scroll + d * 0.35f;
+
+    const Palette& c = Theme::Colors();
+    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, c.Ground);
+    if (Shown == Level::Home)
+        DrawHome(ui);
+    else
+        DrawRows(ui);
+    DrawHeader(ui);
+    DrawHelp(ui);
+    DrawFooter(ui);
+    if (PopupKind != Popup::None)
+        DrawPopup(ui);
+    if (Capture != CapturePhase::None)
+        DrawCapture(ui);
+}
+
+void SettingsScreen::DrawHeader(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(0, 0, kHelpX, kHeaderH, c.Ground);
+    const std::string scope = GameKeyName.empty() ? T("All games") : GameTitle;
+    const u32 scopeInk = GameKeyName.empty() ? c.Dim : c.Accent;
+    if (Shown == Level::Home)
+    {
+        // The logo, "Settings", and whose settings these are.
+        if (ui.Logo().Id)
+            ui.Image(ui.Logo(), 30, 18, 48, 48);
+        Font.Draw(ui, 90, 18, T("Settings"), 26, c.Ink, FontWeight::Medium);
+        Font.Draw(ui, 90, 54, scope.c_str(), 15, scopeInk, FontWeight::Regular, kHelpX - 90 - 24);
+    }
+    else
+    {
+        // The way back to the list, and where this is.
+        Font.Draw(ui, 28, 22, kChevronLeft, 34, c.Accent, FontWeight::Medium);
+        const std::string where = std::string(T("Settings")) + "  \xC2\xB7  " + scope;
+        Font.Draw(ui, 58, 16, where.c_str(), 15, scopeInk, FontWeight::Regular, kHelpX - 58 - 24);
+        Font.Draw(ui, 58, 38, CategoryName((SettingCategory)Category), 24, c.Ink, FontWeight::Medium);
+    }
+    BackBox = {0, 0, 420, kHeaderH - 8};
+}
+
+void SettingsScreen::DrawHome(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    for (int i = 0; i < CategoryCount(); i++)
+    {
+        const float y = kCardsTop + i * kCardStep;
+        const bool focused = i == Category;
+        const bool clear = i >= kCategories; // "use all-game settings"
+        if (clear)
+            ui.Rect(kCardX + 12, y - (kCardStep - kCardH) / 2 - 1, kCardW - 24, 1, c.Line);
+
+        if (focused)
+        {
+            ui.Rect(kCardX, y, kCardW, kCardH, c.Selection, 14);
+            ui.Outline(kCardX - 3, y - 3, kCardW + 6, kCardH + 6, c.Accent, 17, 3);
+        }
+        else
+        {
+            ui.Rect(kCardX, y, kCardW, kCardH, c.Panel, 14);
+        }
+
+        const char* name = clear ? T("Use all-game settings") : CategoryName((SettingCategory)i);
+        const char* help = clear ? T("Removes every value set for this game alone.")
+                                 : CategoryHelp((SettingCategory)i);
+        u32 ink = c.Ink;
+        if (clear)
+            ink = Cfg.HasGame(GameKeyName) ? c.Warn : c.Faint;
+        // An accent bar marks the focused card.
+        if (focused)
+            ui.Rect(kCardX + 12, y + 14, 4, kCardH - 28, c.Accent, 2);
+        Font.Draw(ui, kCardX + 30, y + 10, name, 20, ink, FontWeight::Medium, kCardW - 30 - 60);
+        Font.Draw(ui, kCardX + 30, y + 38, help, 15, clear ? c.Faint : c.Dim, FontWeight::Regular, kCardW - 30 - 60);
+        if (!clear)
+        {
+            const float cw = Font.Measure(kChevronRight, 26, FontWeight::Medium);
+            Font.Draw(ui, kCardX + kCardW - 24 - cw, y + 14, kChevronRight, 26, focused ? c.Accent : c.Faint,
+                      FontWeight::Medium);
+        }
+    }
+}
+
+void SettingsScreen::DrawRows(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    ui.PushClip(kRowsX, kRowsTop - 6, kRowsW, kRowsBottom - kRowsTop + 12);
+    for (int i = 0; i < (int)Rows.size(); i++)
+    {
+        const float y = RowTop(i);
+        if (y + kRowH < kRowsTop - 6)
+            continue;
+        if (y > kRowsBottom)
+            break;
+        const Row& r = Rows[i];
+        const bool selected = i == Selected;
+        if (selected)
+        {
+            ui.Rect(kRowX, y, kRowW, kRowH, c.Selection, 12);
+            ui.Outline(kRowX - 3, y - 3, kRowW + 6, kRowH + 6, c.Accent, 15, 3);
+        }
+
+        std::string name, value;
+        bool disabled, own = false;
+        SettingType type = SettingType::Choice;
+        int raw = 0;
+        if (r.IsSetting)
+        {
+            const SettingDef& d = Setting(r.Id);
+            name = T(d.Name);
+            raw = Value(r.Id);
+            value = d.Label(raw);
+            disabled = !DisabledReason(r.Id).empty();
+            own = Overridden(r.Id);
+            type = d.Type;
+        }
+        else if (r.IsBind)
+        {
+            const BindDef& b = Binding(r.BindId);
+            name = T(b.Name);
+            value = ButtonsLabel(Cfg.GetBind(r.BindId), b.Hotkey);
+            disabled = !GameKeyName.empty();
+        }
+        else
+        {
+            name = r.Name;
+            value = r.Value;
+            disabled = !r.Disabled.empty();
+        }
+
+        // This game's own values have a dot; values it takes from all
+        // games are dimmer.
+        if (own)
+            ui.Rect(kRowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
+        const bool inherited = !GameKeyName.empty() && r.IsSetting && !own;
+        const u32 ink = disabled ? c.Faint : c.Ink;
+        u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
+        if (!r.IsSetting && !r.IsBind && !disabled)
+            valueInk = c.Dim;
+
+        float valueLeft;
+        if (r.IsSetting && type == SettingType::Toggle)
+        {
+            const float pw = 50, ph = 28, px = kValueRight - pw, py = y + (kRowH - ph) / 2;
+            const u32 track = raw ? (disabled ? c.Faint : (inherited ? c.Dim : c.Accent)) : c.Line;
+            ui.Rect(px, py, pw, ph, track, ph / 2);
+            ui.Rect(raw ? px + pw - ph + 3 : px + 3, py + 3, ph - 6, ph - 6, raw ? c.AccentInk : c.Ground, (ph - 6) / 2);
+            valueLeft = px;
+        }
+        else
+        {
+            // A choice shows a caret (A opens its list); a choice or a
+            // number that can change sits in a box when selected.
+            const bool caret = r.IsSetting && type == SettingType::Choice && !disabled;
+            const float vw = Font.Measure(value.c_str(), 17, FontWeight::Medium);
+            float x = kValueRight - (caret ? 18 : 0) - vw;
+            if (selected && r.IsSetting && !disabled)
+                ui.Outline(x - 12, y + 10, kValueRight - x + 24, kRowH - 20, c.Accent, 10, 1.5f);
+            Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium);
+            if (caret)
+                DrawCaret(ui, kValueRight - 10, y + kRowH / 2 - 2, valueInk);
+            valueLeft = x - (selected ? 12 : 0);
+        }
+        Font.Draw(ui, kRowX + 24, y + 17, name.c_str(), 18, ink, FontWeight::Regular,
+                  std::max(40.f, valueLeft - kRowX - 24 - 16));
+    }
+    ui.PopClip();
+
+    // Scroll position.
+    const float view = kRowsBottom - kRowsTop;
+    const float content = Rows.size() * kRowStep;
+    if (content > view)
+    {
+        const float barH = std::max(40.f, view * view / content);
+        const float barY = kRowsTop + (view - barH) * (Scroll / (content - view));
+        ui.Rect(kRowsX + kRowsW - 8, kRowsTop, 4, view, c.Line, 2);
+        ui.Rect(kRowsX + kRowsW - 8, barY, 4, barH, c.Faint, 2);
+    }
+}
+
+void SettingsScreen::DrawHelp(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(kHelpX, 0, kHelpW, kFooterY, c.Panel);
+    const float x = kHelpX + 32, w = kHelpW - 64;
+
+    if (Shown == Level::Home)
+    {
+        if (Category >= kCategories)
+        {
+            Font.Draw(ui, x, 40, T("Use all-game settings"), 22, c.Ink, FontWeight::Medium, w);
+            Font.DrawWrapped(ui, x, 84, w,
+                             Cfg.HasGame(GameKeyName)
+                                 ? T("Press A to drop the values you set for this game. It then uses the "
+                                     "settings of all games again.")
+                                 : T("This game has no settings of its own: it uses those of all games."),
+                             16, c.Dim);
+            return;
+        }
+        // What the category holds.
+        const SettingCategory cat = (SettingCategory)Category;
+        Font.Draw(ui, x, 40, CategoryName(cat), 22, c.Ink, FontWeight::Medium, w);
+        float y = Font.DrawWrapped(ui, x, 84, w, CategoryHelp(cat), 16, c.Dim);
+        if (!GameKeyName.empty())
+            y = Font.DrawWrapped(ui, x, y + 12, w,
+                                 T("What you change here applies to this game only; the other games keep the "
+                                   "settings of all games. Dots mark this game's own values."),
+                                 16, c.Dim);
+        y += 24;
+        Font.Draw(ui, x, y, T("In this category"), 15, c.Faint, FontWeight::Medium, w);
+        y += 30;
+        auto item = [&](const char* name) {
+            if (y > kFooterY - 40)
+                return;
+            ui.Rect(x + 2, y + 9, 5, 5, c.Faint, 2.5f);
+            Font.Draw(ui, x + 18, y, name, 16, c.Ink, FontWeight::Regular, w - 18);
+            y += 28;
+        };
+        for (int i = 0; i < (int)SettingId::Count; i++)
+            if (Setting((SettingId)i).Category == cat)
+                item(T(Setting((SettingId)i).Name));
+        if (cat == SettingCategory::Input)
+            item(T("Buttons and hotkeys"));
+        return;
+    }
+
+    if (Rows.empty())
+        return;
+    const Row& r = Rows[Selected];
+    std::string title, help, disabled;
+    if (r.IsSetting)
+    {
+        const SettingDef& d = Setting(r.Id);
+        title = T(d.Name);
+        help = T(d.Help);
+        disabled = DisabledReason(r.Id);
+    }
+    else if (r.IsBind)
+    {
+        title = T(Binding(r.BindId).Name);
+        help = BindHelp(r.BindId);
+        if (!GameKeyName.empty())
+            disabled = T("The buttons are the same for every game: change them in Settings from the side menu.");
+    }
+    else
+    {
+        title = r.Name;
+        help = r.Help;
+        disabled = r.Disabled;
+    }
+
+    Font.Draw(ui, x, 40, title.c_str(), 22, c.Ink, FontWeight::Medium, w);
+    float y = Font.DrawWrapped(ui, x, 84, w, help.c_str(), 16, c.Dim);
+    if (!disabled.empty())
+        y = Font.DrawWrapped(ui, x, y + 12, w, disabled.c_str(), 16, c.Warn);
+    else if (Context.InGame && r.IsSetting && AppliesAtNextStart(r.Id))
+        y = Font.DrawWrapped(ui, x, y + 12, w,
+                             T("The game is running: this takes effect the next time it starts."), 16, c.Warn);
+
+    if (r.IsSetting && !GameKeyName.empty() && Setting(r.Id).PerGame)
+    {
+        const SettingDef& d = Setting(r.Id);
+        y += 20;
+        Font.Draw(ui, x, y, T("All games"), 16, c.Dim);
+        Font.Draw(ui, x + 120, y, d.Label(Cfg.Get(r.Id)).c_str(), 16, c.Ink, FontWeight::Regular, w - 120);
+        y += 30;
+        Font.Draw(ui, x, y, T("This game"), 16, c.Dim);
+        const std::string own = Overridden(r.Id) ? d.Label(Value(r.Id)) : std::string(T("Same as all games"));
+        Font.Draw(ui, x + 120, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular, w - 120);
+    }
+}
+
+void SettingsScreen::DrawPopup(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    if (!Changeable())
+        return;
+    const SettingDef& d = Setting(Rows[Selected].Id);
+    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x50000000);
+
+    // Under the row, at its value; above it when there is no room below.
+    const float rowTop = RowTop(Selected);
+    float w, h;
+    if (PopupKind == Popup::Choice)
+    {
+        w = 240;
+        for (int i = 0; i < (int)d.Values.size(); i++)
+            w = std::max(w, Font.Measure(d.Label(i).c_str(), 17, FontWeight::Medium) + 80);
+        w = std::min(w, kRowW - 40);
+        h = d.Values.size() * kItemH + 2 * kPopupPad;
+    }
+    else
+    {
+        w = 300;
+        h = 100;
+    }
+    const float x = kValueRight + 12 - w;
+    float y = rowTop + kRowH + 8;
+    if (y + h > kFooterY - 8)
+        y = rowTop - 8 - h;
+    y = std::max(8.f, y);
+    PopupBox = {x, y, w, h};
+
+    // The row stays visible over the dimming.
+    ui.Rect(kRowX, rowTop, kRowW, kRowH, c.Selection, 12);
+    ui.Outline(kRowX - 3, rowTop - 3, kRowW + 6, kRowH + 6, c.Accent, 15, 3);
+    Font.Draw(ui, kRowX + 24, rowTop + 17, T(d.Name), 18, c.Ink, FontWeight::Regular, kRowW - w - 48);
+
+    ui.Rect(x, y + 4, w, h, 0x40000000, 16);
+    ui.Rect(x, y, w, h, c.Panel, 16);
+    ui.Outline(x, y, w, h, c.Line, 16, 1);
+
+    if (PopupKind == Popup::Choice)
+    {
+        PopupItemsTop = y + kPopupPad;
+        const int current = Value(d.Id);
+        for (int i = 0; i < (int)d.Values.size(); i++)
+        {
+            const float iy = PopupItemsTop + i * kItemH;
+            if (i == PopupValue)
+            {
+                ui.Rect(x + kPopupPad, iy + 2, w - 2 * kPopupPad, kItemH - 4, c.Selection, 11);
+                ui.Outline(x + kPopupPad, iy + 2, w - 2 * kPopupPad, kItemH - 4, c.Accent, 11, 2);
+            }
+            // The value now has a dot.
+            if (i == current)
+                ui.Rect(x + 22, iy + kItemH / 2 - 4, 8, 8, c.Accent, 4);
+            Font.Draw(ui, x + 42, iy + 12, d.Label(i).c_str(), 17, i == current ? c.Accent : c.Ink,
+                      i == current ? FontWeight::Medium : FontWeight::Regular, w - 42 - 16);
+        }
+        return;
+    }
+
+    // A number: - value +, and its range.
+    const float bw = 56, bh = 48, by = y + 14;
+    MinusBox = {x + 16, by, bw, bh};
+    PlusBox = {x + w - 16 - bw, by, bw, bh};
+    NumberBox = {MinusBox.X + bw + 8, by, PlusBox.X - MinusBox.X - bw - 16, bh};
+    const bool canDown = PopupValue > d.Min, canUp = PopupValue < d.Max;
+    auto button = [&](const Box& b, const char* label, bool enabled) {
+        ui.Rect(b.X, b.Y, b.W, b.H, enabled ? c.Active : c.Panel, 12);
+        ui.Outline(b.X, b.Y, b.W, b.H, enabled ? c.Line : c.Active, 12, 1);
+        const float lw = Font.Measure(label, 26, FontWeight::Medium);
+        Font.Draw(ui, b.X + (b.W - lw) / 2, b.Y + 6, label, 26, enabled ? c.Ink : c.Faint, FontWeight::Medium);
+    };
+    button(MinusBox, "\xE2\x88\x92", canDown); // U+2212
+    button(PlusBox, "+", canUp);
+    const std::string v = std::to_string(PopupValue);
+    const float vw = Font.Measure(v.c_str(), 28, FontWeight::Medium);
+    Font.Draw(ui, NumberBox.X + (NumberBox.W - vw) / 2, by + 6, v.c_str(), 28, c.Accent, FontWeight::Medium);
+    char range[32];
+    snprintf(range, sizeof(range), "%d \xE2\x80\x93 %d", d.Min, d.Max); // en dash
+    const float rw = Font.Measure(range, 14);
+    Font.Draw(ui, x + (w - rw) / 2, y + h - 30, range, 14, c.Dim);
+}
+
+void SettingsScreen::DrawFooter(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(0, kFooterY, UiRender::kWidth, kFooterH, c.Sidebar);
+    ui.Rect(0, kFooterY, UiRender::kWidth, 1, c.Line);
+
+    Hints.clear();
+    auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
+    const char* left = nullptr;
+    if (PopupKind == Popup::Choice)
+    {
+        add("A", "Select", HidNpadButton_A);
+        add("B", "Cancel", HidNpadButton_B);
+        left = T("Up / Down: choose");
+    }
+    else if (PopupKind == Popup::Number)
+    {
+        add("A", "OK", HidNpadButton_A);
+        add("B", "Cancel", HidNpadButton_B);
+        left = T("Left / Right: adjust");
+    }
+    else if (Shown == Level::Home)
+    {
+        if (Category < kCategories)
+            add("A", "Open", HidNpadButton_A);
+        else if (Cfg.HasGame(GameKeyName))
+            add("A", "Remove", HidNpadButton_A);
+        add("B", "Close", HidNpadButton_B);
+        left = T(GameKeyName.empty() ? "Settings for every game" : "Settings for this game only");
+    }
+    else if (!Rows.empty() && Rows[Selected].IsBind)
+    {
+        if (GameKeyName.empty())
+        {
+            const Bind b = Rows[Selected].BindId;
+            add("A", "Change", HidNpadButton_A);
+            if (Cfg.GetBind(b))
+                add("X", "Clear", HidNpadButton_X);
+            if (Cfg.GetBind(b) != Binding(b).Default)
+                add("Y", "Default", HidNpadButton_Y);
+        }
+        add("B", "Back", HidNpadButton_B);
+    }
+    else
+    {
+        if (Changeable())
+        {
+            const SettingId id = Rows[Selected].Id;
+            const SettingType type = Setting(id).Type;
+            add("A", type == SettingType::Choice ? "Choose" : (type == SettingType::Number ? "Adjust" : "Change"),
+                HidNpadButton_A);
+            if (!GameKeyName.empty() ? Overridden(id) : Cfg.Get(id) != Setting(id).Default)
+                add("Y", GameKeyName.empty() ? "Default" : "Use all games", HidNpadButton_Y);
+        }
+        add("B", "Back", HidNpadButton_B);
+    }
+    if (!left && Shown == Level::Category)
+        left = T(GameKeyName.empty() ? "Settings for every game  \xC2\xB7  L / R: categories"
+                                     : "Settings for this game only  \xC2\xB7  L / R: categories");
+
+    float right = UiRender::kWidth - 28;
+    for (auto it = Hints.rbegin(); it != Hints.rend(); ++it)
+    {
+        const float labelW = Font.Measure(it->Label, 16);
+        const float w = 26 + 8 + labelW;
+        const float x = right - w;
+        const float y = kFooterY + 15;
+        ui.Rect(x, y, 26, 26, c.Chip, 13);
+        const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
+        Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
+        Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
+        it->X = x - 8;
+        it->Y = kFooterY;
+        it->W = w + 16;
+        it->H = kFooterH;
+        right = x - 24;
+    }
+
+    if (left)
+        Font.Draw(ui, 28, kFooterY + 17, left, 16, c.Dim, FontWeight::Regular, std::max(0.f, right - 28 - 16));
+}
+
+}

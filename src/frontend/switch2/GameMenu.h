@@ -1,0 +1,207 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_GAMEMENU_H
+#define SWITCH2_GAMEMENU_H
+
+#include <string>
+#include <vector>
+
+#include <switch/types.h>
+
+#include "Config.h"
+#include "SaveStates.h"
+#include "UiRender.h"
+
+namespace melonDS { struct ARCode; struct ARCodeCat; class ARCodeFile; }
+
+namespace Switch2
+{
+
+class UiFont;
+
+// The menu over the paused game (the Menu hotkey): a list on the left
+// (Continue, Save states, Cheats, Close lid, Reset, Display, Settings, Close
+// game) and, on the right, the page of the selected entry: the eight save
+// state slots with their pictures, the cheat codes, a few display settings
+// (seen at once on the game behind), or a line about the entry. Controller
+// and touch. It does nothing to the console itself: Update returns what to
+// do, and the caller reports back (SetSlot, SetMessage...).
+class GameMenu
+{
+public:
+    enum class Action
+    {
+        None,
+        Continue,        // close the menu; the game goes on
+        SaveSlot,        // save a state in Slot()
+        LoadSlot,        // load the state of Slot()
+        DeleteSlot,      // delete the state of Slot()
+        UndoLoad,        // back to the state before the last load
+        ToggleLid,
+        Reset,
+        CloseGame,
+        OpenSettings,    // this game's settings screen
+        SettingsChanged, // a display setting or the cheats switch changed: apply
+        CheatsChanged,   // a code was switched: apply the codes, save the file
+    };
+
+    struct GameInfo
+    {
+        std::string GameKey;      // Config::GameKey, empty for the firmware
+        std::string Title;
+        std::string Detail;       // the header's second line
+        const u8* Icon = nullptr; // 32x32 RGBA, or null
+        bool HasROM = false;      // save states and cheats need one
+        std::string StateName;    // "<ROM name>.ml1", for the help text
+        melonDS::ARCodeFile* Cheats = nullptr;
+        std::string CheatName;    // "<ROM name>.mch"
+    };
+
+    GameMenu(UiFont& font, Config& config) : Font(font), Cfg(config) {}
+    ~GameMenu();
+    GameMenu(const GameMenu&) = delete;
+    GameMenu& operator=(const GameMenu&) = delete;
+
+    void Open(const GameInfo& info);
+    // Frees the pictures (GL textures).
+    void Close();
+
+    // What a slot (1 ... SaveStates::kSlots) holds.
+    void SetSlot(int slot, const SaveStates::SlotInfo& info);
+    void SetUndo(bool available) { CanUndo = available; }
+    void SetLid(bool closed) { LidClosed = closed; }
+    // A line in the footer for a few seconds ("Saved in slot 3").
+    void SetMessage(const std::string& text, bool warn = false);
+    // While set, the menu shows only this ("Saving in slot 3...") and takes
+    // no input; an empty text ends it.
+    void SetBusy(const std::string& text) { Busy = text; }
+
+    // One frame of input: buttons pressed and held, the touch in logical
+    // pixels (UiRender).
+    Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
+    // The slot of the last SaveSlot, LoadSlot or DeleteSlot.
+    int Slot() const { return ActionSlot; }
+
+    void Render(UiRender& ui);
+
+private:
+    enum class Entry { Continue, SaveStates, Cheats, Lid, Reset, Display, Settings, CloseGame, Count };
+    enum class Focus { Entries, Page };
+
+    struct SlotView
+    {
+        bool Exists = false;
+        u64 SavedAt = 0;
+        UiTexture Picture;
+    };
+
+    struct CheatRow
+    {
+        enum Kind { Master, Header, Code } Type = Code;
+        std::string Name;
+        melonDS::ARCode* CodePtr = nullptr;
+        melonDS::ARCodeCat* Cat = nullptr; // the code's category, null at the top level
+        float Y = 0, H = 0;                // within the list
+    };
+
+    struct Dialog
+    {
+        bool Open = false;
+        std::string Title, Text, Confirm;
+        Action OnConfirm = Action::None;
+        int SlotNum = 0;
+        int Choice = 0; // 0: Cancel (the default), 1: the action
+        float ButtonX[2] = {}, ButtonY = 0, ButtonW = 0, ButtonH = 0;
+    };
+
+    struct Hint
+    {
+        const char* Key;
+        const char* Label;
+        u64 Button;
+        float X, Y, W, H;
+    };
+
+    // The slot index used for "Undo load" in the slot grid.
+    static constexpr int kUndoCell = SaveStates::kSlots;
+
+    Action Activate(Entry entry);
+    Action UpdateStates(u64 down, u64 nav);
+    Action UpdateCheats(u64 down, u64 nav);
+    Action UpdateDisplay(u64 down, u64 nav);
+    Action UpdateDialog(u64 down, u64 nav);
+    void Ask(const std::string& title, const std::string& text, const std::string& confirm, Action action, int slot);
+    Action ToggleCheat(int row);
+    bool ChangeDisplay(int row, int direction, bool wrap);
+    int DisplayValue(SettingId id) const;
+    bool CheatsOn() const;
+    bool PageFocusable(Entry entry) const;
+    int SavedCount() const;
+    void BuildCheatRows();
+    void SelectCheat(int row);
+    void KeepCheatVisible();
+    float CheatViewHeight() const;
+    float CheatContentHeight() const;
+    void HandleTouch(bool touching, float x, float y, Action& action);
+    void Tap(float x, float y, Action& action);
+
+    void DrawEntries(UiRender& ui);
+    void DrawStates(UiRender& ui, bool focused);
+    void DrawCheats(UiRender& ui, bool focused);
+    void DrawDisplay(UiRender& ui, bool focused);
+    void DrawNote(UiRender& ui, const char* title, const std::string& text);
+    void DrawFooter(UiRender& ui);
+    void DrawDialog(UiRender& ui);
+    void DrawBusy(UiRender& ui);
+    void DrawToggle(UiRender& ui, float right, float y, float h, bool on, bool dim);
+
+    UiFont& Font;
+    Config& Cfg;
+    GameInfo Game;
+    UiTexture Icon;
+    SlotView Slots[SaveStates::kSlots];
+    bool CanUndo = false;
+    bool LidClosed = false;
+
+    Entry Selected = Entry::Continue;
+    Focus FocusOn = Focus::Entries;
+    int SlotSel = 0;
+    int CheatSel = 0;
+    int DisplaySel = 0;
+    std::vector<CheatRow> CheatRows;
+    float CheatScroll = 0, CheatScrollTarget = 0;
+
+    Dialog Prompt;
+    std::string Busy;
+    std::string Message;
+    bool MessageWarn = false;
+    u64 MessageUntilMS = 0;
+    int ActionSlot = 0;
+
+    int RepeatFrames = 0;
+    u64 PendingDown = 0;
+    bool TouchWasDown = false;
+    bool Dragging = false;
+    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    std::vector<Hint> Hints;
+};
+
+}
+
+#endif

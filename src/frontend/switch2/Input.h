@@ -1,0 +1,52 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_INPUT_H
+#define SWITCH2_INPUT_H
+
+#include <switch.h>
+
+namespace Switch2
+{
+
+// The first controller (or handheld mode) and the touch screen.
+class Input
+{
+public:
+    void Init();
+    void Update();
+
+    // HidNpadButton bits pressed this frame / held.
+    u64 Down() const { return ButtonsDown; }
+    u64 Held() const { return ButtonsHeld; }
+
+    // The first touch, scaled to a surface of the given size.
+    bool GetTouch(int surfaceWidth, int surfaceHeight, int& x, int& y) const;
+
+private:
+    PadState Pad;
+    u64 ButtonsDown = 0;
+    u64 ButtonsHeld = 0;
+
+    bool Touching = false;
+    int TouchX = 0, TouchY = 0;
+};
+
+}
+
+#endif

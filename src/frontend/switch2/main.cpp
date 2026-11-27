@@ -1,0 +1,1104 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+// melonDS for Nintendo Switch 2 (ounce-devkit). The main thread runs the
+// ROM list or the emulator, one frame per loop; audio has its own thread.
+
+#include <memory>
+#include <stdio.h>
+#include <string.h>
+#include <string>
+
+#include <arpa/inet.h>
+#include <switch.h>
+
+#include "NDS.h"
+#include "Platform.h"
+#include "version.h"
+
+#include "Audio.h"
+#include "Canvas.h"
+#include "Clock.h"
+#include "Config.h"
+#include "Controls.h"
+#include "Emulator.h"
+#include "FrameDelay.h"
+#include "GameMenu.h"
+#include "Input.h"
+#include "Lang.h"
+#include "Library.h"
+#include "Log.h"
+#include "Perf.h"
+#include "RomInfo.h"
+#include "SaveStates.h"
+#include "SettingsUi.h"
+#include "Theme.h"
+#include "UiFont.h"
+#include "UiRender.h"
+#include "Util.h"
+#include "Video.h"
+
+using namespace Switch2;
+
+namespace
+{
+
+// Fast-forward at Max speed runs frames until this much time has passed,
+// then shows the last one: about one screen refresh, so that the screen
+// keeps showing frames while the emulation runs as fast as the CPU can.
+constexpr u64 kFastForwardBudgetUS = 15000;
+// How long a message stays up, and how long it fades.
+constexpr u64 kToastMS = 1800;
+constexpr u64 kToastFadeMS = 300;
+
+// How the emulation loop is paced; the other three are kept for comparison
+// (Settings > Performance > Pacing). The swap interval is 1 in all of them.
+// The order is that of the Pacing setting's choices (Config.cpp).
+enum class Pacing
+{
+    Vsync,     // show the frame (vsync paces), keep the sound in step by its rate (Audio::Regulate)
+    Smooth,    // emulate, wait for the audio clock (Audio::Pace), then show the frame
+    OldAudio,  // the earlier default: show the frame, then wait for audout's bursts (Audio::SyncWait)
+    VsyncOnly, // show the frame, no audio wait: does vsync alone hold frames to the screen?
+    Count,
+};
+
+const char* PacingName(Pacing pacing)
+{
+    switch (pacing)
+    {
+    case Pacing::Vsync: return "vsync rate";
+    case Pacing::Smooth: return "smooth";
+    case Pacing::OldAudio: return "old audio";
+    case Pacing::VsyncOnly: return "vsync only";
+    default: return "?";
+    }
+}
+
+// The settings as the parts of the frontend take them.
+DisplaySettings DisplayFrom(const SettingValues& v)
+{
+    auto get = [&](SettingId id) { return v[(size_t)id]; };
+    constexpr float kWide = (16.f / 9.f) / (4.f / 3.f);
+    DisplaySettings d;
+    d.Layout = (ScreenLayoutType)get(SettingId::ScreenLayout);
+    d.Sizing = (ScreenSizing)get(SettingId::ScreenSizing);
+    d.Rotation = (ScreenRotation)get(SettingId::ScreenRotation);
+    d.Gap = ScreenGapPixels(get(SettingId::ScreenGap));
+    d.Swap = get(SettingId::ScreenSwap) != 0;
+    d.AspectTop = get(SettingId::AspectTop) == kAspect16x9 ? kWide : 1.f;
+    d.AspectBottom = get(SettingId::AspectBottom) == kAspect16x9 ? kWide : 1.f;
+    d.Integer = get(SettingId::IntegerScaling) != 0;
+    d.Linear = get(SettingId::Filtering) == kFilterLinear;
+    return d;
+}
+
+BootOptions BootFrom(const SettingValues& v)
+{
+    auto get = [&](SettingId id) { return v[(size_t)id]; };
+    BootOptions o;
+    o.DSi = get(SettingId::Console) == kConsoleDSi;
+    o.DirectBoot = get(SettingId::DirectBoot) != 0;
+    o.JIT = get(SettingId::JIT) != 0;
+    o.JITBlockSize = get(SettingId::JITBlockSize);
+    o.JITBranch = get(SettingId::JITBranch) != 0;
+    o.JITLiteral = get(SettingId::JITLiteral) != 0;
+    switch (get(SettingId::Renderer))
+    {
+    case kRendererOpenGL: o.Renderer = RendererKind::OpenGL; break;
+    default: o.Renderer = RendererKind::Software; break;
+    }
+    o.RenderScale = std::clamp(get(SettingId::RenderScale) + 1, 1, kMaxRenderScale);
+    o.BetterPolygons = get(SettingId::BetterPolygons) != 0;
+    return o;
+}
+
+// With the screens turned, the D-pad and A, B, X, Y turn with them, as in
+// the Switch 1 port: kSource[rotation][key] is the key whose button now
+// presses it. keys is active-low, in melonDS's order (bit 0 = A, 1 = B,
+// 4 = Right, 5 = Left, 6 = Up, 7 = Down, 10 = X, 11 = Y).
+u32 RotateDSKeys(u32 keys, int rotation)
+{
+    static const int kSource[4][12] = {
+        {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+        {10, 0, 2, 3, 6, 7, 5, 4, 8, 9, 11, 1},
+        {11, 10, 2, 3, 5, 4, 7, 6, 8, 9, 1, 0},
+        {1, 11, 2, 3, 7, 6, 4, 5, 8, 9, 0, 10},
+    };
+    if (rotation <= 0 || rotation > 3)
+        return keys;
+    u32 out = keys & ~0xFFFu;
+    for (int i = 0; i < 12; i++)
+        out |= ((keys >> kSource[rotation][i]) & 1u) << i;
+    return out;
+}
+
+// Every applet notification goes to the log with the time it came (HOME
+// menu, operation mode, exit request). With the default focus handling
+// mode the system suspends the process at once on HOME, before any of
+// them can be handled (Log 18).
+void LogAppletHook(AppletHookType hook, void*)
+{
+    switch (hook)
+    {
+    case AppletHookType_OnFocusState:
+        LogPrint("applet: focus state %d\n", (int)appletGetFocusState());
+        break;
+    case AppletHookType_OnOperationMode:
+        LogPrint("applet: operation mode %d\n", (int)appletGetOperationMode());
+        break;
+    case AppletHookType_OnPerformanceMode:
+        LogPrint("applet: performance mode %d\n", (int)appletGetPerformanceMode());
+        break;
+    case AppletHookType_OnExitRequest:
+        LogPrint("applet: exit request\n");
+        break;
+    case AppletHookType_OnResume:
+        LogPrint("applet: resume\n");
+        break;
+    default:
+        LogPrint("applet: hook %d\n", (int)hook);
+        break;
+    }
+}
+
+bool NxlinkActive = false;
+
+// With nxlink, stdout and stderr go to the host. Otherwise stray printf
+// output (rare messages of the core) goes to stdout.log and Mesa's messages
+// to stderr.log; the frontend log itself is melonDS.log (see Log.h).
+void OpenStdio()
+{
+    MakeDirs(kDataDir);
+
+    if (__nxlink_host.s_addr != 0 && R_SUCCEEDED(socketInitializeDefault()))
+    {
+        nxlinkStdio();
+        NxlinkActive = true;
+        return;
+    }
+
+    if (freopen(DataPath("stdout.log").c_str(), "w", stdout))
+        setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (freopen(DataPath("stderr.log").c_str(), "w", stderr))
+        setvbuf(stderr, nullptr, _IOLBF, 0);
+}
+
+void CloseStdio()
+{
+    fflush(stdout);
+    fflush(stderr);
+    if (NxlinkActive)
+        socketExit();
+}
+
+void LogSystemInfo()
+{
+    LogPrint("melonDS NX2 %s, built %s %s\n", MELONDS_VERSION, __DATE__, __TIME__);
+
+    const u32 hos = hosversionGet();
+    LogPrint("system: version %u.%u.%u, applet type %d\n",
+             HOSVER_MAJOR(hos), HOSVER_MINOR(hos), HOSVER_MICRO(hos), (int)appletGetAppletType());
+
+    s32 priority = 0;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    LogPrint("cores: process mask 0x%llx, main thread on core %d, priority 0x%x\n",
+             (unsigned long long)ProcessCoreMask(), MainThreadCore(), priority);
+
+    u64 total = 0, used = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    LogPrint("memory: %llu MiB available, %llu MiB used\n",
+             (unsigned long long)(total >> 20), (unsigned long long)(used >> 20));
+}
+
+std::string StartDirectory()
+{
+    if (FILE* f = fopen(DataPath("lastdir.txt").c_str(), "r"))
+    {
+        char line[1024] = {};
+        bool ok = fgets(line, sizeof(line), f) != nullptr;
+        fclose(f);
+        line[strcspn(line, "\r\n")] = '\0';
+        // A path on the card (an empty one passed DirExists).
+        if (ok && strstr(line, ":/") && DirExists(line))
+            return line;
+    }
+
+    if (DirExists(kDefaultRomDir))
+        return kDefaultRomDir;
+    return "sdmc:/";
+}
+
+void SaveLastDirectory(const std::string& dir)
+{
+    if (FILE* f = fopen(DataPath("lastdir.txt").c_str(), "w"))
+    {
+        fprintf(f, "%s\n", dir.c_str());
+        fclose(f);
+    }
+}
+
+// Shown with the text console when OpenGL cannot start.
+void ShowFatalError(const char* message)
+{
+    consoleInit(nullptr);
+    printf("melonDS NX2 " MELONDS_VERSION "\n\n%s\n\nLog: %s\n\nPress + to exit.\n",
+           message, DataPath("melonDS.log").c_str());
+
+    PadState pad;
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padInitializeDefault(&pad);
+    while (appletMainLoop())
+    {
+        padUpdate(&pad);
+        if (padGetButtonsDown(&pad) & HidNpadButton_Plus)
+            break;
+        consoleUpdate(nullptr);
+    }
+    consoleExit(nullptr);
+}
+
+}
+
+int main(int argc, char* argv[])
+{
+    UtilInit();
+    RegisterThread("main", threadGetCurHandle(), MainThreadCore());
+    OpenStdio();
+    LogInit(NxlinkActive);
+    LogSystemInfo();
+
+    // Before the video: the output resolution is chosen at startup.
+    Config config;
+    config.Load();
+    const bool output720 = config.Get(SettingId::OutputResolution) == kOutput720p;
+
+    Video video;
+    if (!video.Init(output720 ? 1280 : 1920, output720 ? 720 : 1080))
+    {
+        LogShutdown();
+        ShowFatalError("Could not start OpenGL (EGL + Zink).");
+        CloseStdio();
+        return 1;
+    }
+
+    Theme::Load();
+    UiRender ui;
+    UiFont font;
+    if (!ui.Init() || !font.Init())
+    {
+        video.Shutdown();
+        LogShutdown();
+        ShowFatalError("Could not start the interface (OpenGL shaders or fonts).");
+        CloseStdio();
+        return 1;
+    }
+    const std::string systemFonts = font.SharedFontSummary();
+
+    Input input;
+    input.Init();
+
+    Audio audio;
+    audio.Init(); // the emulator runs without sound if this fails
+
+    Emulator emu;
+    RomInfoCache roms;
+    roms.Start();
+    // Holds GL textures: goes before the GL context (see the end of main).
+    auto library = std::make_unique<Library>(roms, font, config, StartDirectory());
+    library->SetJITAvailable(Emulator::JITAvailable());
+    library->SetSystemFonts(systemFonts);
+    library->SetBios(Emulator::CheckBios());
+    SettingsScreen settings(font, config);
+    bool inSettings = false;
+    // The in-game menu (holds GL textures too: closed before the GL context).
+    GameMenu menu(font, config);
+    bool inMenu = false;
+
+    Clocks clock;
+    clock.Init(); // the CPU and GPU stay at the system's rates if this fails
+
+    PerfMonitor perf;
+    perf.SetClock(clock.Cpu.Check(), clock.Cpu.IsMax());
+    perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
+    Canvas overlay(1, 1);
+    bool showOverlay = true;
+    bool overlayChanged = true;
+
+    Pacing pacing = Pacing::Vsync; // Video::Init set swap interval 1
+    perf.SetPacing(PacingName(pacing));
+    perf.SetPresent(FrameQueueName(video.GetFrameQueue()), video.SwapInterval());
+
+    // The frame delay applies where the GPU wait of the one frame queue
+    // paces the loop (see FrameDelay).
+    FrameDelay frameDelay;
+    auto delayApplies = [&]()
+    {
+        return pacing == Pacing::Vsync && video.GetFrameQueue() == FrameQueue::OneFrame;
+    };
+    auto updateDelay = [&]()
+    {
+        video.SetFrameDelay(frameDelay.GetMode() == DelayMode::Auto && delayApplies());
+        perf.SetDelay(DelayModeName(frameDelay.GetMode()));
+    };
+    updateDelay();
+
+    // Ends the current report window (perf, audio, JIT), so that each covers
+    // one setting only.
+    auto report = [&]()
+    {
+        perf.Report(audio.TakeStats());
+        perf.LogJIT(Emulator::TakeJITStats());
+        perf.LogRenderer(emu.TakeRendererStats());
+        perf.LogPresent(video.TakePresentStats());
+        perf.LogLatency(video.TakeLatencyStats(), video.LatencyKey());
+        perf.LogDelay(frameDelay.TakeStats());
+    };
+
+    bool inGame = false;
+    std::string currentGame; // its Config::GameKey; empty for the firmware
+    int rotation = 0;        // the running game's screen rotation (D-pad and buttons follow)
+    Controls controls;
+    bool fastForward = false;     // this frame
+    int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
+    // What a stretch of fast-forward achieved, logged when it ends.
+    u64 ffStartUS = 0, ffEmulated = 0, ffShown = 0;
+    auto endFastForward = [&]()
+    {
+        const double seconds = (TimeUS() - ffStartUS) / 1e6;
+        if (ffShown && seconds > 0)
+            LogPrint("fast-forward: %llu frames in %.2f s = %.2fx speed, %llu shown (%.0f fps)\n",
+                     (unsigned long long)ffEmulated, seconds, ffEmulated / seconds / kTargetFrameRate,
+                     (unsigned long long)ffShown, ffShown / seconds);
+    };
+
+    // A message in the top-right corner during a game ("Quick save").
+    std::string toastText;
+    u64 toastUntilMS = 0;
+    auto showToast = [&](const std::string& text)
+    {
+        toastText = text;
+        toastUntilMS = TimeMS() + kToastMS;
+        LogPrint("message: %s\n", text.c_str());
+    };
+    auto drawToast = [&](UiRender& r)
+    {
+        const u64 now = TimeMS();
+        if (now >= toastUntilMS || toastText.empty())
+            return;
+        const u64 left = toastUntilMS - now;
+        const float alpha = left < kToastFadeMS ? (float)left / kToastFadeMS : 1.f;
+        auto fade = [&](u32 color) { return ((u32)(((color >> 24) & 0xFF) * alpha) << 24) | (color & 0xFFFFFF); };
+        font.SetScale(r.Scale());
+        const Palette& c = Theme::Colors();
+        const float w = font.Measure(toastText.c_str(), 20, FontWeight::Medium) + 48;
+        const float x = UiRender::kWidth - 24 - w, y = 24;
+        r.Rect(x, y, w, 52, fade(c.Panel & 0xF0FFFFFF), 26);
+        font.Draw(r, x + 24, y + 13, toastText.c_str(), 20, fade(c.Ink), FontWeight::Medium);
+    };
+    u64 lastFrameEnd = 0;
+    u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
+
+    // Puts the settings that take effect at once into place: those of the
+    // running game (its own over those of all games), or of all games
+    // outside a game. The CPU clock only changes during a game.
+    auto applySettings = [&]()
+    {
+        const SettingValues v = config.Effective(inGame ? currentGame : "");
+        auto get = [&](SettingId id) { return v[(size_t)id]; };
+        bool changed = false;
+
+        const Pacing newPacing = (Pacing)std::clamp(get(SettingId::Pacing), 0, (int)Pacing::Count - 1);
+        const FrameQueue newQueue = (FrameQueue)std::clamp(get(SettingId::FrameQueue), 0, (int)FrameQueue::Count - 1);
+        const DelayMode newDelay = get(SettingId::FrameDelay) == kDelayAuto ? DelayMode::Auto : DelayMode::Off;
+        const bool newClockMax = inGame && get(SettingId::CpuClock) == kClockMax && clock.Cpu.Available();
+        const bool newGpuMax = inGame && get(SettingId::GpuClock) == kClockMax && clock.Gpu.Available();
+        // Each report covers one setting only: end it before a change.
+        if (inGame && !inMenu && (newPacing != pacing || newQueue != video.GetFrameQueue() ||
+                       newDelay != frameDelay.GetMode() || newClockMax != clock.Cpu.IsMax() ||
+                       newGpuMax != clock.Gpu.IsMax()))
+            report();
+
+        if (newPacing != pacing)
+        {
+            pacing = newPacing;
+            audio.ResetRate(); // the other pacings run at the base rate
+            perf.SetPacing(PacingName(pacing));
+            changed = true;
+        }
+        if (newQueue != video.GetFrameQueue())
+        {
+            video.SetFrameQueue(newQueue);
+            perf.SetPresent(FrameQueueName(newQueue), video.SwapInterval());
+            changed = true;
+        }
+        if (newDelay != frameDelay.GetMode())
+        {
+            frameDelay.SetMode(newDelay);
+            changed = true;
+        }
+        if (changed)
+            updateDelay();
+        if (get(SettingId::AudioLatency) != audio.TargetIndex())
+            audio.SetTarget(get(SettingId::AudioLatency));
+        if (newClockMax != clock.Cpu.IsMax())
+        {
+            clock.Cpu.SetMax(newClockMax);
+            perf.SetClock(clock.Cpu.Check(), clock.Cpu.IsMax());
+        }
+        if (newGpuMax != clock.Gpu.IsMax())
+        {
+            clock.Gpu.SetMax(newGpuMax);
+            perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
+        }
+        showOverlay = get(SettingId::Overlay) != 0;
+        // The language: System follows the console's; Korean needs the
+        // console's Korean font (UiFont).
+        Language language = Language::English;
+        switch (get(SettingId::Language))
+        {
+        case kLanguageSystem: language = SystemLanguage(); break;
+        case kLanguageKorean: language = Language::Korean; break;
+        default: break;
+        }
+        if (language == Language::Korean && !font.CanRender("\xED\x95\x9C"))
+        {
+            LogPrint("lang: no Korean font; English instead\n");
+            language = Language::English;
+        }
+        if (language != UiLanguage())
+        {
+            SetUiLanguage(language);
+            LogPrint("lang: %s\n", language == Language::Korean ? "Korean" : "English");
+        }
+        video.SetDisplay(DisplayFrom(v));
+        rotation = get(SettingId::ScreenRotation);
+        controls.SetBindings(config.GetBinds(), get(SettingId::FastForwardMode) == kFastForwardToggle);
+        static const int kFastForwardFrames[] = {2, 3, 4, 0};
+        fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
+        emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
+        perf.DrawOverlay(overlay);
+        overlayChanged = true;
+    };
+    applySettings();
+
+    auto beginSession = [&](const std::string& name)
+    {
+        inGame = true;
+        applySettings();
+        controls.Reset();
+        fastForward = false;
+        toastUntilMS = 0;
+        audio.Attach(emu.GetNDS());
+        audio.ResetRate();
+        audio.TakeStats(); // count from the first frame
+        Emulator::TakeJITStats();
+        video.TakePresentStats();
+        video.SetLatencyActive(true);
+        frameDelay.Reset();
+        emu.TakeRender2DTicks();
+        emu.TakeRendererStats();
+        perf.SetJIT(emu.JITEnabled());
+        perf.SetRenderer(emu.RendererLabel(), emu.Renderer() != RendererKind::Software);
+        perf.BeginSession(name);
+        perf.DrawOverlay(overlay);
+        overlayChanged = true;
+        lastFrameEnd = TimeUS();
+        lastSwapUS = 0;
+        if (!emu.RendererNote().empty())
+            showToast(emu.RendererNote());
+    };
+
+    // A box over the library for a frame before a game starts with the
+    // OpenGL renderer, whose setup (shaders, textures) takes a moment.
+    auto noteRendererStart = [&](const BootOptions& options)
+    {
+        if (options.Renderer == RendererKind::Software)
+            return;
+        const std::string text = T("Starting the renderer");
+        video.PresentUi(ui, [&](UiRender& r)
+        {
+            library->Render(r);
+            font.SetScale(r.Scale());
+            const Palette& c = Theme::Colors();
+            r.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x80000000);
+            const float w = 460, h = 90, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2 - 20;
+            r.Rect(x, y, w, h, c.Panel, 20);
+            const float tw = font.Measure(text.c_str(), 20, FontWeight::Medium);
+            font.Draw(r, x + (w - tw) / 2, y + 30, text.c_str(), 20, c.Ink, FontWeight::Medium);
+        });
+    };
+
+    auto startGame = [&](const std::string& path)
+    {
+        config.Save();
+        const std::string key = Config::GameKeyForROM(path);
+        std::string err;
+        const BootOptions options = BootFrom(config.Effective(key));
+        noteRendererStart(options);
+        if (!emu.LoadROM(path, audio.SampleRate(), options, err))
+        {
+            LogPrint("error: %s\n", err.c_str());
+            library->SetMessage(err);
+            return;
+        }
+        if (config.HasGame(key))
+            LogPrint("settings: %s has settings of its own\n", key.c_str());
+        library->NoteLaunched(path);
+        currentGame = key;
+        beginSession(path);
+    };
+
+    auto startFirmware = [&]()
+    {
+        config.Save();
+        std::string err;
+        const BootOptions options = BootFrom(config.Effective(""));
+        noteRendererStart(options);
+        if (!emu.BootFirmware(audio.SampleRate(), options, err))
+        {
+            LogPrint("error: %s\n", err.c_str());
+            library->SetMessage(err);
+            return;
+        }
+        currentGame.clear();
+        beginSession(emu.IsDSi() ? "DSi firmware" : "DS firmware");
+    };
+
+    auto stopGame = [&]()
+    {
+        if (!inGame)
+            return;
+        if (inMenu)
+        {
+            inMenu = false;
+            inSettings = false;
+            menu.Close();
+            LogPrint("menu: closed with the game\n");
+        }
+        if (fastForward)
+            endFastForward();
+        LatencySummary latency[LatencyStats::kKeys];
+        video.TakeLatencySession(latency);
+        video.SetLatencyActive(false);
+        perf.LogLatencySession(latency);
+        perf.EndSession();
+        audio.Attach(nullptr);
+        emu.Unload();
+        inGame = false;
+        currentGame.clear();
+        applySettings(); // back to those of all games, the clock to the system's
+    };
+
+    // The in-game menu: the game waits (no frames, no sound, no latency
+    // records; the statistics leave the time out) until it closes.
+    u64 menuOpenedUS = 0;
+    int menuFrames = 0; // since it opened
+    auto openMenu = [&]()
+    {
+        if (fastForward)
+        {
+            endFastForward();
+            fastForward = false;
+        }
+        report();
+        perf.Pause();
+        video.SetLatencyActive(false, true);
+        audio.Attach(nullptr);
+        emu.SetMicBlow(false);
+
+        GameMenu::GameInfo info;
+        info.GameKey = currentGame;
+        RomInfo rom;
+        const std::string path = emu.ROMPath();
+        info.HasROM = !path.empty();
+        const char* console = emu.IsDSi() ? "DSi" : "DS";
+        if (info.HasROM)
+        {
+            info.Title = library->GameTitle(path, &rom);
+            info.Icon = rom.HasIcon ? rom.Icon : nullptr;
+            info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
+            info.StateName = FileNameOf(SaveStates::StatePath(path, 1));
+            info.Cheats = emu.Cheats();
+            info.CheatName = FileNameOf(emu.CheatPath());
+        }
+        else
+        {
+            info.Title = TF("%s firmware", console);
+            info.Detail = T("Paused");
+        }
+        menu.Open(info);
+        menu.SetLid(emu.LidClosed());
+        menu.SetUndo(emu.CanUndoLoad());
+        const u64 t0 = TimeUS();
+        if (info.HasROM)
+            for (int i = 1; i <= SaveStates::kSlots; i++)
+                menu.SetSlot(i, SaveStates::ReadSlot(path, i));
+        LogPrint("menu: opened (slots read in %.1f ms)\n", (TimeUS() - t0) / 1000.0);
+        menuOpenedUS = TimeUS();
+        menuFrames = 0;
+        inMenu = true;
+    };
+    auto closeMenu = [&]()
+    {
+        inMenu = false;
+        inSettings = false;
+        menu.Close();
+        config.Save();
+        audio.Attach(emu.GetNDS());
+        audio.ResetRate();
+        audio.Prime();
+        audio.TakeStats();
+        video.TakePresentStats();
+        video.SetLatencyActive(true, true);
+        frameDelay.Reset();
+        emu.TakeRender2DTicks();
+        emu.TakeRendererStats();
+        Emulator::TakeJITStats();
+        perf.Resume();
+        // The button that closed the menu does nothing in the game.
+        controls.Reset();
+        controls.Suppress(input.Held());
+        lastFrameEnd = TimeUS();
+        lastSwapUS = 0;
+        LogPrint("menu: closed after %.1f s\n", (TimeUS() - menuOpenedUS) / 1e6);
+    };
+    // Saving and loading a state take a moment (a state is about 19 MB): the
+    // menu first shows that it is busy for one frame, then does it.
+    enum class MenuWork { None, Save, Load };
+    MenuWork menuWork = MenuWork::None;
+    int menuWorkSlot = 0;
+
+    // A ROM given as the first argument (nxlink -a, forwarders) starts at once.
+    if (argc > 1 && argv[1] && FileExists(argv[1]))
+        startGame(argv[1]);
+
+    // Closing the software from the HOME menu then asks us to exit
+    // (appletMainLoop returns false) instead of ending the process at once,
+    // so that the save, the settings and the clock are put away first. The
+    // system waits up to 15 seconds.
+    const bool exitLocked = R_SUCCEEDED(appletLockExit());
+    bool quitFromMenu = false;
+    AppletHookCookie appletHookCookie;
+    appletHook(&appletHookCookie, LogAppletHook, nullptr);
+    LogPrint("startup: done, main loop\n");
+    LogSetImmediate(false); // the writer thread from here on (see Log.h)
+
+    while (appletMainLoop())
+    {
+        // Before the input is read, so that the frame shows input that is as
+        // fresh as the frame queue allows (see Video::WaitPrevious), and
+        // fresher still by the frame delay (see FrameDelay).
+        const bool running = inGame && !inMenu;
+        const u64 gpuWaitUS = running ? video.WaitPrevious(!fastForward) : 0;
+        if (inGame && inMenu)
+            video.WaitPrevious(true); // the menu's frames keep the queue as short (PresentPaused)
+        const u64 delayUS = running ? frameDelay.Wait(gpuWaitUS, video.HeldBeforeSwap(), delayApplies() && !fastForward) : 0;
+        input.Update();
+        video.MarkInput();
+        const u64 down = input.Down();
+        const u64 held = input.Held();
+
+        if (!inGame)
+        {
+            // Touch in the UI's logical pixels.
+            int touchX = 0, touchY = 0;
+            const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+
+            if (inSettings)
+            {
+                const SettingsScreen::Action action = settings.Update(down, held, touching, (float)touchX, (float)touchY);
+                if (action == SettingsScreen::Action::Changed)
+                    applySettings();
+                if (action == SettingsScreen::Action::Close)
+                {
+                    inSettings = false;
+                    config.Save();
+                }
+                video.PresentUi(ui, [&](UiRender& r) { inSettings ? settings.Render(r) : library->Render(r); });
+                continue;
+            }
+
+            Library::Action action = library->Update(down, held, touching, (float)touchX, (float)touchY);
+            if (action == Library::Action::Quit)
+            {
+                quitFromMenu = true;
+                break;
+            }
+            if (action == Library::Action::OpenSettings || action == Library::Action::OpenGameSettings)
+            {
+                SettingsContext context;
+                context.JITAvailable = Emulator::JITAvailable();
+                context.ClockAvailable = clock.Cpu.Available();
+                context.GpuClockAvailable = clock.Gpu.Available();
+                context.Bios = Emulator::CheckBios();
+                library->SetBios(context.Bios);
+                if (action == Library::Action::OpenGameSettings)
+                    settings.Open(library->SettingsGame(), library->SettingsTitle(), context);
+                else
+                    settings.Open("", "", context);
+                inSettings = true;
+            }
+            if (action == Library::Action::BootFirmware)
+                startFirmware();
+            if (action == Library::Action::Launch)
+            {
+                SaveLastDirectory(library->CurrentDir());
+                startGame(library->SelectedPath());
+            }
+
+            if (!inGame)
+                video.PresentUi(ui, [&](UiRender& r) { inSettings ? settings.Render(r) : library->Render(r); });
+            continue;
+        }
+
+        if (inMenu)
+        {
+            int touchX = 0, touchY = 0;
+            const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+            auto present = [&]()
+            {
+                video.PresentPaused(*emu.GetNDS(), ui, [&](UiRender& r) { inSettings ? settings.Render(r) : menu.Render(r); });
+                emu.CheckSaveFlush();
+            };
+
+            if (inSettings)
+            {
+                const SettingsScreen::Action action = settings.Update(down, held, touching, (float)touchX, (float)touchY);
+                if (action == SettingsScreen::Action::Changed)
+                    applySettings();
+                if (action == SettingsScreen::Action::Close)
+                {
+                    inSettings = false;
+                    config.Save();
+                }
+                present();
+                continue;
+            }
+
+            if (menuWork != MenuWork::None)
+            {
+                const MenuWork work = menuWork;
+                const int slot = menuWorkSlot;
+                menuWork = MenuWork::None;
+                menu.SetBusy("");
+                const std::string path = SaveStates::StatePath(emu.ROMPath(), slot);
+                std::string err;
+                if (work == MenuWork::Save)
+                {
+                    SaveStates::SlotInfo info;
+                    info.Picture.resize(SaveStates::kThumbWidth * SaveStates::kThumbHeight * 4);
+                    if (!emu.TopScreenRGBA(info.Picture.data()) && !video.ReadTopScreen(*emu.GetNDS(), info.Picture.data()))
+                        info.Picture.clear();
+                    if (emu.SaveStateFile(path, err))
+                    {
+                        info.Exists = true;
+                        info.SavedAt = UTCNow();
+                        if (!SaveStates::WriteThumb(path, info.SavedAt, info.Picture.empty() ? nullptr : info.Picture.data()))
+                            LogPrint("save state: cannot write the picture of slot %d\n", slot);
+                        menu.SetSlot(slot, info);
+                        menu.SetMessage(TF("Saved in slot %d", slot));
+                    }
+                    else
+                        menu.SetMessage(TF("Not saved in slot %d: %s", slot, err.c_str()), true);
+                }
+                else if (emu.LoadStateFile(path, err))
+                {
+                    closeMenu();
+                    showToast(TF("Loaded slot %d", slot));
+                    continue;
+                }
+                else
+                    menu.SetMessage(TF("Could not load slot %d: %s", slot, err.c_str()), true);
+                present();
+                continue;
+            }
+
+            // The Menu hotkey closes the menu as B does; not in its first
+            // 0.1 s, when a button of the press that opened it may still
+            // bounce (see Controls).
+            const u64 menuButtons = config.GetBind(Bind::Menu);
+            GameMenu::Action action;
+            if (menuFrames < 1000)
+                menuFrames++;
+            if (menuButtons && menuFrames > 6 && (held & menuButtons) == menuButtons && (down & menuButtons))
+                action = GameMenu::Action::Continue;
+            else
+                action = menu.Update(down, held, touching, (float)touchX, (float)touchY);
+
+            switch (action)
+            {
+            case GameMenu::Action::Continue:
+                closeMenu();
+                continue;
+            case GameMenu::Action::SaveSlot:
+                menuWork = MenuWork::Save;
+                menuWorkSlot = menu.Slot();
+                menu.SetBusy(TF("Saving in slot %d\xE2\x80\xA6", menuWorkSlot));
+                break;
+            case GameMenu::Action::LoadSlot:
+                menuWork = MenuWork::Load;
+                menuWorkSlot = menu.Slot();
+                menu.SetBusy(TF("Loading slot %d\xE2\x80\xA6", menuWorkSlot));
+                break;
+            case GameMenu::Action::DeleteSlot:
+            {
+                const int slot = menu.Slot();
+                if (SaveStates::DeleteSlot(emu.ROMPath(), slot))
+                {
+                    LogPrint("save state: deleted slot %d\n", slot);
+                    menu.SetSlot(slot, SaveStates::SlotInfo());
+                    menu.SetMessage(TF("Deleted slot %d", slot));
+                }
+                else
+                    menu.SetMessage(TF("Could not delete slot %d", slot), true);
+                break;
+            }
+            case GameMenu::Action::UndoLoad:
+                if (emu.UndoLoad())
+                {
+                    closeMenu();
+                    showToast(T("Load undone"));
+                    continue;
+                }
+                menu.SetMessage(T("Could not undo the load"), true);
+                break;
+            case GameMenu::Action::ToggleLid:
+            {
+                const bool close = !emu.LidClosed();
+                emu.SetLidClosed(close);
+                closeMenu();
+                showToast(T(close ? "Lid closed: open it from the menu" : "Lid opened"));
+                continue;
+            }
+            case GameMenu::Action::Reset:
+                emu.Reset();
+                closeMenu();
+                showToast(T("Reset"));
+                continue;
+            case GameMenu::Action::CloseGame:
+                stopGame();
+                continue;
+            case GameMenu::Action::OpenSettings:
+            {
+                SettingsContext context;
+                context.JITAvailable = Emulator::JITAvailable();
+                context.ClockAvailable = clock.Cpu.Available();
+                context.GpuClockAvailable = clock.Gpu.Available();
+                context.Bios = Emulator::CheckBios();
+                context.InGame = true;
+                std::string title;
+                if (!currentGame.empty())
+                    title = library->GameTitle(emu.ROMPath(), nullptr);
+                settings.Open(currentGame, title, context);
+                inSettings = true;
+                break;
+            }
+            case GameMenu::Action::SettingsChanged:
+                applySettings();
+                break;
+            case GameMenu::Action::CheatsChanged:
+                emu.ApplyCheats();
+                if (!emu.SaveCheats())
+                    menu.SetMessage(T("The cheat file could not be written"), true);
+                break;
+            default:
+                break;
+            }
+            present();
+            continue;
+        }
+
+        // The buttons: DS keys and hotkeys (Settings > Input, see Controls).
+        const ControlsFrame ctl = controls.Update(held);
+        if (emu.StopRequested())
+        {
+            stopGame();
+            continue;
+        }
+        if (ctl.Menu)
+        {
+            openMenu();
+            continue;
+        }
+        if (ctl.QuickSave)
+            showToast(T(emu.QuickSave() ? "Quick save" : "Quick save failed"));
+        if (ctl.QuickLoad)
+        {
+            if (!emu.HasQuickState())
+                showToast(T("Nothing quick saved yet"));
+            else if (emu.QuickLoad())
+            {
+                showToast(T("Quick load"));
+                audio.ResetRate();
+            }
+            else
+                showToast(T("Quick load failed"));
+        }
+        if (ctl.SwapScreens)
+        {
+            // The other screen large, for this game only (as in the Switch 1
+            // port): Settings > Display keeps its value.
+            DisplaySettings display = video.GetDisplay();
+            const ScreenSizing guess = video.AutoSizingGuess();
+            switch (display.Sizing)
+            {
+            case screenSizing_Even: display.Sizing = guess == screenSizing_Even ? screenSizing_EmphTop : guess; break;
+            case screenSizing_EmphTop: display.Sizing = screenSizing_EmphBot; break;
+            case screenSizing_EmphBot: display.Sizing = screenSizing_EmphTop; break;
+            case screenSizing_Auto: display.Sizing = guess == screenSizing_EmphBot ? screenSizing_EmphTop : screenSizing_EmphBot; break;
+            case screenSizing_TopOnly: display.Sizing = screenSizing_BotOnly; break;
+            case screenSizing_BotOnly: display.Sizing = screenSizing_TopOnly; break;
+            default: break;
+            }
+            video.SetDisplay(display);
+            const bool top = display.Sizing == screenSizing_EmphTop || display.Sizing == screenSizing_TopOnly;
+            showToast(T(top ? "Top screen large" : "Bottom screen large"));
+        }
+        emu.SetMicBlow(ctl.Mic);
+        if (ctl.FastForward != fastForward)
+        {
+            fastForward = ctl.FastForward;
+            if (fastForward)
+            {
+                ffStartUS = TimeUS();
+                ffEmulated = ffShown = 0;
+            }
+            else
+            {
+                endFastForward();
+                audio.ResetRate();
+            }
+            showToast(T(fastForward ? "Fast-forward" : "Normal speed"));
+        }
+
+        u32 keys = RotateDSKeys(ctl.DSKeys, rotation);
+
+        int touchX = 0, touchY = 0;
+        bool touching = input.GetTouch(video.Width(), video.Height(), touchX, touchY) &&
+                        video.MapTouch(touchX, touchY);
+
+        // One frame, timed by stage (see FrameTiming in Perf.h). With
+        // fast-forward, several (2, 3, 4, or for kFastForwardBudgetUS), and
+        // the loop does not wait for the screen: the swap then holds it only
+        // when it runs ahead of the refresh, which keeps fixed speeds exact.
+        const u64 waitBefore = MainThreadWaitTicks();
+        const u64 t0 = TimeUS();
+        emu.SetInput(keys, touching, touchX, touchY);
+        emu.RunFrame();
+        int framesRun = 1;
+        if (fastForward)
+        {
+            while (!emu.StopRequested() &&
+                   (fastForwardFrames ? framesRun < fastForwardFrames : TimeUS() - t0 < kFastForwardBudgetUS))
+            {
+                emu.RunFrame();
+                framesRun++;
+            }
+            ffEmulated += framesRun;
+            ffShown++;
+        }
+        const u64 t1 = TimeUS();
+        const u64 waitTicks = MainThreadWaitTicks() - waitBefore;
+        const u64 render2DTicks = emu.TakeRender2DTicks();
+        if (fastForward)
+            audio.PushTrimmed();
+        else
+        {
+            if (pacing == Pacing::Vsync)
+                audio.Regulate(lastSwapUS + gpuWaitUS);
+            audio.Push();
+        }
+
+        const Canvas* frameOverlay = showOverlay ? &overlay : nullptr;
+        u64 syncUS = 0;
+        if (pacing == Pacing::Smooth && !fastForward)
+        {
+            // Wait first, then show the frame, so that frames appear at even
+            // intervals however long each one took to emulate.
+            const u64 s0 = TimeUS();
+            audio.Pace();
+            syncUS = TimeUS() - s0;
+            video.PresentEmulator(*emu.GetNDS(), frameOverlay, overlayChanged, &ui, drawToast);
+        }
+        else
+        {
+            video.PresentEmulator(*emu.GetNDS(), frameOverlay, overlayChanged, &ui, drawToast);
+            if ((pacing == Pacing::OldAudio || pacing == Pacing::Vsync) && !fastForward)
+            {
+                // Vsync: only when the queue is far past its target.
+                const u64 s0 = TimeUS();
+                if (pacing == Pacing::OldAudio)
+                    audio.SyncWait();
+                else
+                    audio.CapWait();
+                syncUS = TimeUS() - s0;
+            }
+        }
+        overlayChanged = false;
+        const u64 t3 = TimeUS();
+        emu.CheckSaveFlush();
+        const u64 t4 = TimeUS();
+
+        FrameTiming timing;
+        timing.Emulate = t1 - t0;
+        timing.Render2D = armTicksToNs(render2DTicks) / 1000;
+        timing.Wait3D = armTicksToNs(waitTicks) / 1000;
+        timing.Draw = video.LastDrawUS();
+        timing.Swap = video.LastSwapUS();
+        timing.GpuWait = gpuWaitUS;
+        timing.Delay = delayUS;
+        timing.Sync = syncUS;
+        timing.Save = t4 - t3;
+        timing.Total = t4 - lastFrameEnd;
+        timing.AudioWaiting = audio.Waiting();
+        lastFrameEnd = t4;
+        lastSwapUS = timing.Swap;
+        perf.AddFrame(timing);
+
+        if (perf.ReportDue())
+        {
+            perf.SetClock(clock.Cpu.Check(), clock.Cpu.IsMax());
+            perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
+            report();
+            perf.DrawOverlay(overlay);
+            overlayChanged = true;
+        }
+    }
+
+    LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
+    stopGame();
+    config.Save();
+    Emulator::ShutdownJIT(); // the code memory outlives each console; hbloader reuses the process
+    clock.Shutdown(); // back to the rates before, for the next program
+    audio.Shutdown();
+    roms.Stop();
+    menu.Close();
+    library.reset();
+    font.Shutdown();
+    ui.Shutdown();
+    video.Shutdown();
+    appletUnhook(&appletHookCookie);
+    LogPrint("exiting\n");
+    LogShutdown();
+    CloseStdio();
+    if (exitLocked)
+        appletUnlockExit();
+    return 0;
+}

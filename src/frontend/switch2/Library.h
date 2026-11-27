@@ -1,0 +1,203 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_LIBRARY_H
+#define SWITCH2_LIBRARY_H
+
+#include <string>
+#include <vector>
+
+#include <switch/types.h>
+
+#include "Emulator.h"
+#include "RomInfo.h"
+#include "UiRender.h"
+
+namespace Switch2
+{
+
+class Config;
+class UiFont;
+
+// The screen outside a game: a sidebar (Recent, Games, Boot firmware,
+// Settings, About, Exit), the list of the current page and a panel with
+// the selected game's details. Controller and touch. The settings screen
+// itself is SettingsScreen.
+class Library
+{
+public:
+    enum class Action { None, Launch, OpenSettings, OpenGameSettings, BootFirmware, Quit };
+
+    Library(RomInfoCache& roms, UiFont& font, Config& config, const std::string& startDir);
+    ~Library();
+    Library(const Library&) = delete;
+    Library& operator=(const Library&) = delete;
+
+    // One frame of input: the buttons pressed this frame and held, and the
+    // touch in logical pixels (UiRender).
+    Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
+    void Render(UiRender& ui);
+
+    // The ROM to start after Update returned Launch.
+    const std::string& SelectedPath() const { return Launched; }
+    // The game whose settings to open after OpenGameSettings: its
+    // Config::GameKey and its title.
+    const std::string& SettingsGame() const { return SettingsKey; }
+    const std::string& SettingsTitle() const { return SettingsName; }
+    const std::string& CurrentDir() const { return Dir; }
+
+    // A line shown in the footer, such as a load error.
+    void SetMessage(const std::string& message) { Message = message; }
+    void SetJITAvailable(bool available) { JITAvailable = available; }
+    // The BIOS files, for the firmware page (read again when it opens).
+    void SetBios(const BiosStatus& bios) { Bios = bios; }
+    // The shared font check (UiFont::SharedFontSummary), for About.
+    void SetSystemFonts(const std::string& summary) { SystemFonts = summary; }
+    // A game started: it goes to the top of Recent.
+    void NoteLaunched(const std::string& path);
+    // A ROM's title as the list shows it, and its details when known (for
+    // the in-game menu).
+    std::string GameTitle(const std::string& path, RomInfo* info);
+
+private:
+    enum class Page { Recent, Games, Firmware, Settings, About, Exit, Count };
+    enum class Focus { Sidebar, Content };
+
+    struct Item
+    {
+        std::string Name; // file or folder name
+        std::string Path;
+        bool IsDir = false;
+        u64 PlayedAt = 0;  // Recent: seconds since 1970 UTC
+        bool HaveInfo = false;
+        u32 InfoGen = ~0u;
+        RomInfo Info;
+        UiTexture Icon;
+    };
+
+    struct RecentEntry
+    {
+        u64 PlayedAt;
+        std::string Path;
+    };
+
+    struct Hint
+    {
+        const char* Key;
+        const char* Label;
+        u64 Button;
+        float X, Y, W, H; // set when drawn, for taps
+    };
+
+    struct Box
+    {
+        float X = 0, Y = 0, W = 0, H = 0;
+        bool Contains(float x, float y) const { return W > 0 && x >= X && x < X + W && y >= Y && y < Y + H; }
+    };
+
+    // Recent and Games each keep their own list and position.
+    bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
+    int ListIndex() const { return CurrentPage == Page::Recent ? 0 : 1; }
+    std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
+
+    // Lists a folder; false (and a message) if it cannot be opened, and
+    // then the list stays as it was. Takes a copy: the path is often an
+    // item's, which the new list replaces (that left Dir reading freed
+    // memory, and B could then lead nowhere).
+    bool OpenDir(std::string dir);
+    void LoadRecent();
+    void SaveRecent();
+    void BuildRecentItems();
+    void ClearItems(std::vector<Item>& items);
+    void SetSidebar(int index);
+    void Select(int index);
+    void KeepSelectionVisible();
+    void Activate(Action& action);
+    // The sidebar's A on a page that does something (Settings, Boot
+    // firmware, Exit) rather than open a list.
+    void ActivatePage(Action& action);
+    void OpenGameSettings(Action& action);
+    bool CanBootFirmware() const;
+    void Back();
+    void HandleTouch(bool touching, float x, float y, Action& action);
+    void Tap(float x, float y, Action& action);
+    void RefreshInfo(Item& item);
+    void UpdateSelectedFile();
+    void UpdateStatus();
+    std::string DisplayTitle(const Item& item, std::string* rest = nullptr) const;
+
+    void DrawSidebar(UiRender& ui);
+    void DrawList(UiRender& ui);
+    void DrawDetail(UiRender& ui);
+    void DrawSettings(UiRender& ui);
+    void DrawFirmware(UiRender& ui);
+    void DrawAbout(UiRender& ui);
+    void DrawExit(UiRender& ui);
+    void DrawFooter(UiRender& ui);
+    void DrawIcon(UiRender& ui, const Item& item, float x, float y, float size);
+    void DrawButton(UiRender& ui, Box& box, float x, float y, const char* key, const char* label, u32 fill, u32 ink);
+
+    RomInfoCache& Roms;
+    UiFont& Font;
+    Config& Cfg;
+
+    Page CurrentPage = Page::Games;
+    int SidebarIndex = (int)Page::Games;
+    Focus FocusOn = Focus::Content;
+
+    std::string Dir;
+    std::vector<Item> GameItems;
+    std::vector<Item> RecentItems;
+    std::vector<RecentEntry> Recent;
+    int Selected[2] = {0, 0};
+    float Scroll[2] = {0, 0};
+    float ScrollTarget[2] = {0, 0};
+
+    // The selected game's save file.
+    std::string SelectedFile;
+    bool SelectedHasSave = false;
+    u64 SelectedSaveSize = 0, SelectedSaveTime = 0;
+
+    std::string Message;
+    std::string Launched;
+    std::string SettingsKey, SettingsName;
+    std::string SystemFonts;
+    bool JITAvailable = false;
+    BiosStatus Bios;
+
+    // Held directions repeat after a delay.
+    int RepeatFrames = 0;
+    u64 PendingDown = 0; // buttons of a tapped hint, for the next frame
+    bool TouchWasDown = false;
+    bool Dragging = false;
+    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+
+    std::vector<Hint> Hints;
+    Box StartButton, SettingsButton, ExitButton, PageButton;
+
+    std::string Clock;
+    u32 Battery = 0;
+    bool HaveBattery = false;
+    bool Charging = false;
+    u64 LastStatusMS = 0;
+    bool PsmReady = false;
+};
+
+}
+
+#endif

@@ -1,0 +1,221 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#include "SaveManager.h"
+
+#include <algorithm>
+#include <string.h>
+
+#include "Platform.h"
+#include "Util.h"
+
+using namespace melonDS;
+using melonDS::Platform::Log;
+using melonDS::Platform::LogLevel;
+
+namespace Switch2
+{
+
+// The file is written once the game has not changed the save for this long,
+// so that a save it writes in many pieces is complete first. The Qt frontend
+// and melonDS Android wait two seconds too.
+constexpr u64 kFlushDelayMS = 2000;
+
+// How often the writer thread looks for changes to write.
+constexpr s64 kPollIntervalNS = 100'000'000;
+
+constexpr int kWriterPriority = 0x3B; // as the log writer: below every emulation thread
+constexpr size_t kWriterStackSize = 0x10000;
+
+// TimeMS() for TimeAtLastFlushRequest, in which 0 means nothing is pending.
+static u64 Timestamp()
+{
+    return std::max<u64>(TimeMS(), 1);
+}
+
+SaveManager::SaveManager(const std::string& path)
+    : Path(path)
+{
+    mutexInit(&SecondaryBufferLock);
+
+    if (Path.empty())
+        return;
+
+    Running = true;
+    const int core = BackgroundCore();
+    Result rc = threadCreate(&Writer, ThreadEntry, this, nullptr, kWriterStackSize, kWriterPriority, core);
+    if (R_SUCCEEDED(rc))
+    {
+        rc = threadStart(&Writer);
+        if (R_FAILED(rc))
+            threadClose(&Writer);
+    }
+
+    if (R_FAILED(rc))
+    {
+        Running = false;
+        Log(LogLevel::Error, "Could not start the save writer thread (0x%x); the save is written only when the game ends\n", rc);
+        return;
+    }
+
+    WriterStarted = true;
+    RegisterThread("save", Writer.handle, core);
+    Log(LogLevel::Info, "save writer thread on core %d, priority 0x%x; it writes %s %.1f s after the last change\n",
+        core, kWriterPriority, Path.c_str(), kFlushDelayMS / 1000.0);
+}
+
+SaveManager::~SaveManager()
+{
+    // Take this frame's changes too, then stop the writer thread and write
+    // whatever it has not written yet.
+    CheckFlush();
+
+    if (WriterStarted)
+    {
+        Running = false;
+        UnregisterThread(Writer.handle);
+        threadWaitForExit(&Writer);
+        threadClose(&Writer);
+    }
+
+    FlushSecondaryBuffer(false);
+}
+
+void SaveManager::RequestFlush(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen)
+{
+    if (!savedata || savelen == 0)
+        return;
+
+    // The core passes the write's length modulo the save size
+    // (CartRetail::SPIRelease), so a write that covers the whole save in one
+    // command arrives as length 0. Take everything then, as for a new size.
+    if (Length != savelen || writelen == 0 || writeoffset >= savelen)
+    {
+        if (Length != savelen)
+        {
+            Length = savelen;
+            Buffer = std::make_unique<u8[]>(Length);
+        }
+        memcpy(Buffer.get(), savedata, Length);
+    }
+    else if (writeoffset + writelen > savelen)
+    {
+        // The write wrapped around the end of the save.
+        u32 len = savelen - writeoffset;
+        memcpy(&Buffer[writeoffset], &savedata[writeoffset], len);
+        len = writelen - len;
+        if (len > savelen)
+            len = savelen;
+        memcpy(&Buffer[0], &savedata[0], len);
+    }
+    else
+    {
+        memcpy(&Buffer[writeoffset], &savedata[writeoffset], writelen);
+    }
+
+    FlushRequested = true;
+}
+
+void SaveManager::CheckFlush()
+{
+    if (!FlushRequested)
+        return;
+
+    mutexLock(&SecondaryBufferLock);
+
+    if (SecondaryBufferLength != Length)
+    {
+        SecondaryBufferLength = Length;
+        SecondaryBuffer = std::make_unique<u8[]>(SecondaryBufferLength);
+    }
+    memcpy(SecondaryBuffer.get(), Buffer.get(), Length);
+
+    FlushRequested = false;
+    FlushVersion++;
+    TimeAtLastFlushRequest = Timestamp();
+
+    mutexUnlock(&SecondaryBufferLock);
+}
+
+void SaveManager::ThreadEntry(void* arg)
+{
+    static_cast<SaveManager*>(arg)->Run();
+}
+
+void SaveManager::Run()
+{
+    for (;;)
+    {
+        svcSleepThread(kPollIntervalNS);
+
+        if (!Running)
+            return;
+
+        // Wait until the game has stopped writing for a while, so that the
+        // file gets the whole save.
+        const u64 last = TimeAtLastFlushRequest;
+        if (last == 0 || TimeMS() < last + kFlushDelayMS)
+            continue;
+
+        FlushSecondaryBuffer(true);
+    }
+}
+
+void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
+{
+    mutexLock(&SecondaryBufferLock);
+
+    // Nothing to write, or the file already holds this copy.
+    if (!SecondaryBuffer || FlushVersion == PreviousFlushVersion || Path.empty())
+    {
+        mutexUnlock(&SecondaryBufferLock);
+        return;
+    }
+
+    const u64 start = TimeUS();
+    bool ok = false;
+    if (Platform::FileHandle* f = Platform::OpenFile(Path, Platform::FileMode::Write))
+    {
+        ok = Platform::FileWrite(SecondaryBuffer.get(), SecondaryBufferLength, 1, f) == 1;
+        ok = Platform::CloseFile(f) && ok;
+    }
+
+    if (ok)
+    {
+        Log(LogLevel::Info, "Wrote save %s (%u bytes, changed in %u frames) in %.2f ms\n",
+            Path.c_str(), SecondaryBufferLength, FlushVersion - PreviousFlushVersion,
+            (TimeUS() - start) / 1000.0);
+        PreviousFlushVersion = FlushVersion;
+        TimeAtLastFlushRequest = 0;
+    }
+    else if (retryOnFailure)
+    {
+        // Keep the changes pending; the writer thread tries again later.
+        Log(LogLevel::Error, "Could not write save %s; trying again in %.1f s\n",
+            Path.c_str(), kFlushDelayMS / 1000.0);
+        TimeAtLastFlushRequest = Timestamp();
+    }
+    else
+    {
+        Log(LogLevel::Error, "Could not write save %s\n", Path.c_str());
+    }
+
+    mutexUnlock(&SecondaryBufferLock);
+}
+
+}

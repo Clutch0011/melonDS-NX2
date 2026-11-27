@@ -1,0 +1,118 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_UIRENDER_H
+#define SWITCH2_UIRENDER_H
+
+#include <vector>
+
+#include <switch/types.h>
+
+#include "frontend/glad/glad.h"
+
+namespace Switch2
+{
+
+struct UiTexture
+{
+    GLuint Id = 0;
+    int Width = 0, Height = 0;
+};
+
+// Draws the frontend screens with OpenGL, batched: rounded rectangles (a
+// distance field, so the edges stay smooth), outlines, images and text
+// glyphs. Coordinates are logical pixels of a 1280x720 screen, scaled to
+// the surface (1x on the handheld screen, 1.5x at 1080p).
+class UiRender
+{
+public:
+    static constexpr float kWidth = 1280.f;
+    static constexpr float kHeight = 720.f;
+
+    bool Init();
+    void Shutdown();
+
+    // A frame on a surface of this size, in pixels. Draw calls in between
+    // are batched; End draws what is left.
+    void Begin(int surfaceWidth, int surfaceHeight);
+    void End();
+
+    // Surface pixels per logical pixel.
+    float Scale() const { return PixelScale; }
+
+    // The melon logo (UiImages.c), 96x96: draw it at up to 64 logical
+    // pixels (96 surface pixels at 1080p). Id 0 if it could not be made.
+    const UiTexture& Logo() const { return LogoTexture; }
+
+    void Rect(float x, float y, float w, float h, u32 color, float radius = 0.f);
+    void Outline(float x, float y, float w, float h, u32 color, float radius, float thickness);
+    void Image(const UiTexture& texture, float x, float y, float w, float h, u32 tint = 0xFFFFFFFF);
+    // An alpha-only glyph of the font atlas, tinted (UiFont).
+    void Glyph(GLuint atlas, float x, float y, float w, float h,
+               float u0, float v0, float u1, float v1, u32 color);
+
+    // Drawing outside the rectangle is cut away until the matching PopClip.
+    void PushClip(float x, float y, float w, float h);
+    void PopClip();
+
+    // Draws the batch now (before a texture it uses changes).
+    void Flush();
+
+    // RGBA8 textures, pixels in R, G, B, A byte order. Nearest filtering
+    // keeps pixel art (ROM icons) sharp when scaled by whole steps.
+    static UiTexture CreateTexture(int width, int height, const u8* rgba, bool nearest);
+    static void DeleteTexture(UiTexture& texture);
+
+private:
+    struct Vertex
+    {
+        float X, Y;          // surface pixels
+        float U, V;
+        u32 Color;           // R, G, B, A bytes
+        float LocalX, LocalY; // from the rectangle's centre, pixels
+        float HalfW, HalfH;
+        float Radius, Border, Mode;
+    };
+
+    enum Mode { ModeShape = 0, ModeImage = 1, ModeGlyph = 2 };
+
+    void Quad(float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+              u32 color, float radius, float border, Mode mode, float pad);
+    void UseTexture(GLuint texture);
+    void ApplyClip();
+
+    GLuint Program = 0;
+    GLint ScreenLoc = -1;
+    GLuint VertexArray = 0, VertexBuffer = 0;
+    GLuint WhiteTexture = 0;
+    static constexpr int kLogoSize = 96;
+    UiTexture LogoTexture;
+    GLuint BoundTexture = 0;
+
+    int SurfaceWidth = 0, SurfaceHeight = 0;
+    float PixelScale = 1.f;
+
+    std::vector<Vertex> Batch;
+
+    struct ClipRect { int X, Y, W, H; };
+    std::vector<ClipRect> Clips;
+};
+
+}
+
+#endif

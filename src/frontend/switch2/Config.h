@@ -1,0 +1,254 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_CONFIG_H
+#define SWITCH2_CONFIG_H
+
+#include <array>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <switch/types.h>
+
+namespace Switch2
+{
+
+// Every setting the frontend keeps. The order is the order of the rows in
+// the settings screen, within each category.
+enum class SettingId
+{
+    // Emulation
+    Console,
+    DirectBoot,
+    JIT,
+    JITBlockSize,
+    JITBranch,
+    JITLiteral,
+    Cheats,
+    // Display
+    ScreenLayout,
+    ScreenSizing,
+    ScreenRotation,
+    ScreenGap,
+    ScreenSwap,
+    AspectTop,
+    AspectBottom,
+    IntegerScaling,
+    Filtering,
+    Renderer,
+    RenderScale,
+    BetterPolygons,
+    OutputResolution,
+    // Audio
+    AudioLatency,
+    // Input (the buttons themselves are Bind values)
+    FastForwardMode,
+    FastForwardSpeed,
+    // Performance
+    CpuClock,
+    GpuClock,
+    Overlay,
+    FrameDelay,
+    Pacing,
+    FrameQueue,
+    // Interface
+    Language,
+    FileNames,
+    Count,
+};
+
+enum class SettingCategory { Emulation, Display, Audio, Input, Performance, Interface, Count };
+const char* CategoryName(SettingCategory category);
+const char* CategoryHelp(SettingCategory category);
+
+enum class SettingType { Toggle, Choice, Number };
+
+// A setting's value is an int: 0/1 for a toggle, the index of the choice,
+// or the number itself.
+struct SettingDef
+{
+    SettingId Id;
+    SettingCategory Category;
+    SettingType Type;
+    const char* Key;    // in config.ini
+    const char* Name;   // in the settings screen
+    const char* Help;   // the help panel's text
+    bool PerGame;       // may be set for one game
+    int Default;
+    // Choice: the values as written to config.ini, and as shown.
+    std::vector<const char*> Values;
+    std::vector<const char*> Labels;
+    // Number: the range.
+    int Min = 0, Max = 0;
+
+    int Clamp(int value) const;
+    // As shown, in the interface's language: "On", "Off", the choice's
+    // label or the number. Name and Help are English: show them with T().
+    std::string Label(int value) const;
+};
+
+const SettingDef& Setting(SettingId id);
+
+// Settings that make the console (the Emulation ones but Cheats, and the
+// renderer's): a change waits for the next game start.
+bool AppliesAtNextStart(SettingId id);
+
+// Values of every setting.
+using SettingValues = std::array<int, (size_t)SettingId::Count>;
+
+// Choice indices, in the order of their SettingDef::Values.
+enum ConsoleChoice { kConsoleDS, kConsoleDSi };
+enum CpuClockChoice { kClockSystem, kClockMax }; // also GpuClock
+enum FrameDelayChoice { kDelayAuto, kDelayOff };
+enum FilterChoice { kFilterNearest, kFilterLinear };
+enum AspectChoice { kAspect4x3, kAspect16x9 };
+enum FastForwardModeChoice { kFastForwardHold, kFastForwardToggle };
+enum LanguageChoice { kLanguageSystem, kLanguageEnglish, kLanguageKorean };
+enum OutputResolutionChoice { kOutput1080p, kOutput720p };
+enum RendererChoice { kRendererSoftware, kRendererOpenGL };
+// RenderScale: the index is the scale factor less one (1x to 4x).
+constexpr int kMaxRenderScale = 4;
+// FastForwardSpeed: 2x, 3x, 4x, or as fast as each frame's time allows.
+enum FastForwardSpeedChoice { kFastForward2x, kFastForward3x, kFastForward4x, kFastForwardMax };
+// ScreenLayout, ScreenSizing and ScreenRotation use the order of
+// ScreenLayoutType, ScreenSizing and ScreenRotation (ScreenLayout.h);
+// Pacing that of the Pacing enum in main.cpp; FrameQueue that of FrameQueue
+// (Video.h); AudioLatency that of Audio::kTargets.
+
+// The pixel gap for each ScreenGap choice.
+int ScreenGapPixels(int choice);
+
+// Switch buttons as bits, the same as libnx's HidNpadButton (Controls.cpp
+// checks), so that this file does not need the libnx headers.
+namespace Button
+{
+constexpr u64 A = 1ull << 0, B = 1ull << 1, X = 1ull << 2, Y = 1ull << 3;
+constexpr u64 StickL = 1ull << 4, StickR = 1ull << 5;
+constexpr u64 L = 1ull << 6, R = 1ull << 7, ZL = 1ull << 8, ZR = 1ull << 9;
+constexpr u64 Plus = 1ull << 10, Minus = 1ull << 11;
+constexpr u64 Left = 1ull << 12, Up = 1ull << 13, Right = 1ull << 14, Down = 1ull << 15;
+constexpr u64 StickLLeft = 1ull << 16, StickLUp = 1ull << 17, StickLRight = 1ull << 18, StickLDown = 1ull << 19;
+constexpr u64 StickRLeft = 1ull << 20, StickRUp = 1ull << 21, StickRRight = 1ull << 22, StickRDown = 1ull << 23;
+constexpr u64 LeftSL = 1ull << 24, LeftSR = 1ull << 25, RightSL = 1ull << 26, RightSR = 1ull << 27;
+constexpr u64 All = (1ull << 28) - 1; // the ones that can be bound
+}
+
+// What the buttons do: the twelve DS keys, in melonDS's key order (bit 0 =
+// A ... bit 11 = Y), then the frontend's hotkeys.
+enum class Bind
+{
+    DSA, DSB, DSSelect, DSStart, DSRight, DSLeft, DSUp, DSDown, DSR, DSL, DSX, DSY,
+    Menu, QuickSave, QuickLoad, FastForward, SwapScreens, Mic,
+    Count,
+};
+constexpr int kDSKeyCount = 12;
+constexpr int kHotkeyCount = (int)Bind::Count - kDSKeyCount;
+
+// A DS key is pressed by any of its buttons; a hotkey needs all of its
+// buttons held together.
+struct BindDef
+{
+    Bind Id;
+    const char* Key;  // in config.ini
+    const char* Name; // in the settings screen
+    const char* Help;
+    u64 Default;
+    bool Hotkey;
+};
+// Name and Help are English: show them with T().
+const BindDef& Binding(Bind id);
+// The order of the rows in the settings screen.
+const std::vector<Bind>& BindingRows();
+
+using BindValues = std::array<u64, (size_t)Bind::Count>;
+
+// "ZL + L" (together) or "Right / LS Right" (any of them); "None" for 0.
+std::string ButtonsLabel(u64 buttons, bool together);
+// "ZL+L" as in config.ini, "none" for 0; and back (false if a name is unknown).
+std::string ButtonsToText(u64 buttons);
+bool ButtonsFromText(const std::string& text, u64& buttons);
+
+// The settings, in sdmc:/switch/melonDS-NX2/config.ini: one value of each
+// for all games, and values that one game overrides, in a section per game
+// ([game:IRBK], or [file:name.nds] for ROMs without a proper game code).
+// Lines it does not know are kept as they are.
+class Config
+{
+public:
+    void Load();
+    // Writes the file when something changed since the last load or save:
+    // to config.ini.tmp first, then in place of config.ini, so that a crash
+    // mid-write leaves one whole file.
+    bool Save();
+    bool Dirty() const { return Changed; }
+
+    // All games.
+    int Get(SettingId id) const { return Global[(size_t)id]; }
+    void Set(SettingId id, int value);
+    void Reset(SettingId id) { Set(id, Setting(id).Default); }
+
+    // One game, by GameKey(); an empty key means all games.
+    SettingValues Effective(const std::string& game) const;
+    int Get(SettingId id, const std::string& game) const;
+    bool Overrides(SettingId id, const std::string& game) const;
+    void SetGame(SettingId id, const std::string& game, int value);
+    void ClearGame(SettingId id, const std::string& game);
+    void ClearGame(const std::string& game);
+    bool HasGame(const std::string& game) const;
+
+    // The buttons (for all games only).
+    u64 GetBind(Bind id) const { return Binds[(size_t)id]; }
+    const BindValues& GetBinds() const { return Binds; }
+    void SetBind(Bind id, u64 buttons);
+    void ResetBind(Bind id) { SetBind(id, Binding(id).Default); }
+
+    // The section name of a game: "game:" and its game code when that is
+    // four letters or digits, otherwise "file:" and the ROM's file name
+    // (homebrew often has "####" or nothing).
+    static std::string GameKey(const char* gameCode, const std::string& romPath);
+    // The same, reading the game code from the ROM's header.
+    static std::string GameKeyForROM(const std::string& romPath);
+
+private:
+    struct Section
+    {
+        std::map<SettingId, int> Values;
+        // Lines of this section that are not known settings, kept in order.
+        std::vector<std::pair<std::string, std::string>> Extra;
+    };
+
+    void ParseLine(Section& section, const std::string& key, const std::string& value, int line);
+    void WriteSection(FILE* f, const Section& section, bool all) const;
+
+    SettingValues Global = Defaults();
+    BindValues Binds = DefaultBinds();
+    Section GlobalSection;
+    std::map<std::string, Section> Games; // by GameKey()
+    // Sections the file had that are neither [global] nor a game, kept.
+    std::vector<std::pair<std::string, Section>> Others;
+    bool Changed = false;
+
+    static SettingValues Defaults();
+    static BindValues DefaultBinds();
+};
+
+}
+
+#endif

@@ -1,0 +1,64 @@
+# melonDS NX2: differences from upstream
+
+This file lists everything that behaves differently from upstream melonDS, and everything added that upstream does not
+have. Use it as the reference when comparing results with melonDS on PC and when merging upstream. Update it whenever
+something is added or changed.
+
+- Base: upstream `master` 361ffa95 (2026-11-18).
+- When comparing with a PC release: the latest release 1.1 (2025-11-18) and older versions **do not have the new OpenGL
+  2D renderer** (upstream #2553, merged 2026-01-31). In those releases, choosing OpenGL still draws 2D (layers, blending,
+  brightness effects, capture) in software and only 3D on the GPU. This build draws 2D with GPU shaders too, so its
+  drawing code differs from OpenGL in the PC release. For a like-for-like comparison, use an upstream `master` build on PC.
+- "Log N" references point to measurements in the development notes (not part of this repository).
+
+## 1. Core changes (upstream source files)
+
+| File | Change | Effect on other platforms |
+|---|---|---|
+| `src/GPU.h` | Zero-initialize `VRAMCaptureBlockFlags[16]`. The GPU constructor calls `SyncAllVRAMCaptures` before a renderer exists, so a new console that received the previous console's memory made a null call with leftover capture flags; this fixes that (Log 31, 33) | Bug fix only, same behavior |
+| `src/ARMJIT_Global.{h,cpp}` | Switch 2 JIT code memory: libounce Jit API (kaiHEN), separate staging (write) and execute addresses, `PublishCode`. No static 128 MiB array, no fault handler | Inside `__SWITCH2__` |
+| `src/ARMJIT_A64/ARMJIT_Compiler.{h,cpp}` | Write code through the staging/execute addresses, publish thunks and blocks. The existing libnx (Switch 1) path is limited to `__SWITCH__ && !__SWITCH2__` (that path never built anyway because of the undefined `JitMemSize`) | Inside `__SWITCH2__` |
+| `src/ARMJIT_Memory.cpp` | No fastmem (kaiHEN does not forward memory faults); emulated memory is a plain allocation; no exception handler or mapping syscalls. Fixes the existing typo `memory.UnmapFromRange` → `nds.JIT.Memory.UnmapFromRange` | Inside `__SWITCH2__`; the typo fix is a compile fix |
+| `src/OpenGLSupport.{h,cpp}` | `OpenGL::ZeroToOneClipSpace` (default false): when on, `CompileVertexFragmentProgram` wraps the vertex shader's `main()` and appends `gl_Position.z = (z + w) / 2`. Combined with `glClipControl(GL_ZERO_TO_ONE)`, depth and clipping match the GL default rules. Workaround for a depth bug in the Switch 2 driver (section 2) | Same behavior while the flag is off |
+| `CMakeLists.txt`, `CMakePresets.json` | With `NINTENDO_SWITCH2`: Qt and the GDB stub off, JIT on, add `src/frontend/switch2`, `switch2` preset | Other platforms keep their defaults |
+
+`tools/switch2-*.sh` (upload to the device, fetch logs) are development tools and do not affect behavior.
+
+## 2. Features not in upstream
+
+All of these live in the frontend (`src/frontend/switch2`). They change only timing, not emulation results (pixel values
+on screen, audio samples). The one exception is audio output rate control, which shifts pitch by at most ±0.5%.
+
+| Feature | Description | Location / evidence |
+|---|---|---|
+| GL early flush | With the OpenGL renderer, `glFlush` after the VBlank screen composition (line 192) and after the 3D start (line 215). Zink submits a frame's GL work only at a flush, so without this the GPU would start only at swap, after emulation has finished. Always on (no setting). 7 µs per call | `TimedGLRenderer` (Emulator.cpp), Log 30: compute 1× 54 → 60 fps |
+| Frame queue `one frame` | Wait for the previous frame's GPU work (`glClientWaitSync`) before reading input. About 50 ms less input-to-screen latency than the driver's default queue | `Video::WaitPrevious`, Logs 10–13 |
+| Frame delay auto | After the GPU wait and before reading input, sleep for the spare time (reading input later lowers latency) | `FrameDelay`, Log 14 |
+| Audio output rate control | `vsync rate` pacing: a PI controller keeps the audio queue level on target by adjusting `SPU::SetOutputSkew` (upstream API) within ±0.5%. Inserts a short silence when the queue nearly runs dry, waits when it overflows | `Audio::Regulate`, Logs 7–8 |
+| CPU and GPU clocks | When "Maximum" is chosen in the settings, clkrst sets CPU 1702 MHz / GPU 1389 MHz only while a game runs, and restores them afterwards | `Clock`, Settings > Performance |
+| Asynchronous save writing | Collects game save changes and writes them from a separate thread 2 seconds later (melonDS Android's `SaveManager`) | `SaveManager` |
+| RTC sync | Before each frame, if the DS clock is behind the Switch time (after a pause or HOME) or more than 1 second ahead, set it to the Switch time | `Emulator::SyncRTC`, Log 9 |
+| GL depth mapping workaround | At startup, measure the depth mapping. If the driver applies the GL default [-1, 1] → [0, 1] mapping twice (zink + NVK in OunceVK, Mesa 26.2.2: z/w 0 → 0.75), switch to `glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE)` (which is correct) and have the core vertex shaders convert z themselves (`OpenGL::ZeroToOneClipSpace`). Kept only if a second measurement is correct. Restores GL-standard depth for the core's GL fog and edge marking (a workaround that makes the output match upstream) | `Video.cpp` `CheckDepthMapping`, Logs 34–35 |
+| Save state thumbnails | A thumbnail for each of the 8 slots (`.mlN.thumb`). With OpenGL, the output texture is scaled down to 256×192 and read back | `SaveStates`, `Video::ReadTopScreen` |
+
+## 3. Used differently from upstream, or left out
+
+| Item | upstream (Qt) | This build |
+|---|---|---|
+| Renderer | Software / OpenGL / OpenGL compute | Software / OpenGL. Compute was left out because its GPU time is too high (Logs 25–29), so "high-resolution coordinates" (compute only) is also absent. It is still compiled in the core |
+| JIT | Off by default, fastmem available | On by default, no fastmem (same results, only speed differs) |
+| Software 3D | Threading is an option | Always on a separate thread |
+| Wireless | Available | None (`MP_*`/`Net_*` are empty functions) |
+| Microphone | Real microphone input | No real input. Only a "blow" sound while a hotkey is held (`SetMicBlow`) |
+| Firmware user settings | Written to the firmware | Not written (`WriteFirmware` is an empty function) |
+
+## 4. Screen output path (color-related)
+
+- The screen shader outputs the texture color as is (`oColor = vec4(texture(...).rgb, 1.0)`), the same as the Qt
+  frontend's screen shader.
+- No sRGB conversion or gamma processing. The EGL window surface uses the default color space (linear);
+  `GL_FRAMEBUFFER_SRGB` is not enabled.
+- Software renderer: the core's BGRA framebuffer is uploaded to an RGBA8 texture. OpenGL: the core's output texture is
+  drawn directly.
+- Filtering: Settings > Display > Filtering (sharp = nearest, smooth = linear). Average brightness is unchanged.
+- Output resolution 1080p (the handheld screen resolution); screen layout uses the same `ScreenLayout` as Qt.

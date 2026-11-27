@@ -1,0 +1,784 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#include "Config.h"
+
+#include <algorithm>
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+
+#include "Lang.h"
+#include "Log.h"
+#include "Util.h"
+
+namespace Switch2
+{
+
+namespace
+{
+
+constexpr const char* kFileName = "config.ini";
+constexpr const char* kTempName = "config.ini.tmp";
+
+const int kGapPixels[] = {0, 1, 8, 16, 32, 64, 90, 128};
+
+std::vector<SettingDef> MakeSettings()
+{
+    using C = SettingCategory;
+    using T = SettingType;
+    using S = SettingId;
+    std::vector<SettingDef> s;
+
+    // ------------------------------------------------------------ Emulation
+    s.push_back({S::Console, C::Emulation, T::Choice, "console", "Console",
+                 "The console to emulate. DSi mode gives DSi-enhanced games their DSi features and runs "
+                 "DSiWare, but it is less accurate and a little slower. Without DSi BIOS files it uses "
+                 "the built-in FreeBIOS and boots games directly. Changes from the next game you start.",
+                 true, kConsoleDS, {"ds", "dsi"}, {"DS", "DSi (experimental)"}});
+    s.push_back({S::DirectBoot, C::Emulation, T::Toggle, "direct_boot", "Boot directly",
+                 "Starts the game at once. When off, the DS menu (the firmware) comes first, as on a real "
+                 "console; that needs the BIOS and firmware files of the console you emulate.",
+                 true, 1});
+    s.push_back({S::JIT, C::Emulation, T::Toggle, "jit", "JIT recompiler",
+                 "Translates the DS's ARM code to Switch code as it runs, which is much faster than "
+                 "interpreting it one instruction at a time. Turn it off to compare, or if a game "
+                 "misbehaves. Changes from the next game you start.",
+                 true, 1});
+    s.push_back({S::JITBlockSize, C::Emulation, T::Number, "jit.block_size", "Maximum block size",
+                 "How many instructions the JIT translates in one piece. Smaller blocks can help games "
+                 "that depend on exact timing, at some cost in speed.",
+                 true, 32, {}, {}, 1, 32});
+    s.push_back({S::JITBranch, C::Emulation, T::Toggle, "jit.branch_optimisations", "Branch optimisations",
+                 "Lets the JIT follow branches inside a block and skip idle loops. Turn it off if a game "
+                 "hangs or runs at the wrong speed with the JIT only.",
+                 true, 1});
+    s.push_back({S::JITLiteral, C::Emulation, T::Toggle, "jit.literal_optimisations", "Literal optimisations",
+                 "Lets the JIT read constants from the code at translation time. Turn it off if a game "
+                 "that changes its own code misbehaves with the JIT only.",
+                 true, 1});
+    s.push_back({S::Cheats, C::Emulation, T::Toggle, "cheats", "Cheats",
+                 "Runs the enabled Action Replay codes of the game's cheat file: the .mch file next to the "
+                 "ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.",
+                 true, 0});
+
+    // -------------------------------------------------------------- Display
+    s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
+                 "How the two DS screens are arranged. Natural keeps the top screen above the bottom "
+                 "one, also when rotated; Hybrid shows one screen large and both small beside it.",
+                 true, 0, {"natural", "vertical", "horizontal", "hybrid"},
+                 {"Natural", "Vertical", "Side by side", "Hybrid"}});
+    s.push_back({S::ScreenSizing, C::Display, T::Choice, "screen.sizing", "Sizing",
+                 "How the space is shared between the screens. Auto makes the screen the game draws its "
+                 "main picture on larger, and both even when it shows 3D on both.",
+                 true, 0, {"even", "top", "bottom", "auto", "top_only", "bottom_only"},
+                 {"Even", "Emphasise top", "Emphasise bottom", "Auto", "Top only", "Bottom only"}});
+    s.push_back({S::ScreenRotation, C::Display, T::Choice, "screen.rotation", "Rotation",
+                 "Turns the DS screens, for holding the Switch upright. The D-pad and A, B, X and Y turn "
+                 "with them, and touch follows. The menus stay as they are.",
+                 true, 0, {"0", "90", "180", "270"},
+                 {"0\xC2\xB0", "90\xC2\xB0", "180\xC2\xB0", "270\xC2\xB0"}});
+    s.push_back({S::ScreenGap, C::Display, T::Choice, "screen.gap", "Screen gap",
+                 "Space between the two screens, in pixels of the Switch's screen.",
+                 true, 0, {"0", "1", "8", "16", "32", "64", "90", "128"},
+                 {"0 px", "1 px", "8 px", "16 px", "32 px", "64 px", "90 px", "128 px"}});
+    s.push_back({S::ScreenSwap, C::Display, T::Toggle, "screen.swap", "Swap screens",
+                 "Puts the bottom screen where the top screen would be, and the other way round.",
+                 true, 0});
+    s.push_back({S::AspectTop, C::Display, T::Choice, "screen.aspect_top", "Top screen shape",
+                 "4:3 is the DS's own shape. 16:9 stretches the screen wider, for games that draw a "
+                 "widescreen picture (with a widescreen patch or cheat).",
+                 true, kAspect4x3, {"4:3", "16:9"}, {"4:3 (native)", "16:9"}});
+    s.push_back({S::AspectBottom, C::Display, T::Choice, "screen.aspect_bottom", "Bottom screen shape",
+                 "4:3 is the DS's own shape. 16:9 stretches the screen wider.",
+                 true, kAspect4x3, {"4:3", "16:9"}, {"4:3 (native)", "16:9"}});
+    s.push_back({S::IntegerScaling, C::Display, T::Toggle, "screen.integer_scaling", "Integer scaling",
+                 "Scales the screens by whole steps only, so that every DS pixel is the same size. The "
+                 "screens get smaller.",
+                 true, 0});
+    s.push_back({S::Filtering, C::Display, T::Choice, "screen.filter", "Filtering",
+                 "Sharp keeps the DS's pixels crisp; Smooth blends them when the screens are scaled.",
+                 true, kFilterNearest, {"nearest", "linear"}, {"Sharp", "Smooth"}});
+    s.push_back({S::Renderer, C::Display, T::Choice, "renderer", "Renderer",
+                 "What draws the DS's pictures. Software draws them on the CPU, as a DS does, and is the most "
+                 "accurate. OpenGL draws them on the Switch's GPU and can draw the 3D at a higher resolution. "
+                 "Changes from the next game you start.",
+                 true, kRendererSoftware, {"software", "opengl"}, {"Software", "OpenGL"}});
+    s.push_back({S::RenderScale, C::Display, T::Choice, "renderer.scale", "Internal resolution",
+                 "How many times the DS's resolution the OpenGL renderer draws at. Higher looks sharper, costs "
+                 "more GPU time and may show glitches in some games. 3\xC3\x97 about fills the handheld screen. "
+                 "Changes from the next game you start.",
+                 true, 0, {"1", "2", "3", "4"},
+                 {"1\xC3\x97 (256\xC3\x97" "192)", "2\xC3\x97 (512\xC3\x97" "384)",
+                  "3\xC3\x97 (768\xC3\x97" "576)", "4\xC3\x97 (1024\xC3\x97" "768)"}});
+    s.push_back({S::BetterPolygons, C::Display, T::Toggle, "renderer.better_polygons", "Improved polygon splitting",
+                 "Splits four-sided and larger polygons more carefully, which can reduce stretched textures, "
+                 "at some cost in speed. Changes from the next game you start.",
+                 true, 0});
+    s.push_back({S::OutputResolution, C::Display, T::Choice, "output_resolution", "Output resolution",
+                 "The size the Switch's screen is drawn at, in handheld and docked mode. 1080p is the handheld "
+                 "screen's own resolution; 720p was the earlier size, kept for comparison. Takes effect the next "
+                 "time melonDS NX2 starts.",
+                 false, kOutput1080p, {"1080p", "720p"}, {"1080p", "720p"}});
+
+    // ---------------------------------------------------------------- Audio
+    s.push_back({S::AudioLatency, C::Audio, T::Choice, "audio.buffer", "Audio buffer",
+                 "How much sound is kept queued ahead of the speaker. Less makes the sound follow the "
+                 "game more closely; more leaves room for slow frames. Raise it if you hear crackling.",
+                 false, 1, {"1024", "1536", "2048", "2560"}, {"21 ms", "32 ms", "43 ms", "53 ms"}});
+
+    // ---------------------------------------------------------------- Input
+    s.push_back({S::FastForwardMode, C::Input, T::Choice, "fast_forward.mode", "Fast-forward",
+                 "Hold: the game runs fast while you hold the fast-forward hotkey. Toggle: each press "
+                 "turns it on or off. The sound skips while it runs fast.",
+                 false, kFastForwardHold, {"hold", "toggle"}, {"Hold", "Toggle"}});
+    s.push_back({S::FastForwardSpeed, C::Input, T::Choice, "fast_forward.speed", "Fast-forward speed",
+                 "How many frames run for each one shown. Max runs as many as fit in the time of one "
+                 "frame, which depends on the game.",
+                 false, kFastForwardMax, {"2", "3", "4", "max"}, {"2\xC3\x97", "3\xC3\x97", "4\xC3\x97", "Max"}});
+
+    // ---------------------------------------------------------- Performance
+    s.push_back({S::CpuClock, C::Performance, T::Choice, "cpu_clock", "CPU clock",
+                 "Maximum raises the Switch's CPU clock to 1702 MHz while a game runs, which uses more "
+                 "battery and makes the console warmer. With the JIT, games rarely need it.",
+                 true, kClockSystem, {"system", "max"}, {"System", "Maximum"}});
+    s.push_back({S::GpuClock, C::Performance, T::Choice, "gpu_clock", "GPU clock",
+                 "Maximum raises the Switch's GPU clock to 1389 MHz while a game runs (the system runs it at "
+                 "561 MHz in handheld mode). The OpenGL renderer draws on the GPU and may need it at higher "
+                 "internal resolutions; the software renderer barely uses the GPU. Uses more battery and makes "
+                 "the console warmer.",
+                 true, kClockSystem, {"system", "max"}, {"System", "Maximum"}});
+    s.push_back({S::Overlay, C::Performance, T::Toggle, "overlay", "Performance overlay",
+                 "Shows the frame rate and timings in the top-left corner during a game.",
+                 false, 1});
+    s.push_back({S::FrameDelay, C::Performance, T::Choice, "frame_delay", "Frame delay",
+                 "Reads your input as late as each frame allows, which shows it on screen a few "
+                 "milliseconds sooner. Auto learns the time the frames leave free.",
+                 false, kDelayAuto, {"auto", "off"}, {"Auto", "Off"}});
+    s.push_back({S::Pacing, C::Performance, T::Choice, "pacing", "Pacing (advanced)",
+                 "What sets the speed of the emulation. Vsync shows a frame at every refresh of the "
+                 "screen and keeps the sound in step by its rate. The others are kept for comparison.",
+                 false, 0, {"vsync_rate", "smooth", "old_audio", "vsync_only"},
+                 {"Vsync", "Audio clock", "Audio buffers (old)", "Vsync, no audio"}});
+    s.push_back({S::FrameQueue, C::Performance, T::Choice, "frame_queue", "Frame queue (advanced)",
+                 "One frame waits for the GPU before each frame, so that what you see is about three "
+                 "frames (50 ms) fresher than with the driver's own, deeper queue.",
+                 false, 0, {"one_frame", "driver"}, {"One frame", "Driver"}});
+
+    // ------------------------------------------------------------ Interface
+    s.push_back({S::Language, C::Interface, T::Choice, "language", "Language",
+                 "The language of the menus. System follows the console's language in System Settings "
+                 "(English for those not translated yet).",
+                 false, kLanguageSystem, {"system", "en", "ko"}, {"System", "English", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4"}});
+    s.push_back({S::FileNames, C::Interface, T::Toggle, "library.file_names", "Show file names",
+                 "Lists ROMs by file name instead of the title in their banner. The minus button "
+                 "switches this in the list too.",
+                 false, 0});
+
+    std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
+    return s;
+}
+
+const std::vector<SettingDef>& Settings()
+{
+    static const std::vector<SettingDef> settings = MakeSettings();
+    return settings;
+}
+
+const BindDef kBinds[] = {
+    {Bind::DSA, "bind.a", "DS A", "", Button::A, false},
+    {Bind::DSB, "bind.b", "DS B", "", Button::B, false},
+    {Bind::DSSelect, "bind.select", "DS Select", "", Button::Minus, false},
+    {Bind::DSStart, "bind.start", "DS Start", "", Button::Plus, false},
+    {Bind::DSRight, "bind.right", "DS Right", "", Button::Right | Button::StickLRight, false},
+    {Bind::DSLeft, "bind.left", "DS Left", "", Button::Left | Button::StickLLeft, false},
+    {Bind::DSUp, "bind.up", "DS Up", "", Button::Up | Button::StickLUp, false},
+    {Bind::DSDown, "bind.down", "DS Down", "", Button::Down | Button::StickLDown, false},
+    {Bind::DSR, "bind.r", "DS R", "", Button::R, false},
+    {Bind::DSL, "bind.l", "DS L", "", Button::L, false},
+    {Bind::DSX, "bind.x", "DS X", "", Button::X, false},
+    {Bind::DSY, "bind.y", "DS Y", "", Button::Y, false},
+    {Bind::Menu, "hotkey.menu", "Menu",
+     "Opens the menu during a game: save states, cheats, reset, this game's settings, and the way "
+     "back to the list. The game waits while it is open.",
+     Button::ZL | Button::ZR, true},
+    {Bind::QuickSave, "hotkey.quick_save", "Quick save",
+     "Saves the game's state to a quick slot in memory, to come back to with Quick load. The slot is "
+     "lost when the game ends.",
+     Button::ZL | Button::L, true},
+    {Bind::QuickLoad, "hotkey.quick_load", "Quick load",
+     "Goes back to the state of the last quick save.",
+     Button::ZR | Button::R, true},
+    {Bind::FastForward, "hotkey.fast_forward", "Fast-forward",
+     "Runs the game faster, while held or until pressed again (Fast-forward above).",
+     Button::ZR, true},
+    {Bind::SwapScreens, "hotkey.swap_screens", "Swap large screen",
+     "Makes the other screen the large one (or the one shown, with Top only or Bottom only), for this "
+     "game. Settings > Display keeps its own value.",
+     Button::StickR, true},
+    {Bind::Mic, "hotkey.mic", "Blow into the mic",
+     "Sends the sound of blowing to the DS's microphone while held, for games that ask you to blow or "
+     "shout.",
+     Button::StickL, true},
+};
+static_assert(sizeof(kBinds) / sizeof(kBinds[0]) == (size_t)Bind::Count, "a BindDef per Bind");
+
+struct ButtonName
+{
+    u64 Bit;
+    const char* Text;  // config.ini
+    const char* Label; // shown
+};
+const ButtonName kButtonNames[] = {
+    // Modifiers first: "ZL + L".
+    {Button::ZL, "ZL", "ZL"}, {Button::ZR, "ZR", "ZR"}, {Button::L, "L", "L"}, {Button::R, "R", "R"},
+    {Button::A, "A", "A"}, {Button::B, "B", "B"}, {Button::X, "X", "X"}, {Button::Y, "Y", "Y"},
+    {Button::Plus, "Plus", "+"}, {Button::Minus, "Minus", "\xE2\x88\x92"},
+    {Button::StickL, "LStick", "L3"}, {Button::StickR, "RStick", "R3"},
+    {Button::Up, "Up", "Up"}, {Button::Down, "Down", "Down"}, {Button::Left, "Left", "Left"}, {Button::Right, "Right", "Right"},
+    {Button::StickLUp, "LStickUp", "LS Up"}, {Button::StickLDown, "LStickDown", "LS Down"},
+    {Button::StickLLeft, "LStickLeft", "LS Left"}, {Button::StickLRight, "LStickRight", "LS Right"},
+    {Button::StickRUp, "RStickUp", "RS Up"}, {Button::StickRDown, "RStickDown", "RS Down"},
+    {Button::StickRLeft, "RStickLeft", "RS Left"}, {Button::StickRRight, "RStickRight", "RS Right"},
+    {Button::LeftSL, "LeftSL", "Left SL"}, {Button::LeftSR, "LeftSR", "Left SR"},
+    {Button::RightSL, "RightSL", "Right SL"}, {Button::RightSR, "RightSR", "Right SR"},
+};
+
+const BindDef* FindBindByKey(const std::string& key)
+{
+    for (const BindDef& b : kBinds)
+        if (key == b.Key)
+            return &b;
+    return nullptr;
+}
+
+std::string Trim(const std::string& s)
+{
+    size_t a = 0, b = s.size();
+    while (a < b && isspace((unsigned char)s[a]))
+        a++;
+    while (b > a && isspace((unsigned char)s[b - 1]))
+        b--;
+    return s.substr(a, b - a);
+}
+
+const SettingDef* FindByKey(const std::string& key)
+{
+    for (const SettingDef& d : Settings())
+        if (key == d.Key)
+            return &d;
+    return nullptr;
+}
+
+bool ParseValue(const SettingDef& d, const std::string& text, int& out)
+{
+    switch (d.Type)
+    {
+    case SettingType::Toggle:
+        if (!strcasecmp(text.c_str(), "on") || !strcasecmp(text.c_str(), "true") || text == "1")
+            out = 1;
+        else if (!strcasecmp(text.c_str(), "off") || !strcasecmp(text.c_str(), "false") || text == "0")
+            out = 0;
+        else
+            return false;
+        return true;
+    case SettingType::Choice:
+        for (size_t i = 0; i < d.Values.size(); i++)
+        {
+            if (!strcasecmp(text.c_str(), d.Values[i]))
+            {
+                out = (int)i;
+                return true;
+            }
+        }
+        return false;
+    case SettingType::Number:
+    {
+        char* end = nullptr;
+        const long v = strtol(text.c_str(), &end, 10);
+        if (end == text.c_str() || *end)
+            return false;
+        out = d.Clamp((int)v);
+        return true;
+    }
+    }
+    return false;
+}
+
+std::string FormatValue(const SettingDef& d, int value)
+{
+    switch (d.Type)
+    {
+    case SettingType::Toggle: return value ? "on" : "off";
+    case SettingType::Choice: return d.Values[d.Clamp(value)];
+    case SettingType::Number: return std::to_string(d.Clamp(value));
+    }
+    return "";
+}
+
+}
+
+const char* CategoryName(SettingCategory category)
+{
+    switch (category)
+    {
+    case SettingCategory::Emulation: return T("Emulation");
+    case SettingCategory::Display: return T("Display");
+    case SettingCategory::Audio: return T("Audio");
+    case SettingCategory::Input: return T("Input");
+    case SettingCategory::Performance: return T("Performance");
+    case SettingCategory::Interface: return T("Interface");
+    default: return "?";
+    }
+}
+
+const char* CategoryHelp(SettingCategory category)
+{
+    switch (category)
+    {
+    case SettingCategory::Emulation: return T("Console, BIOS, JIT recompiler, cheats");
+    case SettingCategory::Display: return T("Screen layout, rotation, scaling, renderer");
+    case SettingCategory::Audio: return T("Sound buffer");
+    case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
+    case SettingCategory::Performance: return T("CPU and GPU clock, overlay, latency");
+    case SettingCategory::Interface: return T("Language, how the game list looks");
+    default: return "";
+    }
+}
+
+int SettingDef::Clamp(int value) const
+{
+    switch (Type)
+    {
+    case SettingType::Toggle: return value ? 1 : 0;
+    case SettingType::Choice: return std::clamp(value, 0, (int)Values.size() - 1);
+    case SettingType::Number: return std::clamp(value, Min, Max);
+    }
+    return value;
+}
+
+std::string SettingDef::Label(int value) const
+{
+    switch (Type)
+    {
+    case SettingType::Toggle: return T(value ? "On" : "Off");
+    case SettingType::Choice: return T(Labels[Clamp(value)]);
+    case SettingType::Number: return std::to_string(Clamp(value));
+    }
+    return "";
+}
+
+const SettingDef& Setting(SettingId id)
+{
+    return Settings()[(size_t)id];
+}
+
+bool AppliesAtNextStart(SettingId id)
+{
+    switch (id)
+    {
+    case SettingId::Renderer:
+    case SettingId::RenderScale:
+    case SettingId::BetterPolygons:
+        return true;
+    case SettingId::Cheats:
+        return false;
+    default:
+        return Setting(id).Category == SettingCategory::Emulation;
+    }
+}
+
+const BindDef& Binding(Bind id)
+{
+    return kBinds[(size_t)id];
+}
+
+const std::vector<Bind>& BindingRows()
+{
+    static const std::vector<Bind> rows = {
+        Bind::Menu, Bind::QuickSave, Bind::QuickLoad, Bind::FastForward, Bind::SwapScreens, Bind::Mic,
+        Bind::DSA, Bind::DSB, Bind::DSX, Bind::DSY, Bind::DSL, Bind::DSR, Bind::DSStart, Bind::DSSelect,
+        Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight,
+    };
+    return rows;
+}
+
+std::string ButtonsLabel(u64 buttons, bool together)
+{
+    std::string out;
+    for (const ButtonName& b : kButtonNames)
+    {
+        if (!(buttons & b.Bit))
+            continue;
+        if (!out.empty())
+            out += together ? " + " : " / ";
+        out += T(b.Label);
+    }
+    return out.empty() ? T("None") : out;
+}
+
+std::string ButtonsToText(u64 buttons)
+{
+    std::string out;
+    for (const ButtonName& b : kButtonNames)
+    {
+        if (!(buttons & b.Bit))
+            continue;
+        if (!out.empty())
+            out += "+";
+        out += b.Text;
+    }
+    return out.empty() ? "none" : out;
+}
+
+bool ButtonsFromText(const std::string& raw, u64& buttons)
+{
+    const std::string text = Trim(raw);
+    buttons = 0;
+    if (!strcasecmp(text.c_str(), "none") || text.empty())
+        return true;
+    size_t start = 0;
+    while (start <= text.size())
+    {
+        size_t plus = text.find('+', start);
+        if (plus == std::string::npos)
+            plus = text.size();
+        const std::string name = Trim(text.substr(start, plus - start));
+        bool found = false;
+        for (const ButtonName& b : kButtonNames)
+        {
+            if (!strcasecmp(name.c_str(), b.Text))
+            {
+                buttons |= b.Bit;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            return false;
+        start = plus + 1;
+    }
+    return true;
+}
+
+int ScreenGapPixels(int choice)
+{
+    return kGapPixels[std::clamp(choice, 0, (int)(sizeof(kGapPixels) / sizeof(kGapPixels[0])) - 1)];
+}
+
+BindValues Config::DefaultBinds()
+{
+    BindValues v {};
+    for (const BindDef& b : kBinds)
+        v[(size_t)b.Id] = b.Default;
+    return v;
+}
+
+void Config::SetBind(Bind id, u64 buttons)
+{
+    buttons &= Button::All;
+    if (Binds[(size_t)id] != buttons)
+    {
+        Binds[(size_t)id] = buttons;
+        Changed = true;
+    }
+}
+
+SettingValues Config::Defaults()
+{
+    SettingValues v {};
+    for (const SettingDef& d : Settings())
+        v[(size_t)d.Id] = d.Default;
+    return v;
+}
+
+void Config::ParseLine(Section& section, const std::string& key, const std::string& value, int line)
+{
+    const SettingDef* d = FindByKey(key);
+    int v = 0;
+    if (!d && &section == &GlobalSection)
+    {
+        if (const BindDef* b = FindBindByKey(key))
+        {
+            u64 buttons = 0;
+            if (ButtonsFromText(value, buttons))
+                Binds[(size_t)b->Id] = buttons & Button::All;
+            else
+                LogPrint("config: line %d: \"%s\" is not a list of buttons for %s; using the default\n",
+                         line, value.c_str(), key.c_str());
+            return;
+        }
+    }
+    if (!d)
+    {
+        section.Extra.push_back({key, value});
+        return;
+    }
+    if (!ParseValue(*d, value, v))
+    {
+        LogPrint("config: line %d: \"%s\" is not a value of %s; using the default\n",
+            line, value.c_str(), key.c_str());
+        return;
+    }
+    section.Values[d->Id] = v;
+}
+
+void Config::Load()
+{
+    Global = Defaults();
+    Binds = DefaultBinds();
+    GlobalSection = Section();
+    Games.clear();
+    Others.clear();
+    Changed = false;
+
+    // A crash between removing config.ini and renaming the new file into
+    // its place leaves only the new one.
+    std::string path = DataPath(kFileName);
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f)
+    {
+        path = DataPath(kTempName);
+        f = fopen(path.c_str(), "r");
+        if (f)
+            Changed = true;
+    }
+    if (!f)
+    {
+        LogPrint("config: no %s yet, using the defaults\n", kFileName);
+        return;
+    }
+
+    Section* current = &GlobalSection;
+    std::string currentName = "global";
+    char buf[1024];
+    int line = 0;
+    while (fgets(buf, sizeof(buf), f))
+    {
+        line++;
+        const std::string text = Trim(buf);
+        if (text.empty() || text[0] == '#' || text[0] == ';')
+            continue;
+        if (text.front() == '[' && text.back() == ']')
+        {
+            currentName = Trim(text.substr(1, text.size() - 2));
+            if (currentName == "global")
+                current = &GlobalSection;
+            else if (!currentName.compare(0, 5, "game:") || !currentName.compare(0, 5, "file:"))
+                current = &Games[currentName];
+            else
+            {
+                Others.push_back({currentName, Section()});
+                current = &Others.back().second;
+            }
+            continue;
+        }
+        const size_t eq = text.find('=');
+        if (eq == std::string::npos)
+        {
+            LogPrint("config: line %d is not \"key = value\"; skipped\n", line);
+            continue;
+        }
+        ParseLine(*current, Trim(text.substr(0, eq)), Trim(text.substr(eq + 1)), line);
+    }
+    fclose(f);
+
+    for (const auto& [id, value] : GlobalSection.Values)
+        Global[(size_t)id] = value;
+    GlobalSection.Values.clear();
+    // Overrides of settings that are not per game are dropped.
+    for (auto& [name, section] : Games)
+        for (auto it = section.Values.begin(); it != section.Values.end();)
+            it = Setting(it->first).PerGame ? std::next(it) : section.Values.erase(it);
+
+    LogPrint("config: loaded %s (%zu games with their own settings)\n", path.c_str(), Games.size());
+}
+
+void Config::WriteSection(FILE* f, const Section& section, bool all) const
+{
+    for (const SettingDef& d : Settings())
+    {
+        if (all)
+            fprintf(f, "%s = %s\n", d.Key, FormatValue(d, Global[(size_t)d.Id]).c_str());
+        else if (auto it = section.Values.find(d.Id); it != section.Values.end())
+            fprintf(f, "%s = %s\n", d.Key, FormatValue(d, it->second).c_str());
+    }
+    if (all)
+        for (const BindDef& b : kBinds)
+            fprintf(f, "%s = %s\n", b.Key, ButtonsToText(Binds[(size_t)b.Id]).c_str());
+    for (const auto& [key, value] : section.Extra)
+        fprintf(f, "%s = %s\n", key.c_str(), value.c_str());
+}
+
+bool Config::Save()
+{
+    if (!Changed)
+        return true;
+
+    MakeDirs(kDataDir);
+    const std::string temp = DataPath(kTempName);
+    const std::string path = DataPath(kFileName);
+    FILE* f = fopen(temp.c_str(), "w");
+    if (!f)
+    {
+        LogPrint("config: cannot write %s\n", temp.c_str());
+        return false;
+    }
+
+    fprintf(f, "# melonDS NX2 settings. The app rewrites this file; comments are not kept.\n");
+    fprintf(f, "[global]\n");
+    WriteSection(f, GlobalSection, true);
+    for (const auto& [name, section] : Games)
+    {
+        if (section.Values.empty() && section.Extra.empty())
+            continue;
+        fprintf(f, "\n[%s]\n", name.c_str());
+        WriteSection(f, section, false);
+    }
+    for (const auto& [name, section] : Others)
+    {
+        fprintf(f, "\n[%s]\n", name.c_str());
+        WriteSection(f, section, false);
+    }
+
+    bool ok = fflush(f) == 0 && !ferror(f);
+    fsync(fileno(f)); // to the card before the rename; its result does not matter
+    ok = fclose(f) == 0 && ok;
+    if (!ok)
+    {
+        LogPrint("config: writing %s failed\n", temp.c_str());
+        remove(temp.c_str());
+        return false;
+    }
+
+    // The SD card's file system does not replace on rename.
+    remove(path.c_str());
+    if (rename(temp.c_str(), path.c_str()) != 0)
+    {
+        LogPrint("config: cannot rename %s to %s\n", temp.c_str(), path.c_str());
+        return false;
+    }
+    Changed = false;
+    LogPrint("config: saved\n");
+    return true;
+}
+
+void Config::Set(SettingId id, int value)
+{
+    value = Setting(id).Clamp(value);
+    if (Global[(size_t)id] != value)
+    {
+        Global[(size_t)id] = value;
+        Changed = true;
+    }
+}
+
+SettingValues Config::Effective(const std::string& game) const
+{
+    SettingValues v = Global;
+    if (game.empty())
+        return v;
+    if (auto it = Games.find(game); it != Games.end())
+        for (const auto& [id, value] : it->second.Values)
+            v[(size_t)id] = value;
+    return v;
+}
+
+int Config::Get(SettingId id, const std::string& game) const
+{
+    if (!game.empty())
+        if (auto it = Games.find(game); it != Games.end())
+            if (auto v = it->second.Values.find(id); v != it->second.Values.end())
+                return v->second;
+    return Global[(size_t)id];
+}
+
+bool Config::Overrides(SettingId id, const std::string& game) const
+{
+    if (game.empty())
+        return false;
+    auto it = Games.find(game);
+    return it != Games.end() && it->second.Values.count(id);
+}
+
+void Config::SetGame(SettingId id, const std::string& game, int value)
+{
+    if (game.empty() || !Setting(id).PerGame)
+    {
+        Set(id, value);
+        return;
+    }
+    value = Setting(id).Clamp(value);
+    auto& values = Games[game].Values;
+    auto it = values.find(id);
+    if (it == values.end() || it->second != value)
+    {
+        values[id] = value;
+        Changed = true;
+    }
+}
+
+void Config::ClearGame(SettingId id, const std::string& game)
+{
+    auto it = Games.find(game);
+    if (it != Games.end() && it->second.Values.erase(id))
+        Changed = true;
+}
+
+void Config::ClearGame(const std::string& game)
+{
+    auto it = Games.find(game);
+    if (it != Games.end() && !it->second.Values.empty())
+    {
+        it->second.Values.clear();
+        Changed = true;
+    }
+}
+
+bool Config::HasGame(const std::string& game) const
+{
+    auto it = Games.find(game);
+    return it != Games.end() && !it->second.Values.empty();
+}
+
+std::string Config::GameKey(const char* gameCode, const std::string& romPath)
+{
+    bool proper = gameCode != nullptr;
+    for (int i = 0; proper && i < 4; i++)
+        proper = isalnum((unsigned char)gameCode[i]) != 0;
+    if (proper)
+        return "game:" + std::string(gameCode, 4);
+    return "file:" + FileNameOf(romPath);
+}
+
+std::string Config::GameKeyForROM(const std::string& romPath)
+{
+    char code[4] = {};
+    bool ok = false;
+    if (FILE* f = fopen(romPath.c_str(), "rb"))
+    {
+        ok = fseek(f, 0x0C, SEEK_SET) == 0 && fread(code, 1, 4, f) == 4;
+        fclose(f);
+    }
+    return GameKey(ok ? code : nullptr, romPath);
+}
+
+}

@@ -1,0 +1,172 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_SETTINGSUI_H
+#define SWITCH2_SETTINGSUI_H
+
+#include <string>
+#include <vector>
+
+#include <switch/types.h>
+
+#include "Config.h"
+#include "Emulator.h"
+
+namespace Switch2
+{
+
+class UiFont;
+class UiRender;
+
+// What the settings screen needs to know about the console and the build.
+struct SettingsContext
+{
+    bool JITAvailable = false;
+    bool ClockAvailable = false;    // the CPU clock can be set
+    bool GpuClockAvailable = false; // the GPU clock can be set
+    BiosStatus Bios;
+    // Opened from the in-game menu: the console settings then wait for the
+    // next start.
+    bool InGame = false;
+};
+
+// The settings screen, a screen of its own in two levels: first only the
+// categories (Emulation, Display, ...), then the chosen category's settings
+// with help for the selected one on the right. A toggles a switch, opens the
+// list of a choice, or opens a small box under a number to adjust it. For
+// all games, or for one game, whose own values then override those of all
+// games. Controller and touch. Changes go to the Config at once; the caller
+// saves it when the screen closes.
+class SettingsScreen
+{
+public:
+    enum class Action { None, Changed, Close };
+
+    SettingsScreen(UiFont& font, Config& config) : Font(font), Cfg(config) {}
+
+    // game: Config::GameKey of the game, empty for all games; title: shown.
+    void Open(const std::string& game, const std::string& title, const SettingsContext& context);
+
+    Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
+    void Render(UiRender& ui);
+
+    const std::string& Game() const { return GameKeyName; }
+
+private:
+    enum class Level { Home, Category }; // the category list, or one category's settings
+    enum class Popup { None, Choice, Number };
+
+    struct Box
+    {
+        float X = 0, Y = 0, W = 0, H = 0;
+        bool Contains(float x, float y) const { return W > 0 && x >= X && x < X + W && y >= Y && y < Y + H; }
+    };
+
+    struct Row
+    {
+        bool IsSetting = true;
+        SettingId Id = SettingId::Count;
+        // A button binding (IsSetting is false).
+        bool IsBind = false;
+        Bind BindId = Bind::Count;
+        // Rows that only show something (not settings).
+        std::string Name, Value, Help, Disabled;
+    };
+
+    struct Hint
+    {
+        const char* Key;
+        const char* Label;
+        u64 Button;
+        float X, Y, W, H;
+    };
+
+    void BuildRows();
+    int Value(SettingId id) const;
+    void SetValue(SettingId id, int value);
+    // Why the setting cannot be changed here; empty when it can.
+    std::string DisabledReason(SettingId id) const;
+    bool Overridden(SettingId id) const;
+    bool Changeable() const; // the selected row is a setting that can change
+    bool Change(int direction, bool wrap); // the selected row; true if it changed
+    bool Activate(); // A on the selected row; true if a value changed
+    bool ResetSelected();
+    void EnterCategory(int index);
+    void SelectRow(int index);
+    void KeepRowVisible();
+    float RowTop(int index) const; // on screen
+    int CategoryCount() const; // with the "use all-game settings" entry for one game
+    Action UpdateHome(u64 down, u64 nav);
+    Action UpdateCategory(u64 down, u64 nav);
+    Action UpdatePopup(u64 down, u64 nav);
+    void ClosePopup(bool apply, Action& action);
+    void HandleTouch(bool touching, float x, float y, Action& action);
+    void Tap(float x, float y, Action& action);
+    void TapPopup(float x, float y, Action& action);
+    // "Press the buttons" for a binding: waits until the buttons that
+    // opened it are released, then takes every button pressed until all are
+    // released again. Cancelled after 10 s without a press, or by touch.
+    void StartCapture(Bind bind);
+    Action UpdateCapture(u64 held, bool touching, float x, float y);
+    void DrawCapture(UiRender& ui);
+    std::string BindHelp(Bind bind) const;
+
+    void DrawHeader(UiRender& ui);
+    void DrawHome(UiRender& ui);
+    void DrawRows(UiRender& ui);
+    void DrawHelp(UiRender& ui);
+    void DrawFooter(UiRender& ui);
+    void DrawPopup(UiRender& ui);
+
+    UiFont& Font;
+    Config& Cfg;
+    SettingsContext Context;
+    std::string GameKeyName; // empty: all games
+    std::string GameTitle;
+
+    Level Shown = Level::Home;
+    int Category = 0; // the one open, or highlighted in the list
+    int Selected = 0;
+    float Scroll = 0, ScrollTarget = 0;
+    std::vector<Row> Rows;
+
+    int RepeatFrames = 0;
+    u64 PendingDown = 0;
+    bool TouchWasDown = false;
+    bool Dragging = false;
+    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    std::vector<Hint> Hints;
+    Box BackBox; // the header: back to the list, or close
+
+    Popup PopupKind = Popup::None;
+    int PopupValue = 0;    // the highlighted choice, or the number being set
+    Box PopupBox;          // as last drawn, for touch
+    float PopupItemsTop = 0;
+    Box MinusBox, PlusBox, NumberBox;
+
+    enum class CapturePhase { None, WaitRelease, Listen, Hold };
+    CapturePhase Capture = CapturePhase::None;
+    Bind CaptureBind = Bind::Count;
+    u64 CaptureMask = 0;
+    u64 CaptureStartMS = 0;
+    float CancelX = 0, CancelY = 0, CancelW = 0, CancelH = 0;
+};
+
+}
+
+#endif

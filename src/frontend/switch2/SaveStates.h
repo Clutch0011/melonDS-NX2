@@ -1,0 +1,67 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_SAVESTATES_H
+#define SWITCH2_SAVESTATES_H
+
+#include <string>
+#include <vector>
+
+#include <switch/types.h>
+
+namespace Switch2
+{
+
+// The save state slots of a game: files next to the ROM, named as the Qt
+// frontend names them (<ROM name>.ml1 ... .ml8), so that states move
+// between the two. Each has a small file of its own beside it
+// (<ROM name>.ml1.thumb) with the time it was saved and a picture of the
+// top screen; states without one (made by the Qt frontend) show the file's
+// time and no picture.
+namespace SaveStates
+{
+
+constexpr int kSlots = 8;
+constexpr int kThumbWidth = 256, kThumbHeight = 192;
+
+// slot is 1 ... kSlots.
+std::string StatePath(const std::string& romPath, int slot);
+std::string ThumbPath(const std::string& statePath);
+
+struct SlotInfo
+{
+    bool Exists = false;
+    u64 SavedAt = 0;         // seconds since 1970 UTC, 0 if not known
+    std::vector<u8> Picture; // kThumbWidth x kThumbHeight RGBA, empty if none
+};
+
+// Reads what the list of slots shows of one slot.
+SlotInfo ReadSlot(const std::string& romPath, int slot);
+
+// Writes the thumbnail file of a state just saved (picture: RGBA, or null
+// for none). Returns false if it could not.
+bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture);
+
+// Deletes the state and its thumbnail.
+bool DeleteSlot(const std::string& romPath, int slot);
+
+}
+
+}
+
+#endif
