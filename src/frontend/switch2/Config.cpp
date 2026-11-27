@@ -164,7 +164,8 @@ std::vector<SettingDef> MakeSettings()
                  "Maximum raises the Switch's GPU clock to 1389 MHz while a game runs (the system runs it at "
                  "561 MHz in handheld mode). The OpenGL renderer draws on the GPU and may need it at higher "
                  "internal resolutions; the software renderer barely uses the GPU. Uses more battery and makes "
-                 "the console warmer.",
+                 "the console warmer. Only while a charger is connected: on battery the maximum makes the "
+                 "system run the CPU and the GPU at half speed, so the GPU then stays at the system clock.",
                  true, kClockSystem, {"system", "max"}, {"System", "Maximum"}});
     s.push_back({S::Overlay, C::Performance, T::Toggle, "overlay", "Performance overlay",
                  "Shows the frame rate and timings in the top-left corner during a game.",

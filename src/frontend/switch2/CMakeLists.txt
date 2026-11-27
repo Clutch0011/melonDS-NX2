@@ -29,6 +29,7 @@ set(SOURCES_SWITCH2
     SaveStates.cpp
     Lang.cpp
     Clock.cpp
+    Power.cpp
     Canvas.cpp
     Log.cpp
     Perf.cpp

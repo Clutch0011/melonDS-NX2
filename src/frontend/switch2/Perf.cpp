@@ -666,12 +666,11 @@ void PerfMonitor::DrawOverlay(Canvas& canvas) const
                  coreUse, Pacing, Queue, Interval == 1 ? "" : "  int0", Delay, ClockMHz, ClockMax ? " max" : "",
                  GpuClockMHz, GpuClockMax ? " max" : "", JITOn ? "  jit" : "",
                  RenderLabel[0] == 'g' ? "  " : "", RenderLabel[0] == 'g' ? RendererName.c_str() : "");
-        count = kOverlayLines - 1;
+        count = 4;
+        if (!PowerText.empty())
+            snprintf(lines[count++], sizeof(lines[0]), "%s", PowerText.c_str());
         if (HaveRate)
-        {
-            snprintf(lines[4], sizeof(lines[4]), "queue %.1f / %.0f ms  rate %+.2f%%", LevelMS, TargetMS, AdjustPercent);
-            count = kOverlayLines;
-        }
+            snprintf(lines[count++], sizeof(lines[0]), "queue %.1f / %.0f ms  rate %+.2f%%", LevelMS, TargetMS, AdjustPercent);
     }
 
     // Fit the box to the text, in steps of 32 pixels so that the texture is

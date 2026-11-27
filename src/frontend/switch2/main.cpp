@@ -44,6 +44,7 @@
 #include "Library.h"
 #include "Log.h"
 #include "Perf.h"
+#include "Power.h"
 #include "RomInfo.h"
 #include "SaveStates.h"
 #include "SettingsUi.h"
@@ -334,6 +335,11 @@ int main(int argc, char* argv[])
     Clocks clock;
     clock.Init(); // the CPU and GPU stay at the system's rates if this fails
 
+    // The charger (the GPU clock's maximum needs one, see applySettings),
+    // the battery and the CPU's real speed, logged once a second in game.
+    PowerMonitor power;
+    power.Init();
+
     PerfMonitor perf;
     perf.SetClock(clock.Cpu.Check(), clock.Cpu.IsMax());
     perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
@@ -414,6 +420,7 @@ int main(int argc, char* argv[])
     };
     u64 lastFrameEnd = 0;
     u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
+    bool gpuMaxHeldBack = false; // GPU clock Maximum chosen, but on battery (see applySettings)
 
     // Puts the settings that take effect at once into place: those of the
     // running game (its own over those of all games), or of all games
@@ -428,7 +435,11 @@ int main(int argc, char* argv[])
         const FrameQueue newQueue = (FrameQueue)std::clamp(get(SettingId::FrameQueue), 0, (int)FrameQueue::Count - 1);
         const DelayMode newDelay = get(SettingId::FrameDelay) == kDelayAuto ? DelayMode::Auto : DelayMode::Off;
         const bool newClockMax = inGame && get(SettingId::CpuClock) == kClockMax && clock.Cpu.Available();
-        const bool newGpuMax = inGame && get(SettingId::GpuClock) == kClockMax && clock.Gpu.Available();
+        // The GPU at its maximum only with a charger: on battery the system
+        // then runs the CPU and the GPU at half speed (SWITCH2.md Logs 38-42).
+        // The main loop calls this again when the charger comes or goes.
+        const bool wantGpuMax = inGame && get(SettingId::GpuClock) == kClockMax && clock.Gpu.Available();
+        const bool newGpuMax = wantGpuMax && !power.OnBattery();
         // Each report covers one setting only: end it before a change.
         if (inGame && !inMenu && (newPacing != pacing || newQueue != video.GetFrameQueue() ||
                        newDelay != frameDelay.GetMode() || newClockMax != clock.Cpu.IsMax() ||
@@ -466,6 +477,21 @@ int main(int argc, char* argv[])
         {
             clock.Gpu.SetMax(newGpuMax);
             perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
+        }
+        const bool gpuHeldBack = wantGpuMax && !newGpuMax;
+        if (gpuHeldBack != gpuMaxHeldBack)
+        {
+            if (gpuHeldBack)
+            {
+                LogPrint("clock: on battery: the GPU stays at the system clock (at its maximum the CPU and GPU would run at half speed)\n");
+                showToast(T("On battery: GPU clock at the system rate"));
+            }
+            else if (wantGpuMax)
+            {
+                LogPrint("clock: charger connected: the GPU clock at its maximum again\n");
+                showToast(T("Charger connected: GPU clock at maximum"));
+            }
+            gpuMaxHeldBack = gpuHeldBack;
         }
         showOverlay = get(SettingId::Overlay) != 0;
         // The language: System follows the console's; Korean needs the
@@ -702,6 +728,10 @@ int main(int argc, char* argv[])
 
     while (appletMainLoop())
     {
+        power.Poll();
+        if (power.TakeBatteryChange() && inGame)
+            applySettings(); // the GPU clock follows the charger
+
         // Before the input is read, so that the frame shows input that is as
         // fresh as the frame queue allows (see Video::WaitPrevious), and
         // fresher still by the frame delay (see FrameDelay).
@@ -1074,9 +1104,12 @@ int main(int argc, char* argv[])
 
         if (perf.ReportDue())
         {
-            perf.SetClock(clock.Cpu.Check(), clock.Cpu.IsMax());
+            const u32 cpuMHz = clock.Cpu.Check();
+            perf.SetClock(cpuMHz, clock.Cpu.IsMax());
             perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
             report();
+            power.Report(cpuMHz);
+            perf.SetPower(power.OverlayText());
             perf.DrawOverlay(overlay);
             overlayChanged = true;
         }
@@ -1087,6 +1120,7 @@ int main(int argc, char* argv[])
     config.Save();
     Emulator::ShutdownJIT(); // the code memory outlives each console; hbloader reuses the process
     clock.Shutdown(); // back to the rates before, for the next program
+    power.Shutdown();
     audio.Shutdown();
     roms.Stop();
     menu.Close();

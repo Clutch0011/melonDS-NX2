@@ -60,7 +60,7 @@ struct FrameTiming
 class PerfMonitor
 {
 public:
-    static constexpr int kOverlayLines = 5; // the last only in the vsync pacing
+    static constexpr int kOverlayLines = 6; // power only once measured, the rate only in the vsync pacing
 
     void BeginSession(const std::string& name);
     void EndSession();
@@ -78,6 +78,9 @@ public:
     void SetClock(u32 mhz, bool max);
     // The same for the GPU clock.
     void SetGpuClock(u32 mhz, bool max);
+
+    // The power line of the overlay (PowerMonitor::OverlayText).
+    void SetPower(const char* text) { PowerText = text ? text : ""; }
 
     // Whether the JIT is on, for the reports and the overlay.
     void SetJIT(bool on);
@@ -166,6 +169,7 @@ private:
     bool GpuClockMax = false;
     bool JITOn = false;
     std::string RendererName = "software";
+    std::string PowerText;
     const char* RenderLabel = "2d"; // the Render2D stage: "2d", or "gl" with an OpenGL renderer
     const char* Queue = "";
     int Interval = 1;
