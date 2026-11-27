@@ -692,8 +692,10 @@ std::string Library::GameTitle(const std::string& path, RomInfo* info)
 
 // The first renderable banner title, in the interface's language first
 // (Korean: Korean, then Japanese, then English); the file name when the
-// banner has none we can show. The banner's further lines (usually the
-// publisher) go to rest.
+// banner has none we can show. A banner title has the name, with three lines
+// a subtitle, and last the publisher ("포켓몬스터\n블랙\nNintendo",
+// "리듬 세상\nNintendo"): the lines before the last make the title, joined
+// by spaces ("포켓몬스터 블랙"); the last goes to rest.
 std::string Library::DisplayTitle(const Item& item, std::string* rest) const
 {
     if (rest)
@@ -712,15 +714,33 @@ std::string Library::DisplayTitle(const Item& item, std::string* rest) const
             const std::string& t = item.Info.Titles[order[i]];
             if (t.empty() || !Font.CanRender(t.c_str()))
                 continue;
-            const size_t nl = t.find('\n');
-            if (rest && nl != std::string::npos)
+            std::vector<std::string> lines;
+            for (size_t start = 0;;)
             {
-                std::string r = t.substr(nl + 1);
-                for (size_t p; (p = r.find('\n')) != std::string::npos;)
-                    r.replace(p, 1, " \xC2\xB7 ");
-                *rest = r;
+                const size_t nl = t.find('\n', start);
+                std::string line = t.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+                const size_t first = line.find_first_not_of(' ');
+                const size_t last = line.find_last_not_of(' ');
+                lines.push_back(first == std::string::npos ? "" : line.substr(first, last - first + 1));
+                if (nl == std::string::npos)
+                    break;
+                start = nl + 1;
             }
-            return t.substr(0, nl);
+            std::string publisher;
+            if (lines.size() >= 2)
+            {
+                publisher = lines.back();
+                lines.pop_back();
+            }
+            std::string title;
+            for (const std::string& line : lines)
+                if (!line.empty())
+                    title += (title.empty() ? "" : " ") + line;
+            if (title.empty())
+                continue;
+            if (rest)
+                *rest = publisher;
+            return title;
         }
     }
     return StripExtension(item.Name);
@@ -1001,10 +1021,11 @@ void Library::DrawDetail(UiRender& ui)
     const float x = kDetailX + 32, w = kDetailW - 64;
     DrawIcon(ui, item, x, 40, 144);
 
+    // The whole title (with its subtitle), wrapped when it is long; then the
+    // publisher.
     std::string rest;
     const std::string title = DisplayTitle(item, &rest);
-    Font.Draw(ui, x, 204, title.c_str(), 24, c.Ink, FontWeight::Medium, w);
-    float y = 240;
+    float y = Font.DrawWrapped(ui, x, 204, w, title.c_str(), 24, c.Ink, FontWeight::Medium) - 2;
     if (!rest.empty())
     {
         Font.Draw(ui, x, y, rest.c_str(), 16, c.Dim, FontWeight::Regular, w);
