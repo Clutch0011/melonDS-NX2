@@ -66,7 +66,9 @@ versions() {
 install() {
     local work name version hash file
     work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT
+    # Expanded now: work is gone (local) when the script exits.
+    # shellcheck disable=SC2064
+    trap "rm -rf '$work'" EXIT
 
     echo "Adding the [ounce] signing key $ounce_key"
     curl -fsSL --retry 5 -o "$work/ounce.gpg" "$ounce_url/ounce.gpg"
