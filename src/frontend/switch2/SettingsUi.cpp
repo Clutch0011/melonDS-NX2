@@ -193,19 +193,8 @@ void SettingsScreen::BuildRows()
         Row r;
         r.Id = d.Id;
         Rows.push_back(r);
-
-        if (d.Id == SettingId::JITLiteral)
-        {
-            Row fast;
-            fast.IsSetting = false;
-            fast.Name = T("Fast memory");
-            fast.Value = T("Off");
-            fast.Help = T("Maps the DS's memory straight into the Switch's, so that the JIT can reach it "
-                          "without checks.");
-            fast.Disabled = T("Not possible on the Switch 2: it needs memory faults, which kaiHEN does not "
-                              "deliver.");
-            Rows.push_back(fast);
-        }
+        // No "Fast memory" row: kaiHEN delivers no memory faults (SW2PS2's
+        // probe), so the JIT always runs without it (removed 2026-11-27).
     }
 
     if (cat == SettingCategory::Input)
