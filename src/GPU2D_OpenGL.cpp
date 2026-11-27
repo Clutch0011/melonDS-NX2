@@ -1170,7 +1170,12 @@ void GLRenderer2D::UpdateLayerConfig()
 
                 if (bgcnt & (1<<2))
                 {
+                    // Direct color: two bytes per pixel. The VRAM range
+                    // checked for changes must cover the whole bitmap too,
+                    // or rows past the first half stay stale (melonDS NX2:
+                    // Pokemon Black/White intro movie).
                     mapsz <<= 1;
+                    BGVRAMRange[layer][3] = mapsz;
 
                     int capblock = -1;
                     if ((cfg.Size[0] == 128) || (cfg.Size[0] == 256))
