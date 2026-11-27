@@ -178,7 +178,7 @@ bool GameMenu::PageFocusable(Entry entry) const
     switch (entry)
     {
     case Entry::SaveStates: return Game.HasROM;
-    case Entry::Cheats: return Game.HasROM && Game.Cheats != nullptr;
+    case Entry::Cheats: return Game.HasROM;
     case Entry::Display: return true;
     default: return false;
     }
@@ -186,10 +186,27 @@ bool GameMenu::PageFocusable(Entry entry) const
 
 // ---------------------------------------------------------------- cheats
 
+void GameMenu::SetCheats(melonDS::ARCodeFile* cheats)
+{
+    Game.Cheats = cheats;
+    BuildCheatRows();
+    SelectCheat(CheatSel);
+}
+
+int GameMenu::CheatCount() const
+{
+    int n = 0;
+    for (const CheatRow& r : CheatRows)
+        n += r.Type == CheatRow::Code ? 1 : 0;
+    return n;
+}
+
+// The cheats switch, the import from usrcheat.dat, then the codes of the
+// .mch file (none when the game has no file yet).
 void GameMenu::BuildCheatRows()
 {
     CheatRows.clear();
-    if (!Game.Cheats)
+    if (!Game.HasROM)
         return;
 
     float y = 0;
@@ -204,6 +221,14 @@ void GameMenu::BuildCheatRows()
     master.Type = CheatRow::Master;
     master.Name = "Cheats for this game";
     add(master, kCheatRowH, kCheatRowStep);
+
+    CheatRow importRow;
+    importRow.Type = CheatRow::Import;
+    importRow.Name = "Import from usrcheat.dat";
+    add(importRow, kCheatRowH, kCheatRowStep);
+
+    if (!Game.Cheats)
+        return;
 
     auto addCode = [&](ARCode& code, ARCodeCat* cat) {
         CheatRow row;
@@ -286,6 +311,17 @@ GameMenu::Action GameMenu::ToggleCheat(int row)
             Cfg.SetGame(SettingId::Cheats, Game.GameKey, v);
         return Action::SettingsChanged;
     }
+    if (r.Type == CheatRow::Import)
+    {
+        // The import replaces the file's codes: ask first when it has some.
+        const int n = CheatCount();
+        if (n == 0)
+            return Action::ImportCheats;
+        Ask(T("Replace the codes?"),
+            TF("The %d codes in %s are replaced with this game's codes from usrcheat.dat.", n, Game.CheatName.c_str()),
+            T("Import"), Action::ImportCheats, 0);
+        return Action::None;
+    }
     if (r.Type != CheatRow::Code || !r.CodePtr)
         return Action::None;
 
@@ -355,8 +391,6 @@ GameMenu::Action GameMenu::Activate(Entry entry)
     case Entry::Cheats:
         if (!Game.HasROM)
             SetMessage(T("Cheats need a game."), true);
-        else if (!Game.Cheats)
-            SetMessage(T("This game has no cheat file."), true);
         else
             FocusOn = Focus::Page;
         return Action::None;
@@ -685,7 +719,7 @@ void GameMenu::Tap(float x, float y, Action& action)
     }
     case Entry::Cheats:
     {
-        if (!Game.Cheats || x < kCardX || x >= kCardX + kCardW || y < kCheatTop || y >= kCheatBottom)
+        if (!Game.HasROM || x < kCardX || x >= kCardX + kCardW || y < kCheatTop || y >= kCheatBottom)
             return;
         const float offset = y - kCheatTop + CheatScroll;
         for (int i = 0; i < (int)CheatRows.size(); i++)
@@ -944,16 +978,8 @@ void GameMenu::DrawCheats(UiRender& ui, bool focused)
                          16, c.Dim);
         return;
     }
-    if (!Game.Cheats)
-    {
-        const std::string text =
-            TF("No cheat file for this game. Put %s next to the ROM: the .mch file that the cheat manager of melonDS "
-               "on PC writes (Action Replay codes, in categories). It is read when the game starts.",
-               Game.CheatName.c_str());
-        Font.DrawWrapped(ui, kCardX + 28, kCardY + 66, kCardW - 56, text.c_str(), 16, c.Dim);
-        return;
-    }
-    Font.Draw(ui, kCardX + 28, kCardY + 56, Game.CheatName.c_str(), 14, c.Dim, FontWeight::Regular, kCardW - 56);
+    const std::string fileLine = Game.Cheats ? Game.CheatName : TF("%s: no file yet", Game.CheatName.c_str());
+    Font.Draw(ui, kCardX + 28, kCardY + 56, fileLine.c_str(), 14, c.Dim, FontWeight::Regular, kCardW - 56);
 
     const bool on = CheatsOn();
     const float rowX = kCardX + 16, rowW = kCardW - 32, right = rowX + rowW - 20;
@@ -976,6 +1002,13 @@ void GameMenu::DrawCheats(UiRender& ui, bool focused)
         {
             ui.Rect(rowX, y, rowW, r.H, c.Selection, 12);
             ui.Outline(rowX - 3, y - 3, rowW + 6, r.H + 6, c.Accent, 15, 3);
+        }
+        if (r.Type == CheatRow::Import)
+        {
+            const float cw = Font.Measure(kChevronRight, 22, FontWeight::Medium);
+            Font.Draw(ui, right - cw, y + 12, kChevronRight, 22, c.Accent, FontWeight::Medium);
+            Font.Draw(ui, rowX + 24, y + 15, T(r.Name.c_str()), 17, c.Accent, FontWeight::Medium, rowW - 24 - 60);
+            continue;
         }
         bool value;
         bool dim;
@@ -1018,6 +1051,11 @@ void GameMenu::DrawCheats(UiRender& ui, bool focused)
         if (r.Type == CheatRow::Master)
             about = T(on ? "The codes switched on below run in this game."
                          : "Off: none of the codes run, whatever their switches.");
+        else if (r.Type == CheatRow::Import)
+            about = TF("Reads this game's codes from usrcheat.dat, the cheat database of R4 flashcarts and TWiLight "
+                       "Menu++ (in %s, next to the ROM, in sdmc:/_nds/TWiLightMenu/extras or sdmc:/), into %s in "
+                       "place of its codes. The .mch file of melonDS on PC works too.",
+                       kDataDir, Game.CheatName.c_str());
         else if (r.CodePtr)
         {
             about = r.CodePtr->Description;
@@ -1134,7 +1172,9 @@ void GameMenu::DrawFooter(UiRender& ui)
     }
     else if (FocusOn == Focus::Page && Selected == Entry::Cheats)
     {
-        add("A", "Switch", HidNpadButton_A);
+        const bool onImport = CheatSel >= 0 && CheatSel < (int)CheatRows.size() &&
+                              CheatRows[CheatSel].Type == CheatRow::Import;
+        add("A", onImport ? "Import" : "Switch", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
     }
     else if (FocusOn == Focus::Page && Selected == Entry::Display)

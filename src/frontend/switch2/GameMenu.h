@@ -59,6 +59,7 @@ public:
         OpenSettings,    // this game's settings screen
         SettingsChanged, // a display setting or the cheats switch changed: apply
         CheatsChanged,   // a code was switched: apply the codes, save the file
+        ImportCheats,    // read this game's codes from usrcheat.dat (Emulator::ImportCheats)
     };
 
     struct GameInfo
@@ -91,6 +92,8 @@ public:
     // While set, the menu shows only this ("Saving in slot 3...") and takes
     // no input; an empty text ends it.
     void SetBusy(const std::string& text) { Busy = text; }
+    // The game's cheat file after an import (it may be a new one).
+    void SetCheats(melonDS::ARCodeFile* cheats);
 
     // One frame of input: buttons pressed and held, the touch in logical
     // pixels (UiRender).
@@ -113,7 +116,7 @@ private:
 
     struct CheatRow
     {
-        enum Kind { Master, Header, Code } Type = Code;
+        enum Kind { Master, Import, Header, Code } Type = Code;
         std::string Name;
         melonDS::ARCode* CodePtr = nullptr;
         melonDS::ARCodeCat* Cat = nullptr; // the code's category, null at the top level
@@ -148,6 +151,7 @@ private:
     Action UpdateDialog(u64 down, u64 nav);
     void Ask(const std::string& title, const std::string& text, const std::string& confirm, Action action, int slot);
     Action ToggleCheat(int row);
+    int CheatCount() const;
     bool ChangeDisplay(int row, int direction, bool wrap);
     int DisplayValue(SettingId id) const;
     bool CheatsOn() const;

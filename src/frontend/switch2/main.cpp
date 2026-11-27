@@ -707,7 +707,7 @@ int main(int argc, char* argv[])
     };
     // Saving and loading a state take a moment (a state is about 19 MB): the
     // menu first shows that it is busy for one frame, then does it.
-    enum class MenuWork { None, Save, Load };
+    enum class MenuWork { None, Save, Load, ImportCheats };
     MenuWork menuWork = MenuWork::None;
     int menuWorkSlot = 0;
 
@@ -828,6 +828,15 @@ int main(int argc, char* argv[])
                 const int slot = menuWorkSlot;
                 menuWork = MenuWork::None;
                 menu.SetBusy("");
+                if (work == MenuWork::ImportCheats)
+                {
+                    std::string message;
+                    const bool ok = emu.ImportCheats(message);
+                    menu.SetCheats(emu.Cheats());
+                    menu.SetMessage(message, !ok);
+                    present();
+                    continue;
+                }
                 const std::string path = SaveStates::StatePath(emu.ROMPath(), slot);
                 std::string err;
                 if (work == MenuWork::Save)
@@ -947,6 +956,10 @@ int main(int argc, char* argv[])
                 emu.ApplyCheats();
                 if (!emu.SaveCheats())
                     menu.SetMessage(T("The cheat file could not be written"), true);
+                break;
+            case GameMenu::Action::ImportCheats:
+                menuWork = MenuWork::ImportCheats;
+                menu.SetBusy(T("Reading usrcheat.dat\xE2\x80\xA6"));
                 break;
             default:
                 break;

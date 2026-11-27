@@ -28,6 +28,8 @@
 #include <switch.h>
 
 #include "ARCodeFile.h"
+#include "ARDatabaseDAT.h"
+#include "CRC32.h"
 #include "Args.h"
 #include "DSi.h"
 #include "DSi_NAND.h"
@@ -1111,7 +1113,110 @@ bool Emulator::SaveCheats()
     const bool ok = CheatFile->Save();
     if (!ok)
         Log(LogLevel::Error, "cheats: cannot write %s\n", CheatFilePath.c_str());
+    else
+    {
+        const std::vector<ARCode> codes = CheatFile->GetCodes();
+        size_t enabled = 0;
+        for (const ARCode& c : codes)
+            enabled += c.Enabled ? 1 : 0;
+        Log(LogLevel::Info, "cheats: saved %s, %zu codes, %zu enabled\n", FileNameOf(CheatFilePath).c_str(),
+            codes.size(), enabled);
+    }
     return ok;
+}
+
+std::vector<std::string> Emulator::CheatDatabasePaths(const std::string& romPath)
+{
+    std::vector<std::string> paths = {DataPath("usrcheat.dat")};
+    const size_t slash = romPath.find_last_of('/');
+    if (slash != std::string::npos)
+        paths.push_back(romPath.substr(0, slash + 1) + "usrcheat.dat");
+    paths.push_back("sdmc:/_nds/TWiLightMenu/extras/usrcheat.dat");
+    paths.push_back("sdmc:/usrcheat.dat");
+    return paths;
+}
+
+bool Emulator::ImportCheats(std::string& message)
+{
+    NDSCart::CartCommon* cart = NDS ? NDS->NDSCartSlot.GetCart() : nullptr;
+    if (!cart || RomPath.empty() || CheatFilePath.empty())
+    {
+        message = T("Cheats need a game.");
+        return false;
+    }
+
+    std::string db;
+    for (const std::string& p : CheatDatabasePaths(RomPath))
+        if (FileExists(p))
+        {
+            db = p;
+            break;
+        }
+    if (db.empty())
+    {
+        message = TF("No usrcheat.dat in %s, next to the ROM, in sdmc:/_nds/TWiLightMenu/extras or sdmc:/", kDataDir);
+        return false;
+    }
+
+    const u64 start = TimeUS();
+    ARDatabaseDAT dat(db);
+    if (dat.Error)
+    {
+        Log(LogLevel::Warn, "cheats: %s is not an R4 cheat database or could not be read\n", db.c_str());
+        message = TF("%s could not be read as a cheat database", db.c_str());
+        return false;
+    }
+
+    const NDSHeader& header = cart->GetHeader();
+    const std::string gameCode(header.GameCode, 4);
+    const u32 checksum = ~CRC32(cart->GetROM(), 0x200, 0);
+    ARDatabaseEntryList entries = dat.GetEntriesByGameCode(header.GameCodeAsU32());
+    if (entries.empty())
+    {
+        Log(LogLevel::Info, "cheats: %s (%s) has no entry for %s\n", db.c_str(), dat.GetDBName().c_str(),
+            gameCode.c_str());
+        message = TF("usrcheat.dat has no codes for this game (%s)", gameCode.c_str());
+        return false;
+    }
+    ARDatabaseEntry* entry = &entries[0];
+    bool exact = false;
+    for (ARDatabaseEntry& e : entries)
+        if (e.Checksum == checksum)
+        {
+            entry = &e;
+            exact = true;
+            break;
+        }
+
+    // A missing file reads as an empty one (ARCodeFile::Load).
+    if (!CheatFile)
+        CheatFile = std::make_unique<ARCodeFile>(CheatFilePath);
+    CheatFile->Error = false;
+    ARCodeEnableMap every; // empty: all the entry's codes
+    CheatFile->Import(*entry, every, true);
+
+    const std::vector<ARCode> codes = CheatFile->GetCodes();
+    size_t enabled = 0;
+    for (const ARCode& c : codes)
+        enabled += c.Enabled ? 1 : 0;
+    char other[48] = "";
+    if (!exact)
+        snprintf(other, sizeof(other), " (the ROM's is %08X: another version)", checksum);
+    Log(LogLevel::Info,
+        "cheats: imported %zu codes (%zu enabled) for %s from %s (%s), entry \"%s\" checksum %08X%s, in %.0f ms\n",
+        codes.size(), enabled, gameCode.c_str(), db.c_str(), dat.GetDBName().c_str(), entry->Name.c_str(),
+        entry->Checksum, other, (TimeUS() - start) / 1000.0);
+
+    if (!SaveCheats())
+    {
+        ApplyCheats();
+        message = T("The cheat file could not be written");
+        return false;
+    }
+    ApplyCheats();
+    message = exact ? TF("Imported %d codes from usrcheat.dat", (int)codes.size())
+                    : TF("Imported %d codes from usrcheat.dat (for another version of this game)", (int)codes.size());
+    return true;
 }
 
 int Emulator::OnMicRead(s16* data, int maxLength)

@@ -250,6 +250,15 @@ public:
     bool CheatsEnabled() const { return CheatsOn; }
     void ApplyCheats();
     bool SaveCheats();
+    // Reads this game's codes from usrcheat.dat, the cheat database of R4
+    // flashcarts and TWiLight Menu++ (the first of CheatDatabasePaths), into
+    // the .mch file in place of the codes there, and saves it, as the cheat
+    // import of melonDS on PC: the entry with the game code and the ROM's
+    // checksum, or the first with the game code (another version). Cheats()
+    // may be a new file afterwards. message says what happened.
+    bool ImportCheats(std::string& message);
+    // Where ImportCheats looks for usrcheat.dat, in order.
+    static std::vector<std::string> CheatDatabasePaths(const std::string& romPath);
 
     // While on, the microphone hears the sound of blowing (mic_blow.h).
     void SetMicBlow(bool on) { MicBlow = on; }
