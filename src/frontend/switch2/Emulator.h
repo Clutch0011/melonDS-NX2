@@ -129,6 +129,11 @@ struct BiosStatus
     std::string Missing(bool dsi) const;
     // "DS Lite", "DSi"... from the firmware's header.
     static const char* ConsoleName(u8 type);
+    // firmware.bin's size and console ("512 KB, DS Lite", "128 KB, DSi,
+    // cannot boot"). Not shown for now (2026-11-27: the screens show only
+    // found / missing until the console types cover every dump); kept for
+    // when they do.
+    std::string FirmwareDescription() const;
 };
 
 // What the JIT's code memory did since the last Emulator::TakeJITStats().

@@ -86,21 +86,6 @@ void DrawCaret(UiRender& ui, float x, float y, u32 color)
     ui.Rect(x + 4, y + 4, 2, 2, color);
 }
 
-std::string FirmwareLine(const BiosStatus& st)
-{
-    if (!st.FirmwareSize)
-        return T("missing");
-    const char* console = BiosStatus::ConsoleName(st.FirmwareConsole);
-    char type[16];
-    if (!console)
-    {
-        snprintf(type, sizeof(type), "type %02X", st.FirmwareConsole);
-        console = type;
-    }
-    return st.FirmwareBootable ? TF("%u KB, %s", st.FirmwareSize / 1024, console)
-                               : TF("%u KB, %s, cannot boot", st.FirmwareSize / 1024, console);
-}
-
 }
 
 void SettingsScreen::Open(const std::string& game, const std::string& title, const SettingsContext& context)
@@ -246,7 +231,7 @@ void SettingsScreen::BuildRows()
         auto found = [](bool f) { return T(f ? "found" : "missing"); };
         bios.Help = TF("Files in %s:", kDataDir) + "\n" +
                     TF("DS BIOS (bios9.bin, bios7.bin): %s", found(st.DSBios)) + "\n" +
-                    TF("DS firmware (firmware.bin): %s", FirmwareLine(st).c_str()) + "\n" +
+                    TF("DS firmware (firmware.bin): %s", found(st.FirmwareSize != 0)) + "\n" +
                     TF("DSi BIOS (%s, %s): %s", st.DSiBios9File, st.DSiBios7File, found(st.DSiBios)) + "\n" +
                     TF("DSi firmware (%s): %s", st.DSiFirmwareFile, found(st.DSiFirmware)) + "\n" +
                     TF("DSi NAND (%s): %s", st.DSiNandFile, found(st.DSiNand)) + "\n" +

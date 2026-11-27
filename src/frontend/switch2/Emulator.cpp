@@ -355,6 +355,21 @@ std::string BiosStatus::Missing(bool dsi) const
     return m;
 }
 
+std::string BiosStatus::FirmwareDescription() const
+{
+    if (!FirmwareSize)
+        return T("missing");
+    const char* console = ConsoleName(FirmwareConsole);
+    char type[16];
+    if (!console)
+    {
+        snprintf(type, sizeof(type), "type %02X", FirmwareConsole);
+        console = type;
+    }
+    return FirmwareBootable ? TF("%u KB, %s", FirmwareSize / 1024, console)
+                            : TF("%u KB, %s, cannot boot", FirmwareSize / 1024, console);
+}
+
 const char* BiosStatus::ConsoleName(u8 type)
 {
     switch (type)

@@ -1131,16 +1131,9 @@ void Library::DrawFirmware(UiRender& ui)
     if (!dsi)
     {
         line("bios9.bin, bios7.bin", T(Bios.DSBios ? "Found" : "Missing"), Bios.DSBios);
-        std::string fw = T("Missing");
-        if (Bios.FirmwareSize)
-        {
-            const char* console = BiosStatus::ConsoleName(Bios.FirmwareConsole);
-            if (!console)
-                console = T("unknown console");
-            fw = Bios.FirmwareBootable ? TF("%u KB, %s", Bios.FirmwareSize / 1024, console)
-                                       : TF("%u KB, %s, cannot boot", Bios.FirmwareSize / 1024, console);
-        }
-        line("firmware.bin", fw, Bios.FirmwareSize && Bios.FirmwareBootable);
+        // Found / missing only, as for the other files (the console type
+        // stays in BiosStatus::FirmwareDescription for later).
+        line("firmware.bin", T(Bios.FirmwareSize ? "Found" : "Missing"), Bios.FirmwareSize != 0);
     }
     else
     {
@@ -1161,14 +1154,9 @@ void Library::DrawFirmware(UiRender& ui)
     ui.Rect(kDetailX, 0, kDetailW, kFooterY, c.Panel);
     const float x = kDetailX + 32;
     Font.Draw(ui, x, 40, T("Boot firmware"), 22, c.Ink, FontWeight::Medium);
-    Font.DrawWrapped(ui, x, 84, kDetailW - 64,
-                     T(dsi ? "Starts the DSi menu from your console's NAND, without a game, as when you turn a "
-                             "DSi on. Console is set to DSi in Settings > Emulation."
-                           : "Starts the DS menu (PictoChat, DS Download Play, the system settings) without a "
-                             "game, as when you turn a DS on. It needs dumps of a DS or DS Lite: the 128 KB "
-                             "firmware of a DSi or 3DS cannot boot.\nConsole is set to DS in Settings > "
-                             "Emulation."),
-                     16, c.Dim);
+    const std::string about = std::string(T("Boots the DS/DSi firmware. Needs a DS/DSi firmware dump.")) + "\n" +
+                              TF("Current setting: %s", dsi ? "DSi" : "DS");
+    Font.DrawWrapped(ui, x, 84, kDetailW - 64, about.c_str(), 16, c.Dim);
 }
 
 void Library::DrawAbout(UiRender& ui)
