@@ -11,27 +11,32 @@ stays as close to upstream as possible; everything Switch 2 specific lives in `s
 
 This is an unofficial fork and is not affiliated with the melonDS team.
 
-> **Warning!** this port was developed with the help of an LLM (Anthropic's Claude)
-> Although it does not contain any NAND-writing code, Please don't use it if you don't trust it.
+> **Warning!** This port was developed with the help of an LLM (Anthropic's Claude).
+> It contains no code that writes to the Switch's NAND, but please don't use it if you don't trust it.
 
 ## Status
+
+Current version: **1.0-beta**, based on melonDS 1.1.
 
 Tested on a real Switch 2 (firmware 23.0.1) in handheld and docked mode. Commercial games such as Pokémon Black boot
 and play at full speed. DSi mode is experimental.
 
 ## Features
 
-- **Renderers:** software and OpenGL (desktop GL 4.6 through Zink), drawn at 1080p in both handheld and docked mode
+- **Renderers:** software and OpenGL (desktop GL 4.6 through Zink, up to 4× internal resolution), drawn at 1080p in
+  both handheld and docked mode
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
-- **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
+- **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About / Exit), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
-- **Settings** for all games or per game (emulation, display, CPU clock), stored in `config.ini`
+- **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in
+  `config.ini`
 - **In-game menu** (ZL + ZR): 8 save-state slots with thumbnails and undo, cheats (`.mch`, same format as the Qt
-  frontend), close lid, reset, display layout, settings
+  frontend; codes can be imported from a `usrcheat.dat` database), close lid, reset, display layout, settings
 - **Save states** use the same file names and format as the Qt frontend (`.ml1`–`.ml8`), so they can be shared with PC
 - **Low-latency presentation:** one-frame GPU queue and automatic frame delay
 - **Audio** paced to vsync with a small (±0.5%) output-rate correction instead of waiting on the audio clock
-- **Optional maximum CPU/GPU clock** while a game is running, restored afterwards
+- **Optional maximum CPU/GPU clock** while a game is running, restored afterwards. The GPU maximum applies only while
+  a charger is connected: on battery it makes the console halve its CPU and GPU clocks
 - Asynchronous save writing, RTC kept in sync with the Switch clock, fast-forward, touch screen support
 - Interface in the eight languages of the DS's own settings: English, Japanese, French, German, Italian, Spanish,
   Simplified Chinese and Korean (System follows the console's language). Game titles come from the ROM banner in the
@@ -42,18 +47,23 @@ For a precise list of what differs from upstream melonDS (core changes, added fe
 
 ## Installing and running
 
+You need a Switch 2 that runs homebrew (kaiHEN).
+
 1. Copy `melonDS-NX2.nro` to `/switch/` on the SD card and start it from the homebrew menu.
 2. Put ROMs anywhere on the SD card; the library starts in the last opened folder, then `sdmc:/roms/nds`, then the
    SD card root.
 
-Saves are written next to the ROM as `<ROM name>.sav`. App data lives in `sdmc:/switch/melonDS-NX2/`:
+Saves, save states and cheats are kept next to the ROM: `<ROM name>.sav`, `<ROM name>.ml1`–`.ml8` (with a `.thumb`
+picture each) and `<ROM name>.mch`. App data lives in `sdmc:/switch/melonDS-NX2/`:
 
 | File | Purpose |
 |---|---|
 | `config.ini` | Settings (`[global]` plus one section per game) |
 | `bios9.bin`, `bios7.bin`, `firmware.bin` | Optional DS BIOS/firmware. Without them, FreeBIOS and a generated firmware are used (direct boot only) |
 | `bios9i.bin`, `bios7i.bin`, `dsfirmware.bin`, `nand.bin` | Optional DSi BIOS/firmware/NAND for DSi mode, with the names a dump with dumpTool gives them (`dsibios9.bin`, `dsibios7.bin`, `dsifirmware.bin`, `dsinand.bin` also work) |
+| `usrcheat.dat` | Optional cheat database to import codes from (also found next to the ROM or in `sdmc:/`) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
+| `recent.txt`, `lastdir.txt`, `romcache.bin`, `rtc.bin` | Recent games, the last opened folder, the banner cache, the DS clock state |
 | `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run |
 
 Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a bootable DS/DS Lite firmware dump.

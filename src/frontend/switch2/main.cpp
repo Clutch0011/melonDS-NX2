@@ -210,7 +210,7 @@ void CloseStdio()
 
 void LogSystemInfo()
 {
-    LogPrint("melonDS NX2 %s, built %s %s\n", MELONDS_VERSION, __DATE__, __TIME__);
+    LogPrint("melonDS NX2 %s (melonDS %s), built %s %s\n", MELONDS_NX2_VERSION, MELONDS_VERSION, __DATE__, __TIME__);
 
     const u32 hos = hosversionGet();
     LogPrint("system: version %u.%u.%u, applet type %d\n",
@@ -259,7 +259,7 @@ void SaveLastDirectory(const std::string& dir)
 void ShowFatalError(const char* message)
 {
     consoleInit(nullptr);
-    printf("melonDS NX2 " MELONDS_VERSION "\n\n%s\n\nLog: %s\n\nPress + to exit.\n",
+    printf("melonDS NX2 " MELONDS_NX2_VERSION " (melonDS " MELONDS_VERSION ")\n\n%s\n\nLog: %s\n\nPress + to exit.\n",
            message, DataPath("melonDS.log").c_str());
 
     PadState pad;

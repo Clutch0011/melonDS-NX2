@@ -73,11 +73,16 @@ if (ENABLE_JIT)
     target_link_libraries(melonDS-NX2 PRIVATE kaihen)
 endif()
 
+# melonDS NX2's own version (the port's releases), apart from melonDS's
+# (MELONDS_VERSION in version.h, the core it is built on).
+set(MELONDS_NX2_VERSION "1.0-beta")
+target_compile_definitions(melonDS-NX2 PRIVATE "MELONDS_NX2_VERSION=\"${MELONDS_NX2_VERSION}\"")
+
 nx_generate_nacp(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/melonDS-NX2.nacp"
     NAME "melonDS NX2"
-    AUTHOR "melonDS team, Switch 2 port"
-    VERSION "${PROJECT_VERSION}"
+    AUTHOR "Clutch0011"
+    VERSION "${MELONDS_NX2_VERSION}"
 )
 
 nx_create_nro(melonDS-NX2

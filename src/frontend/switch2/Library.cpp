@@ -1187,7 +1187,9 @@ void Library::DrawAbout(UiRender& ui)
     else
         ui.Rect(x, 52, 64, 64, c.Accent, 32);
     Font.Draw(ui, x + 88, 52, "melonDS NX2", 34, c.Ink, FontWeight::Medium);
-    Font.Draw(ui, x + 88, 100, TF("Version %s, built %s %s", MELONDS_VERSION, __DATE__, __TIME__).c_str(), 16, c.Dim);
+    // The port's version, then the melonDS it is built on.
+    const std::string version = MELONDS_NX2_VERSION " (melonDS " MELONDS_VERSION ")";
+    Font.Draw(ui, x + 88, 100, TF("Version %s, built %s %s", version.c_str(), __DATE__, __TIME__).c_str(), 16, c.Dim);
 
     float y = 168;
     const float column = Font.ColumnAfter({T("Emulator"), T("Port"), T("JIT recompiler"), T("Settings"), T("Theme"),
