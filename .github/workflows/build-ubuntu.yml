@@ -1,8 +1,15 @@
 name: Switch 2
 
-# Builds melonDS-NX2.nro on the system the port is developed on (Ubuntu 24.04)
-# with devkitPro pacman and the devkit of tools/switch2-devkit.txt, as
-# README.md's "Building" does.
+# Checks that melonDS-NX2.nro builds with ounce-devkit's reference toolchain:
+# devkitPro's devkitpro/devkita64:20260219 image (devkitA64 r29), the one
+# ounce-devkit's own Dockerfile uses, with the [ounce] packages of
+# tools/switch2-devkit.txt. The image is pinned by digest, so its devkitPro
+# packages stay the same; they are in the image, so devkitPro's servers (which
+# often refuse GitHub's runners) are not used.
+#
+# The releases are built locally with the [local] devkit of
+# tools/switch2-devkit.txt and tested on the console; this run's .nro is a
+# check, not a release build.
 
 on:
   push:
@@ -24,8 +31,11 @@ concurrency:
 
 jobs:
   build:
-    name: melonDS-NX2.nro
+    name: melonDS-NX2.nro (devkitA64 r29)
     runs-on: ubuntu-24.04
+    container:
+      # devkitpro/devkita64:20260219
+      image: devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282
     env:
       DEVKITPRO: /opt/devkitpro
 
@@ -33,21 +43,12 @@ jobs:
     - uses: actions/checkout@v6
       name: Check out sources
 
-    # The steps of devkitPro's install-devkitpro-pacman, without its prompts.
-    - name: Install devkitPro pacman
+    - name: Install curl
       run: |
-        sudo mkdir -p /usr/share/keyring
-        sudo wget -q -U "dkp apt" -O /usr/share/keyring/devkitpro-pub.gpg https://apt.devkitpro.org/devkitpro-pub.gpg
-        echo "deb [signed-by=/usr/share/keyring/devkitpro-pub.gpg] https://apt.devkitpro.org stable main" |
-          sudo tee /etc/apt/sources.list.d/devkitpro.list
-        sudo apt-get update
-        sudo apt-get install -y devkitpro-pacman
+        apt-get update
+        apt-get install -y --no-install-recommends curl ca-certificates
 
-    # The devkit of tools/switch2-devkit.txt: the pinned [ounce] packages
-    # (libounce, ouncevk, libkaihen; SHA-256 and signature checked) and the
-    # devkitPro packages they need. devkitPro serves only its newest packages,
-    # so the step fails when they are not the listed versions.
-    - name: Install the devkit
+    - name: Install the [ounce] packages
       run: tools/switch2-devkit.sh install
 
     - name: Configure
@@ -58,6 +59,6 @@ jobs:
 
     - uses: actions/upload-artifact@v7
       with:
-        name: melonDS-NX2
+        name: melonDS-NX2-ci-r29
         path: build/switch2/melonDS-NX2.nro
         if-no-files-found: error

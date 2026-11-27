@@ -1,17 +1,25 @@
-# The devkit melonDS NX2 is built with: the packages ounce-devkit's libounce,
-# ouncevk and libkaihen need, with their versions (dkp-pacman -Q). The
-# [ounce] packages also have the SHA-256 of their package file.
+# The devkits melonDS NX2 is built with: the packages ounce-devkit's libounce,
+# ouncevk and libkaihen need, with their versions (dkp-pacman -Q).
 #
-# tools/switch2-devkit.sh install (CI) installs exactly these [ounce]
-# packages and the latest devkitPro packages, then checks every version here:
-# devkitPro serves only its newest packages, so a newer one there fails the
-# build instead of building with it. tools/switch2-devkit.sh check compares a
-# local devkit with this list.
+# [local]  devkitPro packages of the developer's devkit: the releases are
+#          built and tested on the console with it.
+# [ci]     devkitPro packages of devkitPro's devkitpro/devkita64:20260219
+#          image, the one ounce-devkit's own Dockerfile uses (libounce is
+#          built with its GCC 15.2). GitHub Actions builds in it, pinned by
+#          digest in .github/workflows/build-ubuntu.yml, to check that the
+#          code still builds with ounce's reference toolchain. Empty: not
+#          checked (the CI run lists the image's versions).
+# [ounce]  the [ounce] packages, for both, with the SHA-256 of the package
+#          file.
 #
-# To move to newer packages: update the devkit locally (dkp-pacman -Syu), build
-# and test on the console, then write the new versions (and hashes) here.
+# tools/switch2-devkit.sh check [local|ci] compares the installed devkit with
+# [ounce] and that section. tools/switch2-devkit.sh install (CI) installs the
+# [ounce] packages from their pinned files, then checks [ci].
+#
+# To move to newer packages: update the devkit locally (dkp-pacman -Syu),
+# build and test on the console, then write the new versions (and hashes).
 
-# devkitPro
+[local]
 devkitA64 r30-1
 devkita64-binutils 2.46.0-1
 devkita64-gcc 16.1.0-1
@@ -27,7 +35,10 @@ switch-tools 1.13.1-1
 switch-zlib 1.3.1-1
 uam 1.1.0-1
 
-# [ounce] (https://pkg.ouncebrew.org)
+[ci]
+
+[ounce]
+# https://pkg.ouncebrew.org
 libounce 20261117.1-1 74336b088305dabb4c12a6060cb7fbf38936e137a0f2b2abc86413b561264810
 ouncevk 20261117.1-1 061dd6a172255e272c5258578745533db043aff05e8b321d8a86850fd702ffeb
 libkaihen 20261117.1-1 9b53139a92ca8b7b1d3c4249a5f7a0987f089f7a9b74e6193889eef9df820606
