@@ -100,6 +100,11 @@ cmake --build --preset switch2 -j
 The output is `build/switch2/melonDS-NX2.nro`. Use the `switch2-debug` preset (RelWithDebInfo, `build/switch2-debug/`)
 for debug symbols.
 
+The devkit versions the releases are built with are listed in `tools/switch2-devkit.txt`;
+`tools/switch2-devkit.sh check` compares yours with them. GitHub Actions builds the same way on Ubuntu 24.04 with
+exactly that devkit for every push to `main` and every pull request (`.github/workflows/build-ubuntu.yml`); the
+`.nro` is kept as the run's artifact.
+
 The desktop (Qt) frontend is still in the tree and builds as in upstream; see [BUILD.md](BUILD.md).
 
 Development helpers for a device connected over MTP from WSL: `tools/switch2-push.sh` uploads the built `.nro`,

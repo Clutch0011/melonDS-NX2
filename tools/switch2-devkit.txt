@@ -1,0 +1,33 @@
+# The devkit melonDS NX2 is built with: the packages ounce-devkit's libounce,
+# ouncevk and libkaihen need, with their versions (dkp-pacman -Q). The
+# [ounce] packages also have the SHA-256 of their package file.
+#
+# tools/switch2-devkit.sh install (CI) installs exactly these [ounce]
+# packages and the latest devkitPro packages, then checks every version here:
+# devkitPro serves only its newest packages, so a newer one there fails the
+# build instead of building with it. tools/switch2-devkit.sh check compares a
+# local devkit with this list.
+#
+# To move to newer packages: update the devkit locally (dkp-pacman -Syu), build
+# and test on the console, then write the new versions (and hashes) here.
+
+# devkitPro
+devkitA64 r30-1
+devkita64-binutils 2.46.0-1
+devkita64-gcc 16.1.0-1
+devkita64-newlib 4.6.0.20260123-4
+devkita64-rules 1.1.1-1
+devkita64-cmake 1.1.3-1
+dkp-cmake-common-utils 1.5.3-1
+dkp-toolchain-vars 1.0.5-1
+general-tools 1.4.4-1
+switch-cmake 1.5.2-1
+switch-pkg-config 0.28-4
+switch-tools 1.13.1-1
+switch-zlib 1.3.1-1
+uam 1.1.0-1
+
+# [ounce] (https://pkg.ouncebrew.org)
+libounce 20261117.1-1 74336b088305dabb4c12a6060cb7fbf38936e137a0f2b2abc86413b561264810
+ouncevk 20261117.1-1 061dd6a172255e272c5258578745533db043aff05e8b321d8a86850fd702ffeb
+libkaihen 20261117.1-1 9b53139a92ca8b7b1d3c4249a5f7a0987f089f7a9b74e6193889eef9df820606
