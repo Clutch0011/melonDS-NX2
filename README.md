@@ -9,16 +9,14 @@ melonDS NX2 runs upstream melonDS on the Nintendo Switch 2 as a homebrew `.nro`,
 [ounce-devkit](https://github.com/ouncebrew/ounce-devkit) (libounce + OunceVK + libkaihen). The emulator core (`src/`)
 stays as close to upstream as possible; everything Switch 2 specific lives in `src/frontend/switch2/`.
 
-This is an unofficial fork and is not affiliated with the melonDS team. Please don't report problems with this port to
-upstream melonDS.
+This is an unofficial fork and is not affiliated with the melonDS team.
 
-> **About how this was made:** this port was developed with the help of an LLM (Anthropic's Claude, used through
-> Claude Code). The code, measurements and documentation were written in collaboration with the model and reviewed and
-> tested on real hardware by the maintainer.
+> **Warning!** this port was developed with the help of an LLM (Anthropic's Claude)
+> Although it does not contain any NAND-writing code, Please don't use it if you don't trust it.
 
 ## Status
 
-Tested on a real Switch 2 (firmware 20.0.0) in handheld and docked mode. Commercial games such as Pokémon Black boot
+Tested on a real Switch 2 (firmware 23.0.1) in handheld and docked mode. Commercial games such as Pokémon Black boot
 and play at full speed. DSi mode is experimental.
 
 ## Features
@@ -103,7 +101,25 @@ Development helpers for a device connected over MTP from WSL: `tools/switch2-pus
 - [melonDS Android](https://github.com/rafaelvcaetano/melonDS-android) for the `SaveManager` design
 - Icon `res/switch2/icon.jpg` from [melonDS-switch](https://github.com/eadmaster/melonDS-switch) (made by daedra000)
 - [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) (SIL Open Font License), bundled in `res/switch2/fonts/`
+- [stb_truetype](https://github.com/nothings/stb) by Sean Barrett, for font rasterization
+- The OSD font of the melonDS Qt frontend, used for the performance overlay
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
+
+### References
+
+Projects studied as references while designing this port:
+
+- [SW2PS2](https://github.com/Rodpad/SW2PS2) (Rodpad): Switch 2 platform behavior under kaiHEN, JIT memory, CPU/GPU
+  clock control, vsync-driven pacing with audio rate control, frame delay, drawing the UI directly with GL
+- The Switch 1 melonDS ports: RSDuck's port and [eadmaster's fork](https://github.com/eadmaster/melonDS-switch)
+  (library and pause menu layout, 8 save-state slots with undo), and Hydr8gon's port (touch-driven menus, system theme)
+- [ArcDelta/melonDS](https://github.com/ArcDelta/melonDS) (Gheovgos's `switch-new` with eadmaster's hotkey
+  remapping): default hotkeys and hotkey remapping
+- [melonDS-switch2](https://github.com/ac1dburnz/melonDS-switch2) (ac1dburnz): an earlier Switch 2 port on the
+  melonDS 0.8.3 core
+- [moonlight-nx2](https://gitlab.com/Azkali/moonlight-nx2) (Azkali): settings screen design (categories, one-line
+  descriptions, per-app overrides, confirmations that default to Cancel)
+- retroarch-s2 (RetroArch for Switch 2): 1080p output in both handheld and docked mode
 
 ## License
 
