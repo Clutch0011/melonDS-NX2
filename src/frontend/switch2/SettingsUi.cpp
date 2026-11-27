@@ -456,11 +456,12 @@ SettingsScreen::Action SettingsScreen::UpdateHome(u64 down, u64 nav)
     else if (nav & kDown)
         Category = std::min(count - 1, Category + 1);
 
-    if (down & (HidNpadButton_A | kRight))
+    // Only A opens a category (not Right as well, 2026-11-27).
+    if (down & HidNpadButton_A)
     {
         if (Category < kCategories)
             EnterCategory(Category);
-        else if ((down & HidNpadButton_A) && Cfg.HasGame(GameKeyName))
+        else if (Cfg.HasGame(GameKeyName))
         {
             Cfg.ClearGame(GameKeyName);
             action = Action::Changed;
@@ -514,12 +515,10 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
         return action;
     }
 
+    // A changes a setting (a toggle at once, a choice or a number in its
+    // popup); Left and Right do not step through values (2026-11-27).
     bool changed = false;
-    if (nav & kLeft)
-        changed = Change(-1, false);
-    else if (nav & kRight)
-        changed = Change(1, false);
-    else if (down & HidNpadButton_A)
+    if (down & HidNpadButton_A)
         changed = Activate();
     else if (down & HidNpadButton_Y)
         changed = ResetSelected();
