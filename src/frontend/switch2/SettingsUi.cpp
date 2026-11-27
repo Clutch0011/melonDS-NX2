@@ -247,9 +247,9 @@ void SettingsScreen::BuildRows()
         bios.Help = TF("Files in %s:", kDataDir) + "\n" +
                     TF("DS BIOS (bios9.bin, bios7.bin): %s", found(st.DSBios)) + "\n" +
                     TF("DS firmware (firmware.bin): %s", FirmwareLine(st).c_str()) + "\n" +
-                    TF("DSi BIOS (dsibios9.bin, dsibios7.bin): %s", found(st.DSiBios)) + "\n" +
-                    TF("DSi firmware (dsifirmware.bin): %s", found(st.DSiFirmware)) + "\n" +
-                    TF("DSi NAND (dsinand.bin): %s", found(st.DSiNand)) + "\n" +
+                    TF("DSi BIOS (%s, %s): %s", st.DSiBios9File, st.DSiBios7File, found(st.DSiBios)) + "\n" +
+                    TF("DSi firmware (%s): %s", st.DSiFirmwareFile, found(st.DSiFirmware)) + "\n" +
+                    TF("DSi NAND (%s): %s", st.DSiNandFile, found(st.DSiNand)) + "\n" +
                     T("Without them the console uses the built-in FreeBIOS and a generated firmware, which "
                       "start games directly.");
         Rows.push_back(bios);

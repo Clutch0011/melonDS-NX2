@@ -1123,9 +1123,10 @@ void Library::DrawFirmware(UiRender& ui)
     }
     else
     {
-        line("dsibios9.bin, dsibios7.bin", T(Bios.DSiBios ? "Found" : "Missing"), Bios.DSiBios);
-        line("dsifirmware.bin", T(Bios.DSiFirmware ? "Found" : "Missing"), Bios.DSiFirmware);
-        line("dsinand.bin", T(Bios.DSiNand ? "Found" : "Missing"), Bios.DSiNand);
+        const std::string bios = std::string(Bios.DSiBios9File) + ", " + Bios.DSiBios7File;
+        line(bios.c_str(), T(Bios.DSiBios ? "Found" : "Missing"), Bios.DSiBios);
+        line(Bios.DSiFirmwareFile, T(Bios.DSiFirmware ? "Found" : "Missing"), Bios.DSiFirmware);
+        line(Bios.DSiNandFile, T(Bios.DSiNand ? "Found" : "Missing"), Bios.DSiNand);
     }
     Font.Draw(ui, kListX + 28, y + 4, TF("In %s", kDataDir).c_str(), 15, c.Dim);
     y += 48;

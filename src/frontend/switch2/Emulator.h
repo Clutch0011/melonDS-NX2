@@ -105,11 +105,17 @@ struct BiosStatus
     u32 FirmwareSize = 0;
     u8 FirmwareConsole = 0;
     bool FirmwareBootable = false;
-    // dsibios9.bin and dsibios7.bin (64 KB each), dsifirmware.bin (128 KB),
-    // dsinand.bin.
+    // The DSi BIOS (64 KB each), firmware (128 KB) and NAND.
     bool DSiBios = false;
     bool DSiFirmware = false;
     bool DSiNand = false;
+    // Their file names: the one found, or the name a DSi dump with dumpTool
+    // gives the file when it is missing. The names this port used before
+    // (dsibios9.bin, dsibios7.bin, dsifirmware.bin, dsinand.bin) also work.
+    const char* DSiBios9File = "bios9i.bin";
+    const char* DSiBios7File = "bios7i.bin";
+    const char* DSiFirmwareFile = "dsfirmware.bin";
+    const char* DSiNandFile = "nand.bin";
 
     // The console uses the files instead of FreeBIOS and a generated firmware.
     bool DSExternal() const { return DSBios && FirmwareSize != 0; }

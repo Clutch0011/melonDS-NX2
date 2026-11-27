@@ -260,15 +260,16 @@ static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, 
     return ok;
 }
 
-// BIOS, firmware and NAND files in the data directory, with the Qt
-// frontend's default names.
+// BIOS, firmware and NAND files in the data directory. The DSi files go by
+// the names a dump with dumpTool gives them, then by the names this port
+// used before (BiosStatus).
 static const char* kBios9 = "bios9.bin";
 static const char* kBios7 = "bios7.bin";
 static const char* kFirmware = "firmware.bin";
-static const char* kDSiBios9 = "dsibios9.bin";
-static const char* kDSiBios7 = "dsibios7.bin";
-static const char* kDSiFirmware = "dsifirmware.bin";
-static const char* kDSiNand = "dsinand.bin";
+static const char* const kDSiBios9Names[] = {"bios9i.bin", "dsibios9.bin"};
+static const char* const kDSiBios7Names[] = {"bios7i.bin", "dsibios7.bin"};
+static const char* const kDSiFirmwareNames[] = {"dsfirmware.bin", "dsifirmware.bin"};
+static const char* const kDSiNandNames[] = {"nand.bin", "dsinand.bin"};
 
 static long FileSizeOf(const std::string& path)
 {
@@ -284,6 +285,20 @@ static long FileSizeOf(const std::string& path)
 static bool IsFirmwareSize(long size)
 {
     return size == 0x20000 || size == 0x40000 || size == 0x80000;
+}
+
+static bool IsDSiBiosSize(long size) { return size == (long)DSiBIOSSize; }
+static bool IsDSiFirmwareSize(long size) { return size == 0x20000; }
+static bool IsNandSize(long size) { return size > 0; }
+
+// The first of the names whose file has a size that fits; null if none.
+template <size_t N>
+static const char* FindDataFile(const char* const (&names)[N], bool (*sizeFits)(long))
+{
+    for (const char* name : names)
+        if (sizeFits(FileSizeOf(DataPath(name))))
+            return name;
+    return nullptr;
 }
 
 BiosStatus Emulator::CheckBios()
@@ -306,25 +321,27 @@ BiosStatus Emulator::CheckBios()
         st.FirmwareBootable = fw != 0x20000;
     }
 
-    st.DSiBios = FileSizeOf(DataPath(kDSiBios9)) == (long)DSiBIOSSize &&
-                 FileSizeOf(DataPath(kDSiBios7)) == (long)DSiBIOSSize;
-    st.DSiFirmware = FileSizeOf(DataPath(kDSiFirmware)) == 0x20000;
-    st.DSiNand = FileSizeOf(DataPath(kDSiNand)) > 0;
+    auto find = [](const char*& name, const char* found) { if (found) name = found; return found != nullptr; };
+    const bool bios9i = find(st.DSiBios9File, FindDataFile(kDSiBios9Names, IsDSiBiosSize));
+    const bool bios7i = find(st.DSiBios7File, FindDataFile(kDSiBios7Names, IsDSiBiosSize));
+    st.DSiBios = bios9i && bios7i;
+    st.DSiFirmware = find(st.DSiFirmwareFile, FindDataFile(kDSiFirmwareNames, IsDSiFirmwareSize));
+    st.DSiNand = find(st.DSiNandFile, FindDataFile(kDSiNandNames, IsNandSize));
     return st;
 }
 
 std::string BiosStatus::Missing(bool dsi) const
 {
     std::string m;
-    auto add = [&](const char* what) { m += (m.empty() ? "" : ", "); m += what; };
+    auto add = [&](const std::string& what) { m += (m.empty() ? "" : ", "); m += what; };
     if (dsi)
     {
         if (!DSiBios)
-            add(T("dsibios9.bin and dsibios7.bin (64 KB each)"));
+            add(TF("%s and %s (64 KB each)", DSiBios9File, DSiBios7File));
         if (!DSiFirmware)
-            add("dsifirmware.bin (128 KB)");
+            add(std::string(DSiFirmwareFile) + " (128 KB)");
         if (!DSiNand)
-            add("dsinand.bin");
+            add(DSiNandFile);
     }
     else
     {
@@ -473,11 +490,11 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
         bool dsiExternal = false;
         if (st.DSiExternal())
         {
-            bios9i = LoadDSiBiosFile(kDSiBios9);
-            bios7i = LoadDSiBiosFile(kDSiBios7);
+            bios9i = LoadDSiBiosFile(st.DSiBios9File);
+            bios7i = LoadDSiBiosFile(st.DSiBios7File);
             std::unique_ptr<u8[]> fw;
             u32 fwlen = 0;
-            if (bios9i && bios7i && ReadWholeFile(DataPath(kDSiFirmware), fw, fwlen) && fwlen == 0x20000)
+            if (bios9i && bios7i && ReadWholeFile(DataPath(st.DSiFirmwareFile), fw, fwlen) && fwlen == 0x20000)
             {
                 args.Firmware = Firmware(fw.get(), fwlen);
                 dsiExternal = true;
@@ -493,26 +510,32 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
         std::optional<DSi_NAND::NANDImage> nand;
         if (dsiExternal && st.DSiNand)
         {
-            if (Platform::FileHandle* file = Platform::OpenLocalFile(kDSiNand, Platform::FileMode::ReadWriteExisting))
+            if (Platform::FileHandle* file = Platform::OpenLocalFile(st.DSiNandFile, Platform::FileMode::ReadWriteExisting))
             {
                 DSi_NAND::NANDImage image(file, &(*bios7i)[0x8308]);
                 if (image)
                     nand = std::move(image);
                 else
-                    Log(LogLevel::Warn, "dsinand.bin could not be read with these DSi BIOS files\n");
+                    Log(LogLevel::Warn, "%s could not be read with these DSi BIOS files (%s)\n", st.DSiNandFile,
+                        st.DSiBios7File);
             }
+            else
+                Log(LogLevel::Warn, "%s could not be opened for reading and writing\n", st.DSiNandFile);
         }
 
         if (!nand && (!options.DirectBoot || !cart))
         {
             err = TF("The DSi menu needs %s in %s", st.Missing(true).c_str(), kDataDir);
             if (st.Missing(true).empty())
-                err = T("dsinand.bin could not be opened");
+                err = TF("%s could not be opened", st.DSiNandFile);
             return false;
         }
 
-        what = std::string("DSi, ") + (dsiExternal ? "DSi BIOS and firmware from files" : "FreeBIOS") +
-               (nand ? ", NAND" : ", no NAND");
+        what = std::string("DSi, ") +
+               (dsiExternal ? std::string("DSi BIOS and firmware from files (") + st.DSiBios9File + ", " +
+                                  st.DSiBios7File + ", " + st.DSiFirmwareFile + ")"
+                            : std::string("FreeBIOS")) +
+               (nand ? std::string(", NAND ") + st.DSiNandFile : std::string(", no NAND"));
         DSiArgs dsiArgs {
             std::move(args),
             std::move(bios9i),

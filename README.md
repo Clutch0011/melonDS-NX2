@@ -50,7 +50,7 @@ Saves are written next to the ROM as `<ROM name>.sav`. App data lives in `sdmc:/
 |---|---|
 | `config.ini` | Settings (`[global]` plus one section per game) |
 | `bios9.bin`, `bios7.bin`, `firmware.bin` | Optional DS BIOS/firmware. Without them, FreeBIOS and a generated firmware are used (direct boot only) |
-| `dsibios9.bin`, `dsibios7.bin`, `dsifirmware.bin`, `dsinand.bin` | Optional DSi BIOS/firmware/NAND for DSi mode |
+| `bios9i.bin`, `bios7i.bin`, `dsfirmware.bin`, `nand.bin` | Optional DSi BIOS/firmware/NAND for DSi mode, with the names a dump with dumpTool gives them (`dsibios9.bin`, `dsibios7.bin`, `dsifirmware.bin`, `dsinand.bin` also work) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
 | `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run |
 
