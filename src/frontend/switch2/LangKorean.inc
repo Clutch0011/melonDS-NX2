@@ -348,6 +348,7 @@ const Entry kKorean[] = {
     {"usrcheat.dat has no codes for this game (%s)", "usrcheat.dat에 이 게임(%s)의 코드가 없습니다"},
     {"Imported %d codes from usrcheat.dat", "usrcheat.dat에서 코드 %d개를 가져왔습니다"},
     {"Imported %d codes from usrcheat.dat (for another version of this game)", "usrcheat.dat에서 코드 %d개를 가져왔습니다(이 게임의 다른 버전용)"},
+    {"Slot %d is empty: Y saves in it", "슬롯 %d: 비어 있음(Y로 저장)"},
     {"Saving in slot %d…", "슬롯 %d에 저장하는 중…"},
     {"Loading slot %d…", "슬롯 %d 불러오는 중…"},
     {"Deleted slot %d", "슬롯 %d 지움"},

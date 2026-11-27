@@ -520,9 +520,20 @@ GameMenu::Action GameMenu::UpdateStates(u64 down, u64 nav)
     if (SlotSel == kUndoCell)
         return Action::None;
 
+    // A loads, Y saves (2026-11-27; the other way round before).
     const int slot = SlotSel + 1;
     const SlotView& s = Slots[SlotSel];
     if (down & HidNpadButton_A)
+    {
+        if (!s.Exists)
+        {
+            SetMessage(TF("Slot %d is empty: Y saves in it", slot), true);
+            return Action::None;
+        }
+        ActionSlot = slot;
+        return Action::LoadSlot;
+    }
+    else if (down & HidNpadButton_Y)
     {
         ActionSlot = slot;
         if (!s.Exists)
@@ -532,11 +543,6 @@ GameMenu::Action GameMenu::UpdateStates(u64 down, u64 nav)
             when.empty() ? std::string(T("The state saved there is replaced."))
                          : TF("The state saved %s is replaced.", when.c_str()),
             T("Save"), Action::SaveSlot, slot);
-    }
-    else if ((down & HidNpadButton_Y) && s.Exists)
-    {
-        ActionSlot = slot;
-        return Action::LoadSlot;
     }
     else if ((down & HidNpadButton_X) && s.Exists)
     {
@@ -1159,14 +1165,15 @@ void GameMenu::DrawFooter(UiRender& ui)
             if (CanUndo)
                 add("A", "Undo load", HidNpadButton_A);
         }
+        else if (Slots[SlotSel].Exists)
+        {
+            add("A", "Load", HidNpadButton_A);
+            add("Y", "Save", HidNpadButton_Y);
+            add("X", "Delete", HidNpadButton_X);
+        }
         else
         {
-            add("A", "Save", HidNpadButton_A);
-            if (Slots[SlotSel].Exists)
-            {
-                add("Y", "Load", HidNpadButton_Y);
-                add("X", "Delete", HidNpadButton_X);
-            }
+            add("Y", "Save", HidNpadButton_Y);
         }
         add("B", "Back", HidNpadButton_B);
     }
