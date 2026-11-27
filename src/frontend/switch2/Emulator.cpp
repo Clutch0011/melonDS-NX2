@@ -1131,7 +1131,6 @@ std::vector<std::string> Emulator::CheatDatabasePaths(const std::string& romPath
     const size_t slash = romPath.find_last_of('/');
     if (slash != std::string::npos)
         paths.push_back(romPath.substr(0, slash + 1) + "usrcheat.dat");
-    paths.push_back("sdmc:/_nds/TWiLightMenu/extras/usrcheat.dat");
     paths.push_back("sdmc:/usrcheat.dat");
     return paths;
 }
@@ -1154,7 +1153,7 @@ bool Emulator::ImportCheats(std::string& message)
         }
     if (db.empty())
     {
-        message = TF("No usrcheat.dat in %s, next to the ROM, in sdmc:/_nds/TWiLightMenu/extras or sdmc:/", kDataDir);
+        message = TF("No usrcheat.dat in %s, next to the ROM or in sdmc:/", kDataDir);
         return false;
     }
 

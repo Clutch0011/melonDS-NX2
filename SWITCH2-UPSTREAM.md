@@ -51,7 +51,7 @@ on screen, audio samples). The one exception is audio output rate control, which
 | Wireless | Available | None (`MP_*`/`Net_*` are empty functions) |
 | Microphone | Real microphone input | No real input. Only a "blow" sound while a hotkey is held (`SetMicBlow`) |
 | Firmware user settings | Written to the firmware | Not written (`WriteFirmware` is an empty function) |
-| Cheat import from usrcheat.dat | A file dialog picks the database; you choose the game entry and which codes to import, and whether to keep the old ones | Same parser (`ARDatabaseDAT`) and matching (game code + checksum). The database is looked for in the data folder, next to the ROM, in `sdmc:/_nds/TWiLightMenu/extras` and `sdmc:/`; the matching entry's codes all replace those of the `.mch` (after a confirmation when it has codes), and you switch codes on in the list (`Emulator::ImportCheats`) |
+| Cheat import from usrcheat.dat | A file dialog picks the database; you choose the game entry and which codes to import, and whether to keep the old ones | Same parser (`ARDatabaseDAT`) and matching (game code + checksum). The database is looked for in the data folder, next to the ROM and in `sdmc:/`; the matching entry's codes all replace those of the `.mch` (after a confirmation when it has codes), and you switch codes on in the list (`Emulator::ImportCheats`) |
 
 ## 4. Screen output path (color-related)
 

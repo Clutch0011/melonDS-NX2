@@ -71,6 +71,7 @@ enum class SettingId
     // Interface
     Language,
     FileNames,
+    ConfirmActions,
     Count,
 };
 

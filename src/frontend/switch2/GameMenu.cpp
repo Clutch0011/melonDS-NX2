@@ -397,6 +397,9 @@ GameMenu::Action GameMenu::Activate(Entry entry)
     case Entry::Lid:
         return Action::ToggleLid;
     case Entry::Reset:
+        // Settings > Interface > Ask before reset or close.
+        if (!Cfg.Get(SettingId::ConfirmActions))
+            return Action::Reset;
         Ask(T("Reset the game?"), T("It starts again from the beginning. What you did since you last saved is lost."),
             T("Reset"), Action::Reset, 0);
         return Action::None;
@@ -406,6 +409,8 @@ GameMenu::Action GameMenu::Activate(Entry entry)
     case Entry::Settings:
         return Action::OpenSettings;
     case Entry::CloseGame:
+        if (!Cfg.Get(SettingId::ConfirmActions))
+            return Action::CloseGame;
         Ask(T("Close the game?"), T("Back to the list. The game's save file stays; what you did since you last saved "
             "is lost."), T("Close game"), Action::CloseGame, 0);
         return Action::None;
@@ -796,9 +801,8 @@ void GameMenu::Render(UiRender& ui)
         break;
     case Entry::Lid:
         DrawNote(ui, T(LidClosed ? "Open lid" : "Close lid"),
-                 T(LidClosed ? "Opens the DS's lid again: the game wakes up."
-                             : "Closes the DS's lid, as when you fold the console: most games go to sleep until "
-                               "it opens again (Open lid, here)."));
+                 T(LidClosed ? "Sends the game the signal that the lid is open."
+                             : "Sends the game the signal that the lid is closed."));
         break;
     case Entry::Reset:
         DrawNote(ui, T("Reset"), T("Starts the game again from the beginning, as turning the DS off and on. What "
@@ -808,7 +812,7 @@ void GameMenu::Render(UiRender& ui)
         DrawNote(ui, T("Settings"), T(Game.GameKey.empty()
                  ? "The settings of all games."
                  : "This game's own settings: what you change applies to this game only. The buttons and the "
-                   "settings every game shares are in Settings in the list's side menu."));
+                   "settings every game shares are in Settings in the main menu."));
         break;
     case Entry::CloseGame:
         DrawNote(ui, T("Close game"), T("Ends the game and goes back to the list. The game's save file stays; "
@@ -914,7 +918,7 @@ void GameMenu::DrawStates(UiRender& ui, bool focused)
         return;
     }
 
-    std::string where = TF("Files next to the ROM: %s to .ml8, as melonDS on PC names them.", Game.StateName.c_str());
+    std::string where = TF("%s to .ml8", Game.StateName.c_str());
     Font.Draw(ui, kCardX + 28, kCardY + 56, where.c_str(), 14, c.Dim, FontWeight::Regular, kCardW - 56);
 
     for (int i = 0; i < SaveStates::kSlots; i++)
@@ -1058,9 +1062,9 @@ void GameMenu::DrawCheats(UiRender& ui, bool focused)
             about = T(on ? "The codes switched on below run in this game."
                          : "Off: none of the codes run, whatever their switches.");
         else if (r.Type == CheatRow::Import)
-            about = TF("Reads this game's codes from usrcheat.dat, the cheat database of R4 flashcarts and TWiLight "
-                       "Menu++ (in %s, next to the ROM, in sdmc:/_nds/TWiLightMenu/extras or sdmc:/), into %s in "
-                       "place of its codes. The .mch file of melonDS on PC works too.",
+            about = TF("Reads this game's codes from usrcheat.dat, the cheat database of flashcarts (in %s, next to "
+                       "the ROM or in sdmc:/), into %s in place of its codes. The .mch file of melonDS on PC works "
+                       "too.",
                        kDataDir, Game.CheatName.c_str());
         else if (r.CodePtr)
         {

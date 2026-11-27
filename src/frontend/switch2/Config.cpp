@@ -193,6 +193,9 @@ std::vector<SettingDef> MakeSettings()
                  "Lists ROMs by file name instead of the title in their banner. The minus button "
                  "switches this in the list too.",
                  false, 0});
+    s.push_back({S::ConfirmActions, C::Interface, T::Toggle, "menu.confirm_reset_close", "Ask before reset or close",
+                 "Asks before Reset and Close game in the in-game menu. When off, they happen at once.",
+                 false, 1});
 
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
     return s;
@@ -360,7 +363,7 @@ const char* CategoryHelp(SettingCategory category)
     case SettingCategory::Audio: return T("Sound buffer");
     case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
     case SettingCategory::Performance: return T("CPU and GPU clock, overlay, latency");
-    case SettingCategory::Interface: return T("Language, how the game list looks");
+    case SettingCategory::Interface: return T("Language, how the game list looks, confirmations");
     default: return "";
     }
 }

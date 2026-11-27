@@ -132,7 +132,7 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
 {
     const SettingDef& d = Setting(id);
     if (!GameKeyName.empty() && !d.PerGame)
-        return T("This one applies to every game: change it in Settings from the side menu.");
+        return T("This one applies to every game: change it in Settings in the main menu.");
 
     switch (id)
     {
@@ -1064,7 +1064,7 @@ void SettingsScreen::DrawHelp(UiRender& ui)
         title = T(Binding(r.BindId).Name);
         help = BindHelp(r.BindId);
         if (!GameKeyName.empty())
-            disabled = T("The buttons are the same for every game: change them in Settings from the side menu.");
+            disabled = T("The buttons are the same for every game: change them in Settings in the main menu.");
     }
     else
     {
