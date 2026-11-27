@@ -42,20 +42,52 @@ struct Entry
     const char* Translation;
 };
 
+#include "LangJapanese.inc"
+#include "LangFrench.inc"
+#include "LangGerman.inc"
+#include "LangItalian.inc"
+#include "LangSpanish.inc"
+#include "LangChinese.inc"
 #include "LangKorean.inc"
+
+struct TableDef
+{
+    const char* Name;
+    const Entry* Entries; // none for English
+    size_t Count;
+};
+
+#define LANG_TABLE(name, table) {name, table, sizeof(table) / sizeof(table[0])}
+const TableDef kTables[] = {
+    {"English", nullptr, 0},
+    LANG_TABLE("Japanese", kJapanese),
+    LANG_TABLE("French", kFrench),
+    LANG_TABLE("German", kGerman),
+    LANG_TABLE("Italian", kItalian),
+    LANG_TABLE("Spanish", kSpanish),
+    LANG_TABLE("Chinese", kChinese),
+    LANG_TABLE("Korean", kKorean),
+};
+#undef LANG_TABLE
+static_assert(sizeof(kTables) / sizeof(kTables[0]) == (size_t)Language::Count, "a table per language");
 
 Language Current = Language::English;
 std::unordered_set<std::string> Missing; // copies: T may get text that does not outlive the call
 std::vector<std::string> MissingQueue;
 
+// Built when the language is first used.
 const std::unordered_map<std::string_view, const char*>& Table(Language language)
 {
-    static std::unordered_map<std::string_view, const char*> korean;
-    if (korean.empty())
-        for (const Entry& e : kKorean)
-            korean.emplace(e.English, e.Translation);
-    (void)language;
-    return korean;
+    static std::unordered_map<std::string_view, const char*> tables[(size_t)Language::Count];
+    auto& table = tables[(size_t)language];
+    const TableDef& def = kTables[(size_t)language];
+    if (table.empty() && def.Count)
+    {
+        table.reserve(def.Count);
+        for (size_t i = 0; i < def.Count; i++)
+            table.emplace(def.Entries[i].English, def.Entries[i].Translation);
+    }
+    return table;
 }
 
 }
@@ -67,7 +99,16 @@ Language UiLanguage()
 
 void SetUiLanguage(Language language)
 {
+    if (language == Current)
+        return;
     Current = language;
+    // Note the missing texts of the new language from the start.
+    Missing.clear();
+}
+
+const char* LanguageName(Language language)
+{
+    return (size_t)language < (size_t)Language::Count ? kTables[(size_t)language].Name : "?";
 }
 
 Language SystemLanguage()
@@ -81,9 +122,24 @@ Language SystemLanguage()
         ::SetLanguage lang = SetLanguage_ENUS; // libnx's type, not our function
         if (R_SUCCEEDED(setInitialize()))
         {
-            if (R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &lang)) &&
-                lang == SetLanguage_KO)
-                cached = (int)Language::Korean;
+            if (R_SUCCEEDED(setGetSystemLanguage(&code)) && R_SUCCEEDED(setMakeLanguage(code, &lang)))
+            {
+                switch (lang)
+                {
+                case SetLanguage_JA: cached = (int)Language::Japanese; break;
+                case SetLanguage_FR:
+                case SetLanguage_FRCA: cached = (int)Language::French; break;
+                case SetLanguage_DE: cached = (int)Language::German; break;
+                case SetLanguage_IT: cached = (int)Language::Italian; break;
+                case SetLanguage_ES:
+                case SetLanguage_ES419: cached = (int)Language::Spanish; break;
+                case SetLanguage_ZHCN:
+                case SetLanguage_ZHHANS: cached = (int)Language::Chinese; break;
+                case SetLanguage_KO: cached = (int)Language::Korean; break;
+                default: break; // English, and those we have no translation for
+                }
+                LogPrint("lang: system language %d (%.8s)\n", (int)lang, (const char*)&code);
+            }
             setExit();
         }
     }

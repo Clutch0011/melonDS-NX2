@@ -494,24 +494,30 @@ int main(int argc, char* argv[])
             gpuMaxHeldBack = gpuHeldBack;
         }
         showOverlay = get(SettingId::Overlay) != 0;
-        // The language: System follows the console's; Korean needs the
-        // console's Korean font (UiFont).
-        Language language = Language::English;
-        switch (get(SettingId::Language))
+        // The language: System follows the console's. Japanese, Chinese and
+        // Korean need the console's fonts for them (UiFont).
+        static const Language kLanguageOf[] = {
+            Language::English, // System: replaced below
+            Language::English, Language::Japanese, Language::French,  Language::German,
+            Language::Italian, Language::Spanish,  Language::Chinese, Language::Korean,
+        };
+        const int choice = std::clamp(get(SettingId::Language), 0, (int)kLanguageKorean);
+        Language language = choice == kLanguageSystem ? SystemLanguage() : kLanguageOf[choice];
+        // A character each needs that only its font has.
+        const char* probe = language == Language::Japanese ? "\u3042"   // HIRAGANA A
+                            : language == Language::Chinese ? "\u4EEC" // CJK "men", simplified only
+                            : language == Language::Korean  ? "\uD55C" // HANGUL SYLLABLE HAN
+                                                            : nullptr;
+        if (probe && !font.CanRender(probe))
         {
-        case kLanguageSystem: language = SystemLanguage(); break;
-        case kLanguageKorean: language = Language::Korean; break;
-        default: break;
-        }
-        if (language == Language::Korean && !font.CanRender("\xED\x95\x9C"))
-        {
-            LogPrint("lang: no Korean font; English instead\n");
+            LogPrint("lang: no font for %s; English instead\n", LanguageName(language));
             language = Language::English;
         }
         if (language != UiLanguage())
         {
             SetUiLanguage(language);
-            LogPrint("lang: %s\n", language == Language::Korean ? "Korean" : "English");
+            font.SetLanguage(language);
+            LogPrint("lang: %s\n", LanguageName(language));
         }
         video.SetDisplay(DisplayFrom(v));
         rotation = get(SettingId::ScreenRotation);

@@ -690,9 +690,9 @@ std::string Library::GameTitle(const std::string& path, RomInfo* info)
     return DisplayTitle(item);
 }
 
-// The first renderable banner title, in the interface's language first
-// (Korean: Korean, then Japanese, then English); the file name when the
-// banner has none we can show. A banner title has the name, with three lines
+// The first renderable banner title, in the interface's language first,
+// then English and the rest (Korean: Korean, Japanese, English, ...); the
+// file name when the banner has none we can show. A banner title has the name, with three lines
 // a subtitle, and last the publisher ("포켓몬스터\n블랙\nNintendo",
 // "리듬 세상\nNintendo"): the lines before the last make the title, joined
 // by spaces ("포켓몬스터 블랙"); the last goes to rest.
@@ -704,12 +704,29 @@ std::string Library::DisplayTitle(const Item& item, std::string* rest) const
         return item.Name;
     if (item.HaveInfo && item.Info.Valid)
     {
+        // The banner's language of each of ours (Lang.h's order).
+        static const int kBannerLanguage[] = {RomInfo::English, RomInfo::Japanese, RomInfo::French,
+                                              RomInfo::German,  RomInfo::Italian,  RomInfo::Spanish,
+                                              RomInfo::Chinese, RomInfo::Korean};
+        static_assert(sizeof(kBannerLanguage) / sizeof(kBannerLanguage[0]) == (size_t)Language::Count,
+                      "a banner language per interface language");
         static const int kEnglishOrder[] = {RomInfo::English, RomInfo::French, RomInfo::German, RomInfo::Italian,
                                             RomInfo::Spanish, RomInfo::Japanese, RomInfo::Chinese, RomInfo::Korean};
         static const int kKoreanOrder[] = {RomInfo::Korean, RomInfo::Japanese, RomInfo::English, RomInfo::French,
                                            RomInfo::German, RomInfo::Italian, RomInfo::Spanish, RomInfo::Chinese};
-        const int* order = UiLanguage() == Language::Korean ? kKoreanOrder : kEnglishOrder;
-        for (int i = 0; i < 8; i++)
+        int order[RomInfo::Languages];
+        int count = 0;
+        if (UiLanguage() == Language::Korean)
+            for (int l : kKoreanOrder)
+                order[count++] = l;
+        else
+        {
+            order[count++] = kBannerLanguage[(int)UiLanguage()];
+            for (int l : kEnglishOrder)
+                if (l != order[0])
+                    order[count++] = l;
+        }
+        for (int i = 0; i < count; i++)
         {
             const std::string& t = item.Info.Titles[order[i]];
             if (t.empty() || !Font.CanRender(t.c_str()))
@@ -1034,9 +1051,11 @@ void Library::DrawDetail(UiRender& ui)
     Font.Draw(ui, x, y, item.Name.c_str(), 15, c.Dim, FontWeight::Regular, w);
     y += 46;
 
+    const float column = Font.ColumnAfter(
+        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings")}, 16, 124);
     auto row = [&](const char* label, const std::string& value) {
-        Font.Draw(ui, x, y, T(label), 16, c.Dim);
-        Font.Draw(ui, x + 124, y, value.c_str(), 16, c.Ink, FontWeight::Regular, w - 124);
+        Font.Draw(ui, x, y, T(label), 16, c.Dim, FontWeight::Regular, column - 12);
+        Font.Draw(ui, x + column, y, value.c_str(), 16, c.Ink, FontWeight::Regular, w - column);
         y += 32;
     };
 
@@ -1171,9 +1190,12 @@ void Library::DrawAbout(UiRender& ui)
     Font.Draw(ui, x + 88, 100, TF("Version %s, built %s %s", MELONDS_VERSION, __DATE__, __TIME__).c_str(), 16, c.Dim);
 
     float y = 168;
+    const float column = Font.ColumnAfter({T("Emulator"), T("Port"), T("JIT recompiler"), T("Settings"), T("Theme"),
+                                           T("Text"), T("System fonts"), T("Data folder")},
+                                          17, 190);
     auto line = [&](const char* label, const std::string& value) {
         Font.Draw(ui, x, y, T(label), 17, c.Dim);
-        Font.Draw(ui, x + 190, y, value.c_str(), 17, c.Ink, FontWeight::Regular, UiRender::kWidth - x - 190 - 48);
+        Font.Draw(ui, x + column, y, value.c_str(), 17, c.Ink, FontWeight::Regular, UiRender::kWidth - x - column - 48);
         y += 36;
     };
     line("Emulator", T("melonDS by Arisotura and the melonDS team (GPLv3)"));

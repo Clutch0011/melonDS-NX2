@@ -936,15 +936,17 @@ void GameMenu::DrawStates(UiRender& ui, bool focused)
         {
             ui.Rect(x, y, kCellW, kThumbH, c.IconTile, 8);
             const char* text = T("No picture");
-            const float tw = Font.Measure(text, 14);
-            Font.Draw(ui, x + (kCellW - tw) / 2, y + kThumbH / 2 - 9, text, 14, c.Faint);
+            const float tw = std::min(kCellW - 12, Font.Measure(text, 14));
+            Font.Draw(ui, x + (kCellW - tw) / 2, y + kThumbH / 2 - 9, text, 14, c.Faint, FontWeight::Regular,
+                      kCellW - 12);
         }
         else
         {
             ui.Outline(x, y, kCellW, kThumbH, c.Line, 8, 2);
             const char* text = T("Empty");
-            const float tw = Font.Measure(text, 15);
-            Font.Draw(ui, x + (kCellW - tw) / 2, y + kThumbH / 2 - 10, text, 15, c.Faint);
+            const float tw = std::min(kCellW - 12, Font.Measure(text, 15));
+            Font.Draw(ui, x + (kCellW - tw) / 2, y + kThumbH / 2 - 10, text, 15, c.Faint, FontWeight::Regular,
+                      kCellW - 12);
         }
         if (selected)
             ui.Outline(x - 4, y - 4, kCellW + 8, kThumbH + 8, c.Accent, 10, 3);
@@ -1229,13 +1231,20 @@ void GameMenu::DrawDialog(UiRender& ui)
     const Palette& c = Theme::Colors();
     ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x80000000);
 
-    const float w = 580, h = 236, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2 - 20;
+    // Taller when the text needs more than its three lines (translations).
+    const float w = 580;
+    const float textH = Font.WrappedHeight(w - 64, Prompt.Text.c_str(), 16);
+    const float h = std::max(236.f, 70 + textH + 16 + 46 + 28), x = (UiRender::kWidth - w) / 2,
+                y = (UiRender::kHeight - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
     Font.Draw(ui, x + 32, y + 28, Prompt.Title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
     Font.DrawWrapped(ui, x + 32, y + 70, w - 64, Prompt.Text.c_str(), 16, c.Dim);
 
-    const float bw = 160, bh = 46, by = y + h - 28 - bh;
     const char* labels[2] = {T("Cancel"), Prompt.Confirm.c_str()};
+    // As wide as the longer label needs (translations run longer).
+    const float bw = std::max({160.f, Font.Measure(labels[0], 17, FontWeight::Medium) + 40,
+                               Font.Measure(labels[1], 17, FontWeight::Medium) + 40}),
+                bh = 46, by = y + h - 28 - bh;
     Prompt.ButtonW = bw;
     Prompt.ButtonH = bh;
     Prompt.ButtonY = by;
@@ -1259,11 +1268,11 @@ void GameMenu::DrawBusy(UiRender& ui)
     ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x80000000);
     const float w = 460, h = 110, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
-    const float tw = Font.Measure(Busy.c_str(), 20, FontWeight::Medium);
-    Font.Draw(ui, x + (w - tw) / 2, y + 28, Busy.c_str(), 20, c.Ink, FontWeight::Medium);
+    const float tw = std::min(w - 48, Font.Measure(Busy.c_str(), 20, FontWeight::Medium));
+    Font.Draw(ui, x + (w - tw) / 2, y + 28, Busy.c_str(), 20, c.Ink, FontWeight::Medium, w - 48);
     const char* wait = T("One moment");
-    const float ww = Font.Measure(wait, 15);
-    Font.Draw(ui, x + (w - ww) / 2, y + 64, wait, 15, c.Dim);
+    const float ww = std::min(w - 48, Font.Measure(wait, 15));
+    Font.Draw(ui, x + (w - ww) / 2, y + 64, wait, 15, c.Dim, FontWeight::Regular, w - 48);
 }
 
 }

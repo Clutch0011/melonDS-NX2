@@ -121,7 +121,18 @@ enum FrameDelayChoice { kDelayAuto, kDelayOff };
 enum FilterChoice { kFilterNearest, kFilterLinear };
 enum AspectChoice { kAspect4x3, kAspect16x9 };
 enum FastForwardModeChoice { kFastForwardHold, kFastForwardToggle };
-enum LanguageChoice { kLanguageSystem, kLanguageEnglish, kLanguageKorean };
+enum LanguageChoice
+{
+    kLanguageSystem,
+    kLanguageEnglish,
+    kLanguageJapanese,
+    kLanguageFrench,
+    kLanguageGerman,
+    kLanguageItalian,
+    kLanguageSpanish,
+    kLanguageChinese,
+    kLanguageKorean,
+};
 enum OutputResolutionChoice { kOutput1080p, kOutput720p };
 enum RendererChoice { kRendererSoftware, kRendererOpenGL };
 // RenderScale: the index is the scale factor less one (1x to 4x).

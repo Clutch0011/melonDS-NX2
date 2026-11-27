@@ -33,7 +33,9 @@ and play at full speed. DSi mode is experimental.
 - **Audio** paced to vsync with a small (±0.5%) output-rate correction instead of waiting on the audio clock
 - **Optional maximum CPU/GPU clock** while a game is running, restored afterwards
 - Asynchronous save writing, RTC kept in sync with the Switch clock, fast-forward, touch screen support
-- Interface in English and Korean (Japanese/Korean/Chinese game titles use the system shared fonts)
+- Interface in the eight languages of the DS's own settings: English, Japanese, French, German, Italian, Spanish,
+  Simplified Chinese and Korean (System follows the console's language). Game titles come from the ROM banner in the
+  interface's language where the game has one. The translations were made with an LLM; corrections are welcome
 
 For a precise list of what differs from upstream melonDS (core changes, added features, things left out), see
 [SWITCH2-UPSTREAM.md](SWITCH2-UPSTREAM.md).

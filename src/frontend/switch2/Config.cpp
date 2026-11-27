@@ -187,8 +187,11 @@ std::vector<SettingDef> MakeSettings()
     // ------------------------------------------------------------ Interface
     s.push_back({S::Language, C::Interface, T::Choice, "language", "Language",
                  "The language of the menus. System follows the console's language in System Settings "
-                 "(English for those not translated yet).",
-                 false, kLanguageSystem, {"system", "en", "ko"}, {"System", "English", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4"}});
+                 "(English for a language not on this list).",
+                 false, kLanguageSystem, {"system", "en", "ja", "fr", "de", "it", "es", "zh", "ko"},
+                 // Each language by its own name (not translated: see Label).
+                 {"System", "English", "\u65E5\u672C\u8A9E", "Fran\u00E7ais", "Deutsch", "Italiano",
+                  "Espa\u00F1ol", "\u7B80\u4F53\u4E2D\u6587", "\uD55C\uAD6D\uC5B4"}});
     s.push_back({S::FileNames, C::Interface, T::Toggle, "library.file_names", "Show file names",
                  "Lists ROMs by file name instead of the title in their banner. The minus button "
                  "switches this in the list too.",
@@ -384,7 +387,11 @@ std::string SettingDef::Label(int value) const
     switch (Type)
     {
     case SettingType::Toggle: return T(value ? "On" : "Off");
-    case SettingType::Choice: return T(Labels[Clamp(value)]);
+    case SettingType::Choice:
+        // The languages go by their own names; only System is translated.
+        if (Id == SettingId::Language && Clamp(value) != kLanguageSystem)
+            return Labels[Clamp(value)];
+        return T(Labels[Clamp(value)]);
     case SettingType::Number: return std::to_string(Clamp(value));
     }
     return "";

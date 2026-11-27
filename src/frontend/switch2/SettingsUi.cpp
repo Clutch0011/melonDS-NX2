@@ -781,9 +781,10 @@ void SettingsScreen::DrawCapture(UiRender& ui)
     ui.Rect(x, y, w, h, c.Panel, 20);
     const std::string title = d.Hotkey ? TF("Press the buttons for %s", T(d.Name)) : TF("Press the button for %s", T(d.Name));
     Font.Draw(ui, x + 32, y + 28, title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
-    Font.Draw(ui, x + 32, y + 66,
-              T(d.Hotkey ? "Hold them together, then let go." : "One button, or several at once; then let go."),
-              16, c.Dim, FontWeight::Regular, w - 64);
+    // Two lines fit above the buttons shown (translations run longer).
+    Font.DrawWrapped(ui, x + 32, y + 62, w - 64,
+                     T(d.Hotkey ? "Hold them together, then let go." : "One button, or several at once; then let go."),
+                     16, c.Dim);
 
     const char* waiting = T(Capture == CapturePhase::WaitRelease ? "Let go of the buttons first\xE2\x80\xA6" : "Waiting\xE2\x80\xA6");
     const std::string shown = Capture == CapturePhase::Hold ? ButtonsLabel(CaptureMask, d.Hotkey) : waiting;
@@ -804,14 +805,14 @@ void SettingsScreen::DrawCapture(UiRender& ui)
     Font.Draw(ui, x + 32, y + 204, now.c_str(), 15, c.Dim, FontWeight::Regular, w - 64 - 140);
 
     // Cancel, by touch (every button can be bound).
-    const float bw = 120, bh = 44;
+    const char* cancel = T("Cancel");
+    const float cw = Font.Measure(cancel, 17, FontWeight::Medium);
+    const float bw = std::max(120.f, cw + 40), bh = 44;
     CancelX = x + w - 32 - bw;
     CancelY = y + h - 28 - bh;
     CancelW = bw;
     CancelH = bh;
     ui.Rect(CancelX, CancelY, bw, bh, c.Chip, bh / 2);
-    const char* cancel = T("Cancel");
-    const float cw = Font.Measure(cancel, 17, FontWeight::Medium);
     Font.Draw(ui, CancelX + (bw - cw) / 2, CancelY + 11, cancel, 17, c.ChipInk, FontWeight::Medium);
     Font.Draw(ui, x + 32, y + h - 28 - 34, T("Touch Cancel, or wait 10 s."), 14, c.Faint, FontWeight::Regular, w - 64 - bw - 16);
 }
@@ -976,11 +977,14 @@ void SettingsScreen::DrawRows(UiRender& ui)
             // A choice shows a caret (A opens its list); a choice or a
             // number that can change sits in a box when selected.
             const bool caret = r.IsSetting && type == SettingType::Choice && !disabled;
-            const float vw = Font.Measure(value.c_str(), 17, FontWeight::Medium);
+            // At most half the row, so that a long value (a translation)
+            // leaves the name room.
+            const float maxW = (kValueRight - kRowX) * 0.5f;
+            const float vw = std::min(maxW, Font.Measure(value.c_str(), 17, FontWeight::Medium));
             float x = kValueRight - (caret ? 18 : 0) - vw;
             if (selected && r.IsSetting && !disabled)
                 ui.Outline(x - 12, y + 10, kValueRight - x + 24, kRowH - 20, c.Accent, 10, 1.5f);
-            Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium);
+            Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium, maxW);
             if (caret)
                 DrawCaret(ui, kValueRight - 10, y + kRowH / 2 - 2, valueInk);
             valueLeft = x - (selected ? 12 : 0);
@@ -1085,12 +1089,14 @@ void SettingsScreen::DrawHelp(UiRender& ui)
     {
         const SettingDef& d = Setting(r.Id);
         y += 20;
+        const float column = Font.ColumnAfter({T("All games"), T("This game")}, 16, 120);
         Font.Draw(ui, x, y, T("All games"), 16, c.Dim);
-        Font.Draw(ui, x + 120, y, d.Label(Cfg.Get(r.Id)).c_str(), 16, c.Ink, FontWeight::Regular, w - 120);
+        Font.Draw(ui, x + column, y, d.Label(Cfg.Get(r.Id)).c_str(), 16, c.Ink, FontWeight::Regular, w - column);
         y += 30;
         Font.Draw(ui, x, y, T("This game"), 16, c.Dim);
         const std::string own = Overridden(r.Id) ? d.Label(Value(r.Id)) : std::string(T("Same as all games"));
-        Font.Draw(ui, x + 120, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular, w - 120);
+        Font.Draw(ui, x + column, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular,
+                  w - column);
     }
 }
 

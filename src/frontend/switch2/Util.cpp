@@ -186,33 +186,72 @@ std::string FormatWhen(u64 utc)
         R_FAILED(timeToCalendarTimeWithMyRule(UTCNow(), &now, &nowInfo)))
         return "";
 
-    char out[48];
-    const bool sameYear = when.year == now.year;
-    if (UiLanguage() == Language::Korean)
+    // Today and yesterday by name with the time, other days of this year
+    // with the time, older ones with the year: in each language's order.
+    struct DateStyle
     {
-        // \uC624\uB298 (today), \uC5B4\uC81C (yesterday), \uC6D4 (month), \uC77C (day), \uB144 (year).
-        if (sameYear && whenInfo.yday == nowInfo.yday)
-            snprintf(out, sizeof(out), "\xEC\x98\xA4\xEB\x8A\x98 %02d:%02d", when.hour, when.minute);
-        else if (sameYear && whenInfo.yday + 1 == nowInfo.yday)
-            snprintf(out, sizeof(out), "\xEC\x96\xB4\xEC\xA0\x9C %02d:%02d", when.hour, when.minute);
-        else if (sameYear)
-            snprintf(out, sizeof(out), "%d\xEC\x9B\x94 %d\xEC\x9D\xBC %02d:%02d", when.month, when.day, when.hour,
-                     when.minute);
-        else
-            snprintf(out, sizeof(out), "%d\xEB\x85\x84 %d\xEC\x9B\x94 %d\xEC\x9D\xBC", when.year, when.month, when.day);
-        return out;
-    }
+        const char* Today;
+        const char* Yesterday;
+        const char* Months[12]; // none: the month as a number (CJK)
+        enum { MonthDay, DayMonth, DayDotMonth, Cjk } Order;
+        const char *MonthMark, *DayMark, *YearMark; // Cjk: after each number
+    };
+    static const DateStyle kStyles[] = {
+        // English: Jan 5 14:03, Jan 5 2025
+        {"Today", "Yesterday",
+         {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+         DateStyle::MonthDay, "", "", ""},
+        // Japanese: 1月5日 14:03, 2025年1月5日
+        {"\u4ECA\u65E5", "\u6628\u65E5", {}, DateStyle::Cjk, "\u6708", "\u65E5", "\u5E74"},
+        // French: 5 janv. 14:03, 5 janv. 2025
+        {"Aujourd\u2019hui", "Hier",
+         {"janv.", "f\u00E9vr.", "mars", "avr.", "mai", "juin", "juil.", "ao\u00FBt", "sept.", "oct.", "nov.",
+          "d\u00E9c."},
+         DateStyle::DayMonth, "", "", ""},
+        // German: 5. Jan. 14:03, 5. Jan. 2025
+        {"Heute", "Gestern",
+         {"Jan.", "Feb.", "M\u00E4rz", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."},
+         DateStyle::DayDotMonth, "", "", ""},
+        // Italian: 5 gen 14:03, 5 gen 2025
+        {"Oggi", "Ieri", {"gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"},
+         DateStyle::DayMonth, "", "", ""},
+        // Spanish: 5 ene 14:03, 5 ene 2025
+        {"Hoy", "Ayer", {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"},
+         DateStyle::DayMonth, "", "", ""},
+        // Chinese: 1月5日 14:03, 2025年1月5日
+        {"\u4ECA\u5929", "\u6628\u5929", {}, DateStyle::Cjk, "\u6708", "\u65E5", "\u5E74"},
+        // Korean: 1월 5일 14:03, 2025년 1월 5일
+        {"\uC624\uB298", "\uC5B4\uC81C", {}, DateStyle::Cjk, "\uC6D4 ", "\uC77C", "\uB144 "},
+    };
+    static_assert(sizeof(kStyles) / sizeof(kStyles[0]) == (size_t)Language::Count, "a date style per language");
+    const DateStyle& st = kStyles[(int)UiLanguage()];
 
-    static const char* kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char out[64];
+    const bool sameYear = when.year == now.year;
     if (sameYear && whenInfo.yday == nowInfo.yday)
-        snprintf(out, sizeof(out), "Today %02d:%02d", when.hour, when.minute);
+        snprintf(out, sizeof(out), "%s %02d:%02d", st.Today, when.hour, when.minute);
     else if (sameYear && whenInfo.yday + 1 == nowInfo.yday)
-        snprintf(out, sizeof(out), "Yesterday %02d:%02d", when.hour, when.minute);
-    else if (sameYear)
-        snprintf(out, sizeof(out), "%s %d %02d:%02d", kMonths[(when.month + 11) % 12], when.day, when.hour, when.minute);
+        snprintf(out, sizeof(out), "%s %02d:%02d", st.Yesterday, when.hour, when.minute);
     else
-        snprintf(out, sizeof(out), "%s %d %d", kMonths[(when.month + 11) % 12], when.day, when.year);
+    {
+        char date[40];
+        const char* month = st.Order == DateStyle::Cjk ? "" : st.Months[(when.month + 11) % 12];
+        switch (st.Order)
+        {
+        case DateStyle::MonthDay: snprintf(date, sizeof(date), "%s %d", month, when.day); break;
+        case DateStyle::DayMonth: snprintf(date, sizeof(date), "%d %s", when.day, month); break;
+        case DateStyle::DayDotMonth: snprintf(date, sizeof(date), "%d. %s", when.day, month); break;
+        case DateStyle::Cjk:
+            snprintf(date, sizeof(date), "%d%s%d%s", when.month, st.MonthMark, when.day, st.DayMark);
+            break;
+        }
+        if (sameYear)
+            snprintf(out, sizeof(out), "%s %02d:%02d", date, when.hour, when.minute);
+        else if (st.Order == DateStyle::Cjk)
+            snprintf(out, sizeof(out), "%d%s%s", when.year, st.YearMark, date);
+        else
+            snprintf(out, sizeof(out), "%s %d", date, when.year);
+    }
     return out;
 }
 

@@ -25,15 +25,20 @@
 namespace Switch2
 {
 
-// The interface's languages. The English text is the key of each
-// translation (LangKorean.inc); text without one is shown in English.
-enum class Language { English, Korean, Count };
+// The interface's languages: those of the DS's own settings. The English
+// text is the key of each translation (Lang<Language>.inc, all with the
+// keys of LangKorean.inc: tools/switch2-lang-check.py); text without one is
+// shown in English.
+enum class Language { English, Japanese, French, German, Italian, Spanish, Chinese, Korean, Count };
 
 Language UiLanguage();
 void SetUiLanguage(Language language);
 
+// The language's name in English, for the log.
+const char* LanguageName(Language language);
+
 // The console's language (System Settings), as one of ours: English for
-// those we do not have.
+// those we do not have. Simplified Chinese is Chinese; Traditional is not.
 Language SystemLanguage();
 
 // The text in the interface's language.

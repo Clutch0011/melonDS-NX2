@@ -72,6 +72,43 @@ u64 GlyphKey(int face, u32 codepoint, int pixelSize)
     return (u64)codepoint | ((u64)pixelSize << 32) | ((u64)face << 48);
 }
 
+// Japanese and Chinese characters: ideographs, kana, CJK punctuation and
+// the full-width forms. Their text has no spaces; a line may break between
+// any two of them.
+bool IsCjk(u32 c)
+{
+    return (c >= 0x2E80 && c <= 0x30FF) || (c >= 0x3100 && c <= 0x312F) || (c >= 0x31F0 && c <= 0x31FF) ||
+           (c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF);
+}
+
+// May not start a line: closing punctuation, small kana, the long vowel
+// mark and the like.
+bool NoLineStart(u32 c)
+{
+    static const char32_t kChars[] = U")]},.:;!?%\u2019\u201D\u2026\u2025\u3001\u3002\u3005\u3009\u300B"
+                                     U"\u300D\u300F\u3011\u3015\u3017\u3019\u301C\u303B\u3041\u3043\u3045"
+                                     U"\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u309B\u309C\u309D\u309E"
+                                     U"\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5"
+                                     U"\u30F6\u30FB\u30FC\u30FD\u30FE\uFF01\uFF05\uFF09\uFF0C\uFF0E\uFF1A"
+                                     U"\uFF1B\uFF1F\uFF3D\uFF5D\uFF5E\uFF60\uFF61\uFF63\uFF64";
+    for (const char32_t* p = kChars; *p; p++)
+        if (c == *p)
+            return true;
+    return false;
+}
+
+// May not end a line: opening punctuation.
+bool NoLineEnd(u32 c)
+{
+    static const char32_t kChars[] = U"([{\u2018\u201C\u3008\u300A\u300C\u300E\u3010\u3014\u3016\u3018"
+                                     U"\uFF08\uFF3B\uFF5B\uFF5F\uFF62";
+    for (const char32_t* p = kChars; *p; p++)
+        if (c == *p)
+            return true;
+    return false;
+}
+
 }
 
 bool UiFont::Init()
@@ -127,9 +164,13 @@ const struct
     u32 Probe;
 } kShared[] = {
     {PlSharedFontType_Standard, "standard", 'A'},
-    {PlSharedFontType_KO, "korean", 0xAC00},          // HANGUL SYLLABLE GA
-    {PlSharedFontType_NintendoExt, "symbols", 0xE0E0}, // the A button
+    {PlSharedFontType_ChineseSimplified, "chinese", 0x4EEC},   // CJK "men", simplified only
+    {PlSharedFontType_ExtChineseSimplified, "chinese ext", 0}, // rarer characters: nothing to probe
+    {PlSharedFontType_KO, "korean", 0xAC00},                   // HANGUL SYLLABLE GA
+    {PlSharedFontType_NintendoExt, "symbols", 0xE0E0},         // the A button
 };
+// The Chinese faces, tried first for CJK when the interface is Chinese.
+constexpr int kChineseShared = 1, kChineseExtShared = 2;
 }
 
 void UiFont::LoadSharedFonts()
@@ -168,6 +209,12 @@ std::string UiFont::SharedFontSummary() const
     for (int i = 0; i < kFaces - kBuiltinFaces; i++)
     {
         const Face& face = Faces[kBuiltinFaces + i];
+        if (!kShared[i].Probe)
+        {
+            LogPrint("font: shared %s font %s\n", kShared[i].Name, face.Loaded ? "loaded" : "NOT loaded");
+            summary += std::string(summary.empty() ? "" : ", ") + kShared[i].Name + (face.Loaded ? " ok" : " no");
+            continue;
+        }
         const int glyph = face.Loaded ? stbtt_FindGlyphIndex(&face.Info, (int)kShared[i].Probe) : 0;
         LogPrint("font: shared %s font %s, glyph U+%04X %s (index %d)\n", kShared[i].Name,
                  face.Loaded ? "loaded" : "NOT loaded", kShared[i].Probe, glyph ? "readable" : "NOT readable", glyph);
@@ -188,6 +235,16 @@ void UiFont::Shutdown()
     if (SharedFonts)
         plExit();
     SharedFonts = false;
+}
+
+void UiFont::SetLanguage(Language language)
+{
+    CutLogged.clear(); // log the new language's cuts too
+    const bool chinese = language == Language::Chinese;
+    if (chinese == PreferChinese)
+        return;
+    PreferChinese = chinese;
+    FaceCache.clear(); // the glyphs stay: they are kept by face
 }
 
 void UiFont::SetScale(float scale)
@@ -223,8 +280,15 @@ int UiFont::FaceFor(u32 codepoint, FontWeight weight) const
         return it->second;
 
     int found = -1;
+    if (PreferChinese && IsCjk(codepoint))
+        for (int shared : {kChineseShared, kChineseExtShared})
+        {
+            const Face& face = Faces[kBuiltinFaces + shared];
+            if (found < 0 && face.Loaded && stbtt_FindGlyphIndex(&face.Info, (int)codepoint))
+                found = kBuiltinFaces + shared;
+        }
     const int preferred = (int)weight;
-    if (Faces[preferred].Loaded && stbtt_FindGlyphIndex(&Faces[preferred].Info, (int)codepoint))
+    if (found < 0 && Faces[preferred].Loaded && stbtt_FindGlyphIndex(&Faces[preferred].Info, (int)codepoint))
         found = preferred;
     for (int i = 0; i < kFaces && found < 0; i++)
         if (i != preferred && Faces[i].Loaded && stbtt_FindGlyphIndex(&Faces[i].Info, (int)codepoint))
@@ -326,44 +390,125 @@ float UiFont::Measure(const char* text, float size, FontWeight weight)
     return width / Scale;
 }
 
+float UiFont::ColumnAfter(std::initializer_list<const char*> labels, float size, float minimum, float gap)
+{
+    float column = minimum;
+    for (const char* label : labels)
+        column = std::max(column, Measure(label, size) + gap);
+    return column;
+}
+
 float UiFont::DrawWrapped(UiRender& ui, float x, float y, float width, const char* text, float size, u32 color,
                           FontWeight weight)
 {
-    // Greedy, word by word; a paragraph break leaves half a line free.
+    return Wrap(&ui, x, y, width, text, size, color, weight);
+}
+
+float UiFont::WrappedHeight(float width, const char* text, float size, FontWeight weight)
+{
+    return Wrap(nullptr, 0, 0, width, text, size, 0, weight);
+}
+
+float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text, float size, u32 color,
+                   FontWeight weight)
+{
+    // Greedy, piece by piece: a piece is a word, or a CJK character with the
+    // punctuation that must stay with it. A paragraph break leaves half a
+    // line free. Widths add up (no kerning), so each piece is measured once.
     const float lineH = LineHeight(size) * 1.15f;
-    std::string line;
-    for (const char* p = text; ; )
-    {
-        const char* end = p;
-        while (*end && *end != ' ' && *end != '\n')
-            end++;
-        const std::string word(p, end);
-        const std::string trial = line.empty() ? word : line + " " + word;
-        if (!line.empty() && Measure(trial.c_str(), size, weight) > width)
+    const float spaceW = Measure(" ", size, weight);
+    std::string line, piece;
+    float lineW = 0;
+    bool spaceBefore = false;   // the piece being built follows a space
+    bool lineHasPiece = false;
+
+    auto newLine = [&]() {
+        // The line fits; the slack keeps rounding from cutting it.
+        if (ui)
+            Draw(*ui, x, y, line.c_str(), size, color, weight, width + 0.5f);
+        y += lineH;
+        line.clear();
+        lineW = 0;
+        lineHasPiece = false;
+    };
+    // Puts the piece on the line, or on a new one; a piece wider than a
+    // whole line is broken where it must be.
+    auto flushPiece = [&]() {
+        if (piece.empty())
+            return;
+        const float pieceW = Measure(piece.c_str(), size, weight);
+        const float gap = lineHasPiece && spaceBefore ? spaceW : 0;
+        if (lineHasPiece && lineW + gap + pieceW > width)
+            newLine();
+        else if (lineHasPiece && spaceBefore)
         {
-            Draw(ui, x, y, line.c_str(), size, color, weight);
-            y += lineH;
-            line = word;
+            line += ' ';
+            lineW += spaceW;
+        }
+        if (lineW + pieceW > width)
+        {
+            for (const char* s = piece.c_str(); *s;)
+            {
+                const char* start = s;
+                NextCodepoint(s);
+                const std::string ch(start, s);
+                const float w = Measure(ch.c_str(), size, weight);
+                if (lineHasPiece && lineW + w > width)
+                    newLine();
+                line += ch;
+                lineW += w;
+                lineHasPiece = true;
+            }
         }
         else
         {
-            line = trial;
+            line += piece;
+            lineW += pieceW;
+            lineHasPiece = true;
         }
-        if (*end == ' ')
+        piece.clear();
+        spaceBefore = false;
+    };
+
+    bool breakAfter = false; // a break may follow the piece's last character
+    for (const char* s = text;;)
+    {
+        if (!*s || *s == '\n')
         {
-            p = end + 1;
+            flushPiece();
+            if (lineHasPiece)
+                newLine();
+            if (!*s)
+                break;
+            y += lineH * 0.5f; // a new paragraph
+            s++;
+            spaceBefore = breakAfter = false;
             continue;
         }
-        if (!line.empty())
+        if (*s == ' ')
         {
-            Draw(ui, x, y, line.c_str(), size, color, weight, width);
-            y += lineH;
-            line.clear();
+            flushPiece();
+            spaceBefore = lineHasPiece;
+            breakAfter = false;
+            s++;
+            continue;
         }
-        if (!*end)
-            break;
-        y += lineH * 0.5f; // a new paragraph
-        p = end + 1;
+        const char* start = s;
+        const u32 c = NextCodepoint(s);
+        const bool cjk = IsCjk(c);
+        // A break before this character: after a CJK character, or before
+        // one, unless punctuation holds the two together.
+        if (!piece.empty() && (breakAfter || cjk) && !NoLineStart(c))
+        {
+            const char* last = piece.c_str();
+            u32 prev = 0;
+            while (*last)
+                prev = NextCodepoint(last);
+            if (!NoLineEnd(prev))
+                flushPiece();
+        }
+        piece.append(start, s);
+        breakAfter = cjk && !NoLineEnd(c);
     }
     return y;
 }
@@ -379,6 +524,9 @@ float UiFont::Draw(UiRender& ui, float x, float y, const char* text, float size,
     float limit = 0;
     if (maxWidth > 0 && Measure(text, size, weight) > maxWidth)
     {
+        if (CutLogged.size() < 500 && CutLogged.insert(text).second)
+            LogPrint("ui: cut to %.0f of %.0f px (%s): \"%s\"\n", maxWidth, Measure(text, size, weight),
+                     LanguageName(UiLanguage()), text);
         const int ellipsisFace = std::max(0, FaceFor(kEllipsis, weight));
         limit = maxWidth * Scale - Advance(ellipsisFace, kEllipsis, px);
     }
