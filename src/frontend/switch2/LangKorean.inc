@@ -240,7 +240,7 @@ const Entry kKorean[] = {
     {"Its own", "이 게임만의 설정"},
     {"Start", "시작"},
     {"Open settings", "설정 열기"},
-    {"These settings apply to every game. To give one game settings of its own, select it in the list and press X.\nThey are kept in config.ini in the data folder.", "이 설정은 모든 게임에 적용됩니다. 한 게임에만 다른 설정을 주려면 목록에서 그 게임을 고르고 X를 누르세요.\n설정은 데이터 폴더의 config.ini에 저장됩니다."},
+    {"These settings apply to every game. To give one game settings of its own, select it in the list and press X.\nThey are kept in config.ini in the data folder.", "이 설정은 모든 게임에 적용됩니다. 한 게임에만 다른 설정을 적용하려면 목록에서 그 게임을 고르고 X를 누르세요.\n설정은 데이터 폴더의 config.ini에 저장됩니다."},
     {"Boot the DSi menu", "DSi 메뉴 부팅"},
     {"Boot the DS menu", "DS 메뉴 부팅"},
     {"Found", "있음"},
