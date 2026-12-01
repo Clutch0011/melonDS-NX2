@@ -617,8 +617,21 @@ void Compiler::Comp_Mul_Mla(bool S, bool mla, ARM64Reg rd, ARM64Reg rm, ARM64Reg
     }
     else
     {
-        CLS(W0, rs);
-        Comp_AddCycles_CI(mla ? 1 : 0, W0, ArithOption(W0, ST_LSR, 3));
+        // Match interpreter early-termination count: highest significant bit index / 8
+        if (Thumb)
+        {
+            CLZ(W0, rm);
+            MOVI2R(W1, 31);
+        }
+        else
+        {
+            CLS(W0, rs);
+            MOVI2R(W1, 30);
+        }
+        CMP(W0, W1);
+        CSEL(W0, W1, W0, CC_HI);
+        SUB(W0, W1, W0);
+        Comp_AddCycles_CI(mla ? 2 : 1, W0, ArithOption(W0, ST_LSR, 3));
     }
 
     if (mla)
@@ -651,10 +664,19 @@ void Compiler::A_Comp_Mul_Long()
     else
     {
         if (sign)
+        {
             CLS(W0, rs);
+            MOVI2R(W1, 30);
+        }
         else
+        {
             CLZ(W0, rs);
-        Comp_AddCycles_CI(0, W0, ArithOption(W0, ST_LSR, 3));
+            MOVI2R(W1, 31);
+        }
+        CMP(W0, W1);
+        CSEL(W0, W1, W0, CC_HI);
+        SUB(W0, W1, W0);
+        Comp_AddCycles_CI(2, W0, ArithOption(W0, ST_LSR, 3));
     }
 
     if (add)
