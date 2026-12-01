@@ -813,8 +813,7 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
                         FixupBranch skipNop = B();
                         SetJumpTarget(skipExecute);
 
-                        if (IrregularCycles)
-                            Comp_AddCycles_C(true);
+                        Comp_AddCycles_C(true);
 
                         Comp_BranchSpecialBehaviour(false);
 
@@ -875,10 +874,10 @@ void Compiler::Comp_AddCycles_C(bool forceNonConstant)
         NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 1 : 3]
         : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles);
 
-    if (forceNonConstant)
-        ConstantCycles += cycles;
-    else
+    if ((!Thumb && CurInstr.Cond() < 0xE) || forceNonConstant)
         ADD(RCycles, RCycles, cycles);
+    else
+        ConstantCycles += cycles;
 }
 
 void Compiler::Comp_AddCycles_CI(u32 numI)
