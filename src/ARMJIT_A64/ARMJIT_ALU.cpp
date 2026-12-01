@@ -875,7 +875,7 @@ void Compiler::T_Comp_ALU()
     
     if ((op >= 0x2 && op <= 0x4) || op == 0x7)
         Comp_AddCycles_CI(1);
-    else
+    else if (op != 0xD) // Comp_Mul_Mla already accounts for code cycles
         Comp_AddCycles_C();
 
     switch (op)
