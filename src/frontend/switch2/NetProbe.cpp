@@ -19,7 +19,12 @@
 #include "NetProbe.h"
 
 #include "Log.h"
+#include "Network.h"
 #include "Util.h"
+
+#include "LAN.h"
+#include "MPInterface.h"
+#include "Net.h"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -147,12 +152,11 @@ Spread SpreadOf(std::vector<u32> v, double scale)
 
 }
 
-bool NetProbe::Start(const std::string& host, bool socketsReady)
+bool NetProbe::Start(const std::string& host)
 {
     if (Running)
         return true;
     HostText = host;
-    SocketsReady = socketsReady;
     Quit = false;
     const int core = NextWorkerCore();
     const Result rc = threadCreate(&Worker, ThreadEntry, this, nullptr, kStackSize, kPriority, core);
@@ -239,27 +243,17 @@ void NetProbe::Run()
     if (!HostText.empty() && !ParseIp(HostText, Host))
         LogPrint("net: debug.net_probe_host \"%s\" is not an IPv4 address; looking by broadcast\n", HostText.c_str());
 
-    // 1. The socket service and nifm.
+    // 1. The socket service (socketInitializeDefault, Network.h) and nifm.
     const SocketInitConfig* config = socketGetDefaultInitConfig();
     LogPrint("net: socket config: tcp tx %u rx %u (max %u, %u), udp tx %u rx %u, sb_efficiency %u, %u bsd "
              "sessions, service type %d\n",
              config->tcp_tx_buf_size, config->tcp_rx_buf_size, config->tcp_tx_buf_max_size,
              config->tcp_rx_buf_max_size, config->udp_tx_buf_size, config->udp_rx_buf_size, config->sb_efficiency,
              config->num_bsd_sessions, (int)config->bsd_service_type);
-    bool ownSockets = false;
-    if (SocketsReady)
-        LogPrint("net: sockets already up (nxlink)\n");
-    else
+    if (R_FAILED(Network::AcquireSockets("the probe")))
     {
-        const u64 t = NowUS();
-        const Result rc = socketInitialize(config);
-        LogPrint("net: socketInitialize: rc 0x%x in %.1f ms\n", rc, (NowUS() - t) / 1000.0);
-        if (R_FAILED(rc))
-        {
-            LogPrint("net: probe stopped: no sockets\n");
-            return;
-        }
-        ownSockets = true;
+        LogPrint("net: probe stopped: no sockets\n");
+        return;
     }
 
     const Result rcNifm = nifmInitialize(NifmServiceType_User);
@@ -324,17 +318,23 @@ void NetProbe::Run()
                 Stream(fd, "60 Hz", kStreamCount, 16667);
             if (!Quit)
                 Stream(fd, "500 Hz", kStreamCount, 2000);
+            if (!Quit)
+                Scatter(fd);
             close(fd);
         }
     }
     else if (!Quit)
         LogPrint("net: no PC known: no round trips\n");
 
-    // 5. Switch to Switch.
+    // 5. Upstream's code: libslirp, LAN.
+    if (!Quit)
+        Upstream();
+
+    // 6. Switch to Switch.
     if (!Quit)
         Ldn();
 
-    // 6. Until the app closes.
+    // 7. Until the app closes.
     if (!Quit)
     {
         if (R_SUCCEEDED(rcNifm))
@@ -347,8 +347,7 @@ void NetProbe::Run()
         nifmRequestClose(&request);
     if (R_SUCCEEDED(rcNifm))
         nifmExit();
-    if (ownSockets)
-        socketExit();
+    Network::ReleaseSockets("the probe");
     LogPrint("net: probe stopped\n");
 }
 
@@ -503,6 +502,12 @@ void NetProbe::Broadcasts()
     else if (Host && pcSeen && pcSeen != Host)
         LogPrint("net: an answer came from %s, not from %s as configured\n", IpText(pcSeen).c_str(),
                  IpText(Host).c_str());
+    else if (Host && !targets[2].Echoed)
+    {
+        // tools/net-echo.ps1 is not running there: no round trips to wait out.
+        LogPrint("net: %s did not answer\n", IpText(Host).c_str());
+        Host = 0;
+    }
 }
 
 // One round trip in µs, or ~0 without an answer in time.
@@ -603,6 +608,145 @@ void NetProbe::Stream(int fd, const char* name, int count, u64 intervalUS)
              "/ max %.1f us\n",
              name, r.Count, count, count - (int)r.Count - sendErrors, sendErrors, lastErrno, seconds, r.Min, r.Median,
              r.P95, r.P99, r.Max, over5, over10, over25, s.Avg, s.Max);
+}
+
+// ENet sends and receives with sendmsg/recvmsg and several pieces (its
+// header, then each command): 100 pings that way, 20 ms apart.
+void NetProbe::Scatter(int fd)
+{
+    constexpr int kCount = 100;
+    sockaddr_in to = Address(Host, kPort);
+    std::vector<u32> rtt;
+    int sendErrors = 0, recvErrors = 0, mismatched = 0, sendErrno = 0, recvErrno = 0;
+    for (int i = 0; i < kCount && !Quit; i++)
+    {
+        Ping ping = {"NX2PING", (u32)(100000 + i), 3};
+        iovec out[2] = {{&ping, 8}, {reinterpret_cast<u8*>(&ping) + 8, sizeof(ping) - 8}};
+        msghdr msg = {};
+        msg.msg_name = &to;
+        msg.msg_namelen = sizeof(to);
+        msg.msg_iov = out;
+        msg.msg_iovlen = 2;
+        const u64 t = NowUS();
+        if (sendmsg(fd, &msg, 0) != (ssize_t)sizeof(ping))
+        {
+            sendErrors++;
+            sendErrno = errno;
+            continue;
+        }
+        bool done = false;
+        while (!done && !Quit && NowUS() - t < 500000)
+        {
+            pollfd p = {fd, POLLIN, 0};
+            if (poll(&p, 1, 50) <= 0)
+                continue;
+            for (;;)
+            {
+                Ping back = {};
+                iovec in[2] = {{&back, 8}, {reinterpret_cast<u8*>(&back) + 8, sizeof(back) - 8}};
+                sockaddr_in from;
+                msghdr rmsg = {};
+                rmsg.msg_name = &from;
+                rmsg.msg_namelen = sizeof(from);
+                rmsg.msg_iov = in;
+                rmsg.msg_iovlen = 2;
+                const ssize_t n = recvmsg(fd, &rmsg, 0);
+                if (n < 0)
+                {
+                    if (errno != EAGAIN && errno != EWOULDBLOCK)
+                    {
+                        recvErrors++;
+                        recvErrno = errno;
+                    }
+                    break;
+                }
+                if (n == (ssize_t)sizeof(back) && !memcmp(&back, &ping, sizeof(ping)) &&
+                    from.sin_addr.s_addr == Host)
+                {
+                    rtt.push_back((u32)(NowUS() - t));
+                    done = true;
+                }
+                else if (n == (ssize_t)sizeof(back) && back.Kind == 3)
+                    mismatched++;
+            }
+        }
+        if (!Wait(20000))
+            return;
+    }
+    const Spread r = SpreadOf(rtt, 1000);
+    LogPrint("net: sendmsg/recvmsg in 2 pieces (as ENet): %zu of %d back, send errors %d (errno %d), receive errors %d "
+             "(errno %d), %d late or mismatched; rtt median %.2f / max %.2f ms\n",
+             r.Count, kCount, sendErrors, sendErrno, recvErrors, recvErrno, mismatched, r.Median, r.Max);
+}
+
+void NetProbe::Upstream()
+{
+    if (Network::InternetOn() || Network::LanOn())
+    {
+        LogPrint("net: upstream code: skipped (wireless play is on)\n");
+        return;
+    }
+    if (GameRunning)
+        LogPrint("net: upstream code: waiting until no game runs\n");
+    while (GameRunning && !Quit)
+        Wait(100000);
+    if (Quit)
+        return;
+
+    // libslirp: made, polled as the core would (RecvCheck), freed.
+    u64 t = NowUS();
+    const bool slirp = Network::StartInternet();
+    const double startMS = (NowUS() - t) / 1000.0;
+    std::vector<u32> pollUS;
+    if (slirp)
+    {
+        u8 frame[2048];
+        for (int i = 0; i < 200; i++)
+        {
+            const u64 p = NowUS();
+            Network::DSNet().RecvPacket(frame, 0);
+            pollUS.push_back((u32)(NowUS() - p));
+        }
+        t = NowUS();
+        Network::StopInternet();
+    }
+    const Spread r = SpreadOf(pollUS, 1);
+    LogPrint("net: slirp: %s in %.1f ms; RecvPacket (RecvCheck: slirp's poll) avg %.1f / p99 %.1f / max %.1f us; "
+             "stopped in %.1f ms\n",
+             slirp ? "started" : "did not start", startMS, r.Avg, r.P99, r.Max, slirp ? (NowUS() - t) / 1000.0 : 0.0);
+
+    // LAN: ENet up, discovery for 5 s as a joining player would.
+    t = NowUS();
+    if (!Network::StartLan())
+    {
+        LogPrint("net: LAN: did not start\n");
+        return;
+    }
+    melonDS::LAN& lan = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get());
+    const bool discovery = lan.StartDiscovery();
+    LogPrint("net: LAN: started in %.1f ms, discovery %s\n", (NowUS() - t) / 1000.0,
+             discovery ? "listening on 7063" : "did not start");
+    if (discovery)
+    {
+        const u64 end = NowUS() + 5000000;
+        std::vector<u32> processUS;
+        while (!Quit && NowUS() < end)
+        {
+            const u64 p = NowUS();
+            lan.Process();
+            processUS.push_back((u32)(NowUS() - p));
+            Wait(16667);
+        }
+        const auto hosts = lan.GetDiscoveryList();
+        const Spread pr = SpreadOf(processUS, 1);
+        LogPrint("net: LAN: %zu host(s) heard in 5 s; Process() avg %.1f / max %.1f us\n", hosts.size(), pr.Avg,
+                 pr.Max);
+        for (const auto& [ip, host] : hosts)
+            LogPrint("net: LAN host %s: \"%s\", %u of %u players, status %u\n", IpText(htonl(ip)).c_str(),
+                     host.SessionName, host.NumPlayers, host.MaxPlayers, host.Status);
+        lan.EndDiscovery();
+    }
+    Network::StopLan();
 }
 
 void NetProbe::Ldn()

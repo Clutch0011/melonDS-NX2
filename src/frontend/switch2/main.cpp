@@ -45,6 +45,7 @@
 #include "Library.h"
 #include "Log.h"
 #include "NetProbe.h"
+#include "Network.h"
 #include "Perf.h"
 #include "Power.h"
 #include "RomInfo.h"
@@ -189,7 +190,7 @@ void OpenStdio()
 {
     MakeDirs(kDataDir);
 
-    if (__nxlink_host.s_addr != 0 && R_SUCCEEDED(socketInitializeDefault()))
+    if (__nxlink_host.s_addr != 0 && R_SUCCEEDED(Network::AcquireSockets("nxlink")))
     {
         nxlinkStdio();
         NxlinkActive = true;
@@ -207,7 +208,7 @@ void CloseStdio()
     fflush(stdout);
     fflush(stderr);
     if (NxlinkActive)
-        socketExit();
+        Network::ReleaseSockets("nxlink");
 }
 
 void LogSystemInfo()
@@ -781,7 +782,7 @@ int main(int argc, char* argv[])
     // only, on a thread of its own (NetProbe.h).
     NetProbe netProbe;
     if (config.Extra("debug.net_probe") == "1")
-        netProbe.Start(config.Extra("debug.net_probe_host"), NxlinkActive);
+        netProbe.Start(config.Extra("debug.net_probe_host"));
 
     LogPrint("startup: done, main loop\n");
     LogSetImmediate(false); // the writer thread from here on (see Log.h)
@@ -790,6 +791,7 @@ int main(int argc, char* argv[])
     {
         if (std::string note; netProbe.TakeNotice(note))
             library->SetMessage(note);
+        netProbe.SetGameRunning(inGame);
 
         power.Poll();
         if (power.TakeBatteryChange() && inGame)
@@ -1194,6 +1196,7 @@ int main(int argc, char* argv[])
     LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
     stopGame();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
+    Network::Shutdown();
     config.Save();
     Emulator::ShutdownJIT(); // the code memory outlives each console; hbloader reuses the process
     clock.Shutdown(); // back to the rates before, for the next program

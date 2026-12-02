@@ -452,7 +452,11 @@ static int get_dns_addr_resolv_conf(int af, void *pdns_addr, void *cached_addr,
         if (sscanf(buff, "nameserver%*[ \t]%256s", buff2) == 1) {
             char *c = strchr(buff2, '%');
             if (c) {
+#ifdef __SWITCH__
+                if_index = 0; /* no if_nametoindex on Horizon (no resolv.conf either) */
+#else
                 if_index = if_nametoindex(c + 1);
+#endif
                 *c = '\0';
             } else {
                 if_index = 0;

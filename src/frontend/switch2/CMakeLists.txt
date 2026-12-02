@@ -34,6 +34,7 @@ set(SOURCES_SWITCH2
     Canvas.cpp
     Log.cpp
     NetProbe.cpp
+    Network.cpp
     Perf.cpp
     SaveManager.cpp
     Util.cpp
@@ -77,10 +78,43 @@ if (ENABLE_OGLRENDERER)
     target_compile_definitions(core PUBLIC MELONDS_GL_HEADER=${MELONDS_GL_HEADER})
 endif()
 
+# Wireless (docs/SWITCH2-WIFI.md): upstream's src/net without Net_PCap (no
+# raw Ethernet on the Switch) and Netplay (not in the Qt menu either), with
+# ENet from third_party (devkitPro has no package; MIT, 1.3.18) and the
+# bundled libslirp. ENet's own warnings are not ours to fix.
+add_subdirectory(../../net/libslirp "${CMAKE_BINARY_DIR}/net/libslirp" EXCLUDE_FROM_ALL)
+target_include_directories(slirp SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat/slirp")
+add_library(enet STATIC
+    third_party/enet/callbacks.c
+    third_party/enet/compress.c
+    third_party/enet/host.c
+    third_party/enet/list.c
+    third_party/enet/packet.c
+    third_party/enet/peer.c
+    third_party/enet/protocol.c
+    third_party/enet/unix.c
+)
+target_include_directories(enet PUBLIC third_party/enet/include)
+# What ENet's own CMake would find on Horizon (libounce has them all); poll
+# rather than select.
+target_compile_definitions(enet PRIVATE HAS_POLL=1 HAS_FCNTL=1 HAS_INET_PTON=1 HAS_INET_NTOP=1
+    HAS_MSGHDR_FLAGS=1 HAS_SOCKLEN_T=1 HAS_GETADDRINFO=1 HAS_GETNAMEINFO=1)
+target_compile_options(enet PRIVATE -w)
+add_library(net-utils STATIC
+    ../../net/Net.cpp
+    ../../net/Net_Slirp.cpp
+    ../../net/PacketDispatcher.cpp
+    ../../net/LocalMP.cpp
+    ../../net/LAN.cpp
+    ../../net/MPInterface.cpp
+)
+target_include_directories(net-utils PUBLIC ../../net ../..)
+target_link_libraries(net-utils PUBLIC slirp enet)
+
 # OunceVK's libEGL (EGL + OpenGL through Zink) and libkaihen (the JIT's code
 # memory hooks for libounce's Jit API) must come before libounce, which the
 # toolchain appends as the standard library (-lnx).
-target_link_libraries(melonDS-NX2 PRIVATE core EGL)
+target_link_libraries(melonDS-NX2 PRIVATE core net-utils EGL)
 if (ENABLE_JIT)
     target_link_libraries(core PRIVATE kaihen)
     target_link_libraries(melonDS-NX2 PRIVATE kaihen)

@@ -127,6 +127,7 @@ turns on (see `NetProbe.h`).
 - [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) (SIL Open Font License), bundled in `res/switch2/fonts/`
 - [stb_truetype](https://github.com/nothings/stb) by Sean Barrett, for font rasterization
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
+- [ENet](http://enet.bespin.org) by Lee Salzman (MIT), for local multiplayer over the LAN (as in upstream melonDS)
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
 
@@ -159,3 +160,4 @@ option) any later version.
 - Images used in the Qt Input Config Dialog: see `src/frontend/qt_sdl/InputConfig/resources/LICENSE.md`
 - Noto Sans: SIL Open Font License, see `res/switch2/fonts/`
 - miniz: MIT License, see `src/frontend/switch2/third_party/miniz/LICENSE`
+- ENet: MIT License, see `src/frontend/switch2/third_party/enet/LICENSE`

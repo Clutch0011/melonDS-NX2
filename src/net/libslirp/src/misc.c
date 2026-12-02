@@ -134,7 +134,9 @@ err:
 
 static void fork_exec_child_setup(gpointer data)
 {
-#ifndef _WIN32
+    /* Horizon has no processes to spawn (the glib shim's g_spawn fails),
+       nor setsid and sigprocmask. */
+#if !defined(_WIN32) && !defined(__SWITCH__)
     setsid();
 
     /* Unblock all signals and leave our exec()-ee to block what it wants */
