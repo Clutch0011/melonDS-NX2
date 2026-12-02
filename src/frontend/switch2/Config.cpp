@@ -92,10 +92,14 @@ std::vector<SettingDef> MakeSettings()
                  true, 0, {"even", "top", "bottom", "auto", "top_only", "bottom_only"},
                  {"Even", "Emphasise top", "Emphasise bottom", "Auto", "Top only", "Bottom only"}});
     s.push_back({S::ScreenRotation, C::Display, T::Choice, "screen.rotation", "Rotation",
-                 "Turns the DS screens, for holding the Switch upright. The D-pad and A, B, X and Y turn "
-                 "with them, and touch follows. The menus stay as they are.",
+                 "Turns the DS screens, for holding the Switch upright. Touch follows, and with Turn buttons "
+                 "too (below) the D-pad and A, B, X and Y as well. The menus stay as they are.",
                  true, 0, {"0", "90", "180", "270"},
                  {"0\xC2\xB0", "90\xC2\xB0", "180\xC2\xB0", "270\xC2\xB0"}});
+    s.push_back({S::RotateButtons, C::Display, T::Toggle, "screen.rotate_buttons", "Turn buttons too",
+                 "Turns the D-pad and A, B, X and Y with the screens, so that up on the D-pad is up as you "
+                 "hold the Switch turned. When off, they work as with the Switch held normally.",
+                 true, 0});
     s.push_back({S::ScreenGap, C::Display, T::Choice, "screen.gap", "Screen gap",
                  "Space between the two screens, in pixels of the Switch's screen.",
                  true, 0, {"0", "1", "8", "16", "32", "64", "90", "128"},

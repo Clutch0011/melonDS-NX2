@@ -46,6 +46,7 @@ enum class SettingId
     ScreenLayout,
     ScreenSizing,
     ScreenRotation,
+    RotateButtons,
     ScreenGap,
     ScreenSwap,
     AspectTop,

@@ -129,9 +129,9 @@ BootOptions BootFrom(const SettingValues& v)
     return o;
 }
 
-// With the screens turned, the D-pad and A, B, X, Y turn with them, as in
-// the Switch 1 port: kSource[rotation][key] is the key whose button now
-// presses it. keys is active-low, in melonDS's order (bit 0 = A, 1 = B,
+// With the screens turned and Turn buttons too on, the D-pad and A, B, X, Y
+// turn with them, as in the Switch 1 port: kSource[rotation][key] is the key
+// whose button now presses it. keys is active-low, in melonDS's order (bit 0 = A, 1 = B,
 // 4 = Right, 5 = Left, 6 = Up, 7 = Down, 10 = X, 11 = Y).
 u32 RotateDSKeys(u32 keys, int rotation)
 {
@@ -379,7 +379,7 @@ int main(int argc, char* argv[])
 
     bool inGame = false;
     std::string currentGame; // its Config::GameKey; empty for the firmware
-    int rotation = 0;        // the running game's screen rotation (D-pad and buttons follow)
+    int buttonRotation = 0;  // how far the D-pad and buttons turn: the screens' rotation with Turn buttons too, else 0
     Controls controls;
     bool fastForward = false;     // this frame
     int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
@@ -520,7 +520,7 @@ int main(int argc, char* argv[])
             LogPrint("lang: %s\n", LanguageName(language));
         }
         video.SetDisplay(DisplayFrom(v));
-        rotation = get(SettingId::ScreenRotation);
+        buttonRotation = get(SettingId::RotateButtons) ? get(SettingId::ScreenRotation) : 0;
         controls.SetBindings(config.GetBinds(), get(SettingId::FastForwardMode) == kFastForwardToggle);
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
@@ -1037,7 +1037,7 @@ int main(int argc, char* argv[])
             showToast(T(fastForward ? "Fast-forward" : "Normal speed"));
         }
 
-        u32 keys = RotateDSKeys(ctl.DSKeys, rotation);
+        u32 keys = RotateDSKeys(ctl.DSKeys, buttonRotation);
 
         int touchX = 0, touchY = 0;
         bool touching = input.GetTouch(video.Width(), video.Height(), touchX, touchY) &&

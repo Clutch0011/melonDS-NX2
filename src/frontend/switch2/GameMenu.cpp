@@ -78,7 +78,7 @@ const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
 const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
 
 const SettingId kDisplayRows[] = {SettingId::ScreenLayout, SettingId::ScreenSizing, SettingId::ScreenRotation,
-                                  SettingId::ScreenSwap};
+                                  SettingId::RotateButtons, SettingId::ScreenSwap};
 constexpr int kDisplayCount = sizeof(kDisplayRows) / sizeof(kDisplayRows[0]);
 
 u32 WithAlpha(u32 color, u32 alpha)
