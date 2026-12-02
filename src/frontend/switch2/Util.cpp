@@ -18,6 +18,7 @@
 
 #include "Util.h"
 
+#include "Archive.h"
 #include "Lang.h"
 
 #include <atomic>
@@ -149,17 +150,31 @@ u64 TimeUS()
 
 std::string FileNameOf(const std::string& path)
 {
-    size_t slash = path.find_last_of('/');
-    return (slash == std::string::npos) ? path : path.substr(slash + 1);
+    // '|' only ever ends a zip's path (FAT names cannot hold it).
+    size_t cut = path.find_last_of("/|");
+    return (cut == std::string::npos) ? path : path.substr(cut + 1);
+}
+
+std::string FolderOfROM(const std::string& romPath)
+{
+    const std::string file = romPath.substr(0, romPath.find(Archive::kSeparator));
+    const size_t slash = file.find_last_of('/');
+    return slash == std::string::npos ? std::string() : file.substr(0, slash);
 }
 
 std::string PathForROM(const std::string& romPath, const char* extension)
 {
-    size_t slash = romPath.find_last_of('/');
-    size_t dot = romPath.find_last_of('.');
+    std::string base = romPath;
+    if (Archive::IsMember(romPath))
+    {
+        const std::string folder = FolderOfROM(romPath);
+        base = (folder.empty() ? "" : folder + "/") + FileNameOf(romPath);
+    }
+    size_t slash = base.find_last_of('/');
+    size_t dot = base.find_last_of('.');
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
-        return romPath + extension;
-    return romPath.substr(0, dot) + extension;
+        return base + extension;
+    return base.substr(0, dot) + extension;
 }
 
 std::string SavePathForROM(const std::string& romPath)

@@ -80,9 +80,15 @@ private:
 
     struct Item
     {
-        std::string Name; // file or folder name
+        std::string Name; // file or folder name (in a zip: the name there)
         std::string Path;
         bool IsDir = false;
+        // A .zip: with one DS ROM it is that game (Member is its path), with
+        // more it opens like a folder. ZipRoms: -2 not read yet, -1 not a
+        // zip that can be read.
+        bool IsZip = false;
+        int ZipRoms = -2;
+        std::string Member;
         u64 PlayedAt = 0;  // Recent: seconds since 1970 UTC
         bool HaveInfo = false;
         u32 InfoGen = ~0u;
@@ -120,6 +126,15 @@ private:
     // item's, which the new list replaces (that left Dir reading freed
     // memory, and B could then lead nowhere).
     bool OpenDir(std::string dir);
+    // Lists the DS ROMs in a zip as a folder (Dir is then the zip's path).
+    bool OpenZip(const std::string& zip);
+    // The new list of the Games page, for the folder or zip dir.
+    void SetGameItems(std::vector<Item> items, const std::string& dir);
+    // A at a zip: starts its one ROM, opens it, or says why not.
+    void ActivateZip(const Item& item, Action& action);
+    // A game to start (a ROM, or a zip with one), and the ROM's path.
+    static bool IsGame(const Item& item) { return !item.IsDir && (!item.IsZip || item.ZipRoms == 1); }
+    static const std::string& RomPathOf(const Item& item) { return item.IsZip ? item.Member : item.Path; }
     void LoadRecent();
     void SaveRecent();
     void BuildRecentItems();

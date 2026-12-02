@@ -31,6 +31,7 @@
 #include "Platform.h"
 #include "version.h"
 
+#include "Archive.h"
 #include "Audio.h"
 #include "Canvas.h"
 #include "Clock.h"
@@ -236,8 +237,9 @@ std::string StartDirectory()
         bool ok = fgets(line, sizeof(line), f) != nullptr;
         fclose(f);
         line[strcspn(line, "\r\n")] = '\0';
-        // A path on the card (an empty one passed DirExists).
-        if (ok && strstr(line, ":/") && DirExists(line))
+        // A path on the card (an empty one passed DirExists): a folder, or
+        // a zip whose ROMs the list showed.
+        if (ok && strstr(line, ":/") && (DirExists(line) || (Archive::IsZipName(line) && FileExists(line))))
             return line;
     }
 
@@ -557,13 +559,10 @@ int main(int argc, char* argv[])
             showToast(emu.RendererNote());
     };
 
-    // A box over the library for a frame before a game starts with the
-    // OpenGL renderer, whose setup (shaders, textures) takes a moment.
-    auto noteRendererStart = [&](const BootOptions& options)
+    // A box over the library for a frame while a game starts, with a bar
+    // when progress (0 to 1) is given.
+    auto presentStartBox = [&](const std::string& text, float progress)
     {
-        if (options.Renderer == RendererKind::Software)
-            return;
-        const std::string text = T("Starting the renderer");
         video.PresentUi(ui, [&](UiRender& r)
         {
             library->Render(r);
@@ -573,8 +572,23 @@ int main(int argc, char* argv[])
             const float w = 460, h = 90, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2 - 20;
             r.Rect(x, y, w, h, c.Panel, 20);
             const float tw = font.Measure(text.c_str(), 20, FontWeight::Medium);
-            font.Draw(r, x + (w - tw) / 2, y + 30, text.c_str(), 20, c.Ink, FontWeight::Medium);
+            const bool bar = progress >= 0;
+            font.Draw(r, x + (w - tw) / 2, y + (bar ? 20 : 30), text.c_str(), 20, c.Ink, FontWeight::Medium);
+            if (bar)
+            {
+                const float bx = x + 40, bw = w - 80, by = y + 60;
+                r.Rect(bx, by, bw, 8, c.Line, 4);
+                r.Rect(bx, by, std::max(8.f, bw * std::min(progress, 1.f)), 8, c.Accent, 4);
+            }
         });
+    };
+
+    // Before a game starts with the OpenGL renderer, whose setup (shaders,
+    // textures) takes a moment.
+    auto noteRendererStart = [&](const BootOptions& options)
+    {
+        if (options.Renderer != RendererKind::Software)
+            presentStartBox(T("Starting the renderer"), -1);
     };
 
     auto startGame = [&](const std::string& path)
@@ -583,8 +597,35 @@ int main(int argc, char* argv[])
         const std::string key = Config::GameKeyForROM(path);
         std::string err;
         const BootOptions options = BootFrom(config.Effective(key));
-        noteRendererStart(options);
-        if (!emu.LoadROM(path, audio.SampleRate(), options, err))
+        // A ROM in a zip is unzipped first: a box with its progress, at most
+        // every 150 ms, then the renderer's.
+        Emulator::LoadProgress progress;
+        u64 lastBoxUS = 0;
+        if (Archive::IsMember(path))
+            progress = [&](u64 done, u64 total)
+            {
+                const u64 now = TimeUS();
+                if (done < total && lastBoxUS && now - lastBoxUS < 150000)
+                    return;
+                lastBoxUS = now;
+                if (done >= total && options.Renderer != RendererKind::Software)
+                    noteRendererStart(options);
+                else
+                    presentStartBox(TF("Unzipping\xE2\x80\xA6 %d%%", total ? (int)(done * 100 / total) : 0),
+                                    total ? (float)done / total : 0.f);
+            };
+        else
+            noteRendererStart(options);
+        // Unzipping is all CPU work (inflating, the CRC): the CPU at its
+        // maximum meanwhile, then back to the rate before; applySettings
+        // then sets the game's. The CPU's maximum brings no slowdown on
+        // battery (SWITCH2.md Log 41).
+        const bool boost = Archive::IsMember(path) && clock.Cpu.Available() && !clock.Cpu.IsMax() &&
+                           clock.Cpu.SetMax(true);
+        const bool loaded = emu.LoadROM(path, audio.SampleRate(), options, err, progress);
+        if (boost)
+            clock.Cpu.SetMax(false);
+        if (!loaded)
         {
             LogPrint("error: %s\n", err.c_str());
             library->SetMessage(err);
@@ -717,9 +758,14 @@ int main(int argc, char* argv[])
     MenuWork menuWork = MenuWork::None;
     int menuWorkSlot = 0;
 
-    // A ROM given as the first argument (nxlink -a, forwarders) starts at once.
-    if (argc > 1 && argv[1] && FileExists(argv[1]))
-        startGame(argv[1]);
+    // A ROM given as the first argument (nxlink -a, forwarders) starts at
+    // once; also one in a zip ("pack.zip|Game.nds").
+    if (argc > 1 && argv[1])
+    {
+        std::string zip, inner;
+        if (FileExists(Archive::Split(argv[1], zip, inner) ? zip : argv[1]))
+            startGame(argv[1]);
+    }
 
     // Closing the software from the HOME menu then asks us to exit
     // (appletMainLoop returns false) instead of ending the process at once,

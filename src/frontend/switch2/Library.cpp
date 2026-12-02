@@ -31,6 +31,7 @@
 
 #include "version.h"
 
+#include "Archive.h"
 #include "Config.h"
 #include "Log.h"
 #include "Lang.h"
@@ -76,13 +77,11 @@ constexpr size_t kMaxRecent = 30;
 
 const char* kPageNames[] = {"Recent", "Games", "Boot firmware", "Settings", "About", "Exit"};
 
-bool IsROMName(const char* name)
+// A ROM's file still there (for a ROM in a zip, the zip).
+bool RomExists(const std::string& path)
 {
-    const char* dot = strrchr(name, '.');
-    if (!dot)
-        return false;
-    return !strcasecmp(dot, ".nds") || !strcasecmp(dot, ".dsi") ||
-           !strcasecmp(dot, ".srl") || !strcasecmp(dot, ".ids");
+    std::string zip, inner;
+    return FileExists(Archive::Split(path, zip, inner) ? zip : path);
 }
 
 std::string ParentOf(const std::string& dir)
@@ -164,7 +163,8 @@ Library::Library(RomInfoCache& roms, UiFont& font, Config& config, const std::st
     BuildRecentItems();
     // The card's root when the remembered folder cannot be opened, so that
     // the list never starts without a folder.
-    if (!OpenDir(startDir) && startDir != "sdmc:/")
+    if (!OpenDir(startDir) && !(Archive::IsZipName(startDir) && OpenDir(ParentOf(startDir))) &&
+        startDir != "sdmc:/")
         OpenDir("sdmc:/");
 }
 
@@ -185,6 +185,9 @@ void Library::ClearItems(std::vector<Item>& items)
 
 bool Library::OpenDir(std::string dir)
 {
+    if (Archive::IsZipName(dir) && FileExists(dir))
+        return OpenZip(dir);
+
     DIR* d = opendir(dir.c_str());
     if (!d)
     {
@@ -199,12 +202,14 @@ bool Library::OpenDir(std::string dir)
         if (e->d_name[0] == '.')
             continue;
         const bool isDir = e->d_type == DT_DIR;
-        if (!isDir && !IsROMName(e->d_name))
+        const bool isZip = !isDir && Archive::IsZipName(e->d_name);
+        if (!isDir && !isZip && !Archive::IsRomName(e->d_name))
             continue;
         Item item;
         item.Name = e->d_name;
         item.Path = JoinPath(dir, item.Name);
         item.IsDir = isDir;
+        item.IsZip = isZip;
         items.push_back(std::move(item));
     }
     closedir(d);
@@ -215,8 +220,36 @@ bool Library::OpenDir(std::string dir)
             return a.IsDir;
         return strcasecmp(a.Name.c_str(), b.Name.c_str()) < 0;
     });
+    SetGameItems(std::move(items), dir);
+    return true;
+}
 
-    // Going back up selects the folder we came from.
+bool Library::OpenZip(const std::string& zip)
+{
+    Archive::Zip z;
+    if (!z.Open(zip))
+    {
+        LogPrint("library: cannot open \"%s\" as a zip (%s)\n", zip.c_str(), Archive::ErrorName(z.LastError()));
+        Message = TF("%s cannot be read as a zip", FileNameOf(zip).c_str());
+        return false;
+    }
+    std::vector<Item> items;
+    for (const Archive::Member& m : z.Roms())
+    {
+        Item item;
+        item.Name = m.Name;
+        item.Path = Archive::Join(zip, m.Name);
+        items.push_back(std::move(item));
+    }
+    std::sort(items.begin(), items.end(),
+              [](const Item& a, const Item& b) { return strcasecmp(a.Name.c_str(), b.Name.c_str()) < 0; });
+    SetGameItems(std::move(items), zip);
+    return true;
+}
+
+void Library::SetGameItems(std::vector<Item> items, const std::string& dir)
+{
+    // Going back up selects the folder (or zip) we came from.
     const std::string previous = Dir;
     ClearItems(GameItems);
     GameItems = std::move(items);
@@ -224,25 +257,29 @@ bool Library::OpenDir(std::string dir)
     Selected[1] = 0;
     for (size_t i = 0; i < GameItems.size(); i++)
     {
-        if (GameItems[i].IsDir && GameItems[i].Path == previous)
+        if ((GameItems[i].IsDir || GameItems[i].IsZip) && GameItems[i].Path == previous)
         {
             Selected[1] = (int)i;
             break;
         }
     }
 
-    std::vector<std::string> roms;
+    std::vector<std::string> files;
+    size_t dirs = 0, zips = 0;
     for (const Item& item : GameItems)
+    {
+        dirs += item.IsDir;
+        zips += item.IsZip;
         if (!item.IsDir)
-            roms.push_back(item.Path);
-    Roms.Queue(roms);
-    LogPrint("library: \"%s\": %zu folders, %zu ROMs\n", dir.c_str(), GameItems.size() - roms.size(), roms.size());
+            files.push_back(item.Path);
+    }
+    Roms.Queue(files);
+    LogPrint("library: \"%s\": %zu folders, %zu ROMs, %zu zips\n", dir.c_str(), dirs, files.size() - zips, zips);
 
     Scroll[1] = ScrollTarget[1] = 0;
     if (CurrentPage == Page::Games)
         KeepSelectionVisible();
     Scroll[1] = ScrollTarget[1];
-    return true;
 }
 
 void Library::LoadRecent()
@@ -279,7 +316,7 @@ void Library::BuildRecentItems()
     ClearItems(RecentItems);
     for (const RecentEntry& r : Recent)
     {
-        if (!FileExists(r.Path))
+        if (!RomExists(r.Path))
             continue;
         Item item;
         item.Name = FileNameOf(r.Path);
@@ -354,10 +391,42 @@ void Library::Activate(Action& action)
     {
         OpenDir(item.Path);
     }
+    else if (item.IsZip)
+    {
+        ActivateZip(item, action);
+    }
     else
     {
         Launched = item.Path;
         action = Action::Launch;
+    }
+}
+
+void Library::ActivateZip(const Item& item, Action& action)
+{
+    // Read now rather than trust the list, which may not know it yet.
+    Archive::Zip zip;
+    std::vector<Archive::Member> roms;
+    if (zip.Open(item.Path))
+        roms = zip.Roms();
+    if (!zip.IsOpen())
+    {
+        LogPrint("library: cannot open \"%s\" as a zip (%s)\n", item.Path.c_str(), Archive::ErrorName(zip.LastError()));
+        Message = TF("%s cannot be read as a zip", item.Name.c_str());
+    }
+    else if (roms.empty())
+    {
+        Message = TF("There are no DS ROMs in %s", item.Name.c_str());
+    }
+    else if (roms.size() == 1)
+    {
+        Launched = Archive::Join(item.Path, roms[0].Name);
+        action = Action::Launch;
+    }
+    else
+    {
+        zip.Close();
+        OpenDir(item.Path);
     }
 }
 
@@ -415,13 +484,14 @@ void Library::ActivatePage(Action& action)
 void Library::OpenGameSettings(Action& action)
 {
     std::vector<Item>& items = ListItems();
-    if (!IsListPage() || items.empty() || items[Selected[ListIndex()]].IsDir)
+    if (!IsListPage() || items.empty() || !IsGame(items[Selected[ListIndex()]]) ||
+        RomPathOf(items[Selected[ListIndex()]]).empty())
     {
         action = Action::OpenSettings;
         return;
     }
     const Item& item = items[Selected[ListIndex()]];
-    SettingsKey = Config::GameKeyForROM(item.Path);
+    SettingsKey = Config::GameKeyForROM(RomPathOf(item));
     SettingsName = DisplayTitle(item);
     action = Action::OpenGameSettings;
 }
@@ -628,7 +698,26 @@ void Library::RefreshInfo(Item& item)
     if (item.HaveInfo && item.InfoGen == gen)
         return;
     RomInfo info;
-    if (!Roms.Get(item.Path, info))
+    if (item.IsZip)
+    {
+        // The zip's ROM count first; with one ROM, that ROM's details.
+        RomInfo zip;
+        if (!Roms.Get(item.Path, zip))
+            return;
+        item.ZipRoms = zip.ZipRoms;
+        if (zip.ZipRoms == 1)
+        {
+            item.Member = Archive::Join(item.Path, zip.ZipFirst);
+            if (!Roms.Get(item.Member, info))
+                return;
+        }
+        else
+        {
+            item.Member.clear();
+            info = zip;
+        }
+    }
+    else if (!Roms.Get(item.Path, info))
         return;
     item.InfoGen = gen;
     const bool iconChanged = !item.HaveInfo || memcmp(info.Icon, item.Info.Icon, sizeof(info.Icon)) != 0;
@@ -645,13 +734,15 @@ void Library::RefreshInfo(Item& item)
 void Library::UpdateSelectedFile()
 {
     std::vector<Item>& items = ListItems();
-    const std::string path = (IsListPage() && !items.empty()) ? items[Selected[ListIndex()]].Path : "";
+    const Item* item = (IsListPage() && !items.empty()) ? &items[Selected[ListIndex()]] : nullptr;
+    // A ROM's path, or the folder's: a zip's ROM may become known later.
+    const std::string path = !item ? "" : (IsGame(*item) ? RomPathOf(*item) : item->Path);
     if (path == SelectedFile)
         return;
     SelectedFile = path;
     SelectedHasSave = false;
     SelectedSaveSize = SelectedSaveTime = 0;
-    if (!path.empty() && !items[Selected[ListIndex()]].IsDir)
+    if (!path.empty() && IsGame(*item))
         SelectedHasSave = StatFile(SavePathForROM(path), SelectedSaveSize, SelectedSaveTime);
 }
 
@@ -902,11 +993,18 @@ void Library::DrawSidebar(UiRender& ui)
 void Library::DrawIcon(UiRender& ui, const Item& item, float x, float y, float size)
 {
     const Palette& c = Theme::Colors();
-    if (item.IsDir)
+    if (item.IsDir || (item.IsZip && item.ZipRoms != 1))
     {
         const float s = size / 64.f;
         ui.Rect(x + 6 * s, y + 12 * s, 24 * s, 10 * s, c.Folder, 3 * s);
         ui.Rect(x + 6 * s, y + 18 * s, 52 * s, 36 * s, c.Folder, 5 * s);
+        if (item.IsZip)
+        {
+            // A zipper down the folder.
+            for (int i = 0; i < 5; i++)
+                ui.Rect(x + (i % 2 ? 33 : 28) * s, y + (22 + i * 6) * s, 4 * s, 3 * s, c.Panel, s);
+            ui.Rect(x + 27 * s, y + 46 * s, 10 * s, 6 * s, c.Panel, 2 * s);
+        }
         return;
     }
     ui.Rect(x, y, size, size, c.IconTile, size * 0.16f);
@@ -940,10 +1038,15 @@ void Library::DrawList(UiRender& ui)
         count = TF("%zu played", items.size());
     else
     {
-        size_t dirs = 0;
+        // Zips with several ROMs count as folders, those that are not games
+        // (empty or unreadable) as neither.
+        size_t dirs = 0, games = 0;
         for (const Item& i : items)
-            dirs += i.IsDir;
-        count = TF("%zu games \xC2\xB7 %zu folders", items.size() - dirs, dirs);
+        {
+            dirs += i.IsDir || (i.IsZip && i.ZipRoms >= 2);
+            games += IsGame(i) || (i.IsZip && i.ZipRoms == -2);
+        }
+        count = TF("%zu games \xC2\xB7 %zu folders", games, dirs);
     }
     Font.Draw(ui, x, 30, count.c_str(), 16, c.Dim);
 
@@ -986,10 +1089,19 @@ void Library::DrawList(UiRender& ui)
         std::string sub;
         if (item.IsDir)
             sub = T("Folder");
+        else if (item.IsZip && item.ZipRoms == -2)
+            sub = T("Reading\xE2\x80\xA6");
+        else if (item.IsZip && item.ZipRoms == -1)
+            sub = T("Cannot read this zip");
+        else if (item.IsZip && item.ZipRoms == 0)
+            sub = T("No DS ROMs in this zip");
+        else if (item.IsZip && item.ZipRoms >= 2)
+            sub = TF("Zip \xC2\xB7 %d games", item.ZipRoms);
         else if (CurrentPage == Page::Recent)
             sub = TF("Played %s", FormatWhen(item.PlayedAt).c_str());
         else if (item.HaveInfo && item.Info.Valid)
-            sub = std::string(item.Info.GameCode) + " \xC2\xB7 " + FormatSize(item.Info.FileSize);
+            sub = std::string(item.Info.GameCode) + " \xC2\xB7 " + FormatSize(item.Info.FileSize) +
+                  (item.IsZip ? " \xC2\xB7 zip" : "");
         else if (item.HaveInfo)
             sub = T("Not a DS ROM");
         else
@@ -1048,11 +1160,16 @@ void Library::DrawDetail(UiRender& ui)
         Font.Draw(ui, x, y, rest.c_str(), 16, c.Dim, FontWeight::Regular, w);
         y += 26;
     }
-    Font.Draw(ui, x, y, item.Name.c_str(), 15, c.Dim, FontWeight::Regular, w);
+    // The file; for a ROM in a zip, "pack.zip › Game.nds".
+    const std::string& romPath = RomPathOf(item);
+    std::string file = item.Name, zipPath, inner;
+    if (IsGame(item) && Archive::Split(romPath, zipPath, inner))
+        file = FileNameOf(zipPath) + " \xE2\x80\xBA " + inner;
+    Font.Draw(ui, x, y, file.c_str(), 15, c.Dim, FontWeight::Regular, w);
     y += 46;
 
     const float column = Font.ColumnAfter(
-        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings")}, 16, 124);
+        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("Games")}, 16, 124);
     auto row = [&](const char* label, const std::string& value) {
         Font.Draw(ui, x, y, T(label), 16, c.Dim, FontWeight::Regular, column - 12);
         Font.Draw(ui, x + column, y, value.c_str(), 16, c.Ink, FontWeight::Regular, w - column);
@@ -1062,6 +1179,20 @@ void Library::DrawDetail(UiRender& ui)
     if (item.IsDir)
     {
         row("Type", T("Folder"));
+        DrawButton(ui, StartButton, x, 580, "A", "Open", c.Accent, c.AccentInk);
+        return;
+    }
+    if (item.IsZip && item.ZipRoms != 1)
+    {
+        if (item.ZipRoms == -2)
+            row("Type", T("Reading\xE2\x80\xA6"));
+        else
+        {
+            row("Type", T("Zip"));
+            row("Size", FormatSize(item.Info.FileSize));
+            if (item.ZipRoms >= 0)
+                row("Games", std::to_string(item.ZipRoms));
+        }
         DrawButton(ui, StartButton, x, 580, "A", "Open", c.Accent, c.AccentInk);
         return;
     }
@@ -1100,11 +1231,11 @@ void Library::DrawDetail(UiRender& ui)
     u64 played = item.PlayedAt;
     if (!played)
         for (const RecentEntry& r : Recent)
-            if (r.Path == item.Path)
+            if (r.Path == romPath)
                 played = r.PlayedAt;
     row("Last played", played ? FormatWhen(played) : T("Never"));
     if (item.HaveInfo && item.Info.Valid)
-        row("Settings", T(Cfg.HasGame(Config::GameKey(item.Info.GameCode, item.Path)) ? "Its own" : "All games"));
+        row("Settings", T(Cfg.HasGame(Config::GameKey(item.Info.GameCode, romPath)) ? "Its own" : "All games"));
 
     DrawButton(ui, StartButton, x, 580, "A", "Start", c.Accent, c.AccentInk);
     DrawButton(ui, SettingsButton, StartButton.X + StartButton.W + 12, 580, "X", "Settings", c.Chip, c.ChipInk);
@@ -1245,7 +1376,7 @@ void Library::DrawFooter(UiRender& ui)
     else if (IsListPage())
     {
         std::vector<Item>& items = ListItems();
-        const bool rom = !items.empty() && !items[Selected[ListIndex()]].IsDir;
+        const bool rom = !items.empty() && IsGame(items[Selected[ListIndex()]]);
         if (!items.empty())
             add("A", rom ? "Start" : "Open", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);

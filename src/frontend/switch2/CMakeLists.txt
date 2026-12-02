@@ -8,6 +8,7 @@
 
 set(SOURCES_SWITCH2
     main.cpp
+    Archive.cpp
     Platform.cpp
     Emulator.cpp
     Video.cpp
@@ -38,6 +39,7 @@ set(SOURCES_SWITCH2
 
     ../ScreenLayout.cpp
     ../glad/glad.c
+    third_party/miniz/miniz.c
 )
 
 add_executable(melonDS-NX2 ${SOURCES_SWITCH2})
@@ -49,6 +51,16 @@ target_include_directories(melonDS-NX2 PRIVATE
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/src/frontend"
 )
+
+# miniz (zip reading, Archive.cpp): no stdio (Archive reads the file itself),
+# no time, no writing, no zlib-style API, no CRC checks (Archive checks, and
+# times it). The same options for the header in Archive.cpp: they change its
+# structs. Its own warnings are not ours to fix.
+set(MINIZ_OPTIONS MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_DEFLATE_APIS MINIZ_NO_ZLIB_APIS
+    MINIZ_NO_ZLIB_COMPATIBLE_NAMES MINIZ_DISABLE_ZIP_READER_CRC32_CHECKS)
+set_source_files_properties(third_party/miniz/miniz.c PROPERTIES
+    COMPILE_DEFINITIONS "${MINIZ_OPTIONS}" COMPILE_OPTIONS "-w")
+set_source_files_properties(Archive.cpp PROPERTIES COMPILE_DEFINITIONS "${MINIZ_OPTIONS}")
 
 # glad.c includes <dlfcn.h>, which Horizon does not have. The header in
 # compat/ only satisfies the include; GL entry points come from

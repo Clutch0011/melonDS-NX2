@@ -26,6 +26,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "Archive.h"
 #include "Lang.h"
 #include "Log.h"
 #include "Util.h"
@@ -788,7 +789,13 @@ std::string Config::GameKeyForROM(const std::string& romPath)
 {
     char code[4] = {};
     bool ok = false;
-    if (FILE* f = fopen(romPath.c_str(), "rb"))
+    std::string zipPath, inner;
+    if (Archive::Split(romPath, zipPath, inner))
+    {
+        Archive::Zip zip;
+        ok = zip.Open(zipPath) && zip.ReadAt(inner, 0x0C, code, 4) == 4;
+    }
+    else if (FILE* f = fopen(romPath.c_str(), "rb"))
     {
         ok = fseek(f, 0x0C, SEEK_SET) == 0 && fread(code, 1, 4, f) == 4;
         fclose(f);

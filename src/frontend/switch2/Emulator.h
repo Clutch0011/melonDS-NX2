@@ -19,6 +19,7 @@
 #ifndef SWITCH2_EMULATOR_H
 #define SWITCH2_EMULATOR_H
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -157,8 +158,12 @@ public:
     ~Emulator();
 
     // Loads a DS ROM and starts it. On failure, returns false and sets err,
-    // and nothing is loaded.
-    bool LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err);
+    // and nothing is loaded. path may name a ROM in a zip (Archive.h);
+    // progress (when set) is then called while it is unzipped, with the
+    // zip's bytes read so far and in all.
+    using LoadProgress = std::function<void(u64 done, u64 total)>;
+    bool LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err,
+                 const LoadProgress& progress = {});
 
     // Starts the firmware's menu without a cartridge (needs the BIOS and
     // firmware files, see BiosStatus::CanBootFirmware).

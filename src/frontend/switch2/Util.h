@@ -49,11 +49,17 @@ bool MakeDirs(const std::string& path);
 u64 TimeUS();
 u64 TimeMS();
 
-// The file name part of a path.
+// The file name part of a path. For a ROM in a zip ("pack.zip|sub/Game.nds",
+// Archive.h), the ROM's own name ("Game.nds").
 std::string FileNameOf(const std::string& path);
 
+// The folder a ROM is in, without the last '/'. For a ROM in a zip, the
+// zip's folder.
+std::string FolderOfROM(const std::string& romPath);
+
 // A file next to a ROM, named as the ROM with another extension (".mch"
-// gives <ROM name>.mch), as the Qt frontend names them.
+// gives <ROM name>.mch), as the Qt frontend names them. For a ROM in a zip,
+// in the zip's folder, named as the ROM inside (also as the Qt frontend).
 std::string PathForROM(const std::string& romPath, const char* extension);
 
 // The save file of a ROM: <ROM name>.sav next to it.

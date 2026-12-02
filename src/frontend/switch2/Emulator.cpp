@@ -49,6 +49,7 @@
 #include "ARMJIT_Global.h"
 #endif
 
+#include "Archive.h"
 #include "Lang.h"
 #include "SaveManager.h"
 #include "Util.h"
@@ -672,16 +673,84 @@ RendererStats Emulator::TakeRendererStats()
     return RendererStats();
 }
 
-bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err)
+// A ROM in a zip, unzipped into memory (Archive.h). Logs how long it took.
+static bool ReadZippedROM(const std::string& path, std::unique_ptr<u8[]>& data, u32& length,
+                          const Emulator::LoadProgress& progress, std::string& err)
+{
+    std::string zipPath, inner;
+    Archive::Split(path, zipPath, inner);
+    const std::string zipName = FileNameOf(zipPath), romName = FileNameOf(path);
+
+    const u64 start = TimeUS();
+    Archive::Zip zip;
+    Archive::Member member;
+    u64 size = 0;
+    bool ok = zip.Open(zipPath) && zip.Find(inner, member);
+    const u64 openUS = TimeUS() - start;
+    ok = ok && zip.ReadAll(inner, data, size, kMaxROMSize, progress);
+    if (!ok)
+    {
+        const Archive::Error e = zip.LastError();
+        Log(LogLevel::Error, "rom: cannot unzip \"%s\" from %s: %s\n", inner.c_str(), zipPath.c_str(),
+            Archive::ErrorName(e));
+        switch (e)
+        {
+        case Archive::Error::NotZip: err = TF("%s cannot be read as a zip", zipName.c_str()); break;
+        case Archive::Error::NoMember: err = TF("%s is no longer in %s", romName.c_str(), zipName.c_str()); break;
+        case Archive::Error::Unsupported:
+            err = TF("%s in %s uses a compression that cannot be read here", romName.c_str(), zipName.c_str());
+            break;
+        case Archive::Error::TooLarge: err = TF("%s is too large for a DS ROM", romName.c_str()); break;
+        case Archive::Error::NoMemory: err = TF("Not enough memory to unzip %s", romName.c_str()); break;
+        case Archive::Error::Damaged: err = TF("%s in %s is damaged", romName.c_str(), zipName.c_str()); break;
+        default: err = TF("Could not read %s", zipName.c_str()); break;
+        }
+        return false;
+    }
+    length = (u32)size;
+    const double ms = (TimeUS() - start) / 1000.0;
+    Log(LogLevel::Info, "rom: unzipped \"%s\" from %s, %u bytes (%s, %llu packed) in %.0f ms, %.0f MB/s\n",
+        inner.c_str(), zipName.c_str(), length, member.Method == 0 ? "stored" : "deflate",
+        (unsigned long long)member.Packed, ms, ms > 0 ? length / ms / 1000.0 : 0.0);
+
+    // Where the time went: MB/s of the bytes each step handles (the zip's
+    // for reading, the ROM's for the rest).
+    const Archive::ReadStats& st = zip.LastReadStats();
+    auto rate = [](u64 bytes, u64 us) { return us ? bytes / (double)us : 0.0; };
+    Log(LogLevel::Info,
+        "rom: unzip time: read %.0f ms (%.0f MB/s, %llu reads, %llu seeks), inflate %.0f ms (%.0f MB/s), "
+        "crc %.0f ms (%.0f MB/s), progress box %.0f ms (%llu calls), alloc %.1f ms, open %.1f ms\n",
+        st.ReadUS / 1000.0, rate(st.ReadBytes, st.ReadUS), (unsigned long long)st.Reads,
+        (unsigned long long)st.Seeks, st.InflateUS / 1000.0, rate(length, st.InflateUS), st.CrcUS / 1000.0,
+        rate(length, st.CrcUS), st.ProgressUS / 1000.0, (unsigned long long)st.ProgressCalls,
+        st.AllocUS / 1000.0, openUS / 1000.0);
+    return true;
+}
+
+bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err,
+                       const LoadProgress& progress)
 {
     Unload();
 
     std::unique_ptr<u8[]> romData;
     u32 romLength = 0;
-    if (!ReadWholeFile(path, romData, romLength))
+    if (Archive::IsMember(path))
     {
-        err = TF("Could not read %s", FileNameOf(path).c_str());
-        return false;
+        if (!ReadZippedROM(path, romData, romLength, progress, err))
+            return false;
+    }
+    else
+    {
+        const u64 start = TimeUS();
+        if (!ReadWholeFile(path, romData, romLength))
+        {
+            err = TF("Could not read %s", FileNameOf(path).c_str());
+            return false;
+        }
+        // To set the unzip times against.
+        const double ms = (TimeUS() - start) / 1000.0;
+        Log(LogLevel::Info, "rom: read %s, %u bytes in %.0f ms, %.0f MB/s\n", FileNameOf(path).c_str(), romLength,
+            ms, ms > 0 ? romLength / ms / 1000.0 : 0.0);
     }
 
     std::string savePath = SavePathForROM(path);
@@ -1128,9 +1197,9 @@ bool Emulator::SaveCheats()
 std::vector<std::string> Emulator::CheatDatabasePaths(const std::string& romPath)
 {
     std::vector<std::string> paths = {DataPath("usrcheat.dat")};
-    const size_t slash = romPath.find_last_of('/');
-    if (slash != std::string::npos)
-        paths.push_back(romPath.substr(0, slash + 1) + "usrcheat.dat");
+    const std::string folder = FolderOfROM(romPath); // a zip's folder for a ROM in it
+    if (!folder.empty())
+        paths.push_back(folder + "/usrcheat.dat");
     paths.push_back("sdmc:/usrcheat.dat");
     return paths;
 }

@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <deque>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -42,18 +43,29 @@ struct RomInfo
     std::string Titles[Languages]; // UTF-8, lines split by '\n'; empty if the banner has none
     char GameCode[5] = {};
     bool DSi = false;      // DSi-enhanced or DSi-only
-    u64 FileSize = 0;
+    u64 FileSize = 0;      // the ROM's size (unzipped, for a ROM in a zip)
+    // A .zip file rather than a ROM: the DS ROMs in it.
+    bool IsZip = false;
+    int ZipRoms = 0;       // how many; -1 when it cannot be read as a zip
+    std::string ZipFirst;  // the first one's name in the zip
     u8 Icon[32 * 32 * 4] = {}; // RGBA, palette entry 0 transparent
 };
+
+namespace Archive { class Zip; }
 
 // ROM details for the list, read on a background thread so that opening a
 // folder never waits on the SD card, and kept in a cache file
 // (romcache.bin in the data folder) so that the next visit is immediate.
 // A cached entry is shown at once and checked against the file's size and
-// time in the background.
+// time in the background. Paths may be .zip files (the ROMs in them) and
+// ROMs in zips ("pack.zip|Game.nds", checked against the zip's size and
+// time); a zip with one ROM brings that ROM's details along.
 class RomInfoCache
 {
 public:
+    RomInfoCache();
+    ~RomInfoCache();
+
     void Start();
     // Joins the thread and writes the cache file if it changed.
     void Stop();
@@ -72,6 +84,7 @@ private:
     struct Entry
     {
         RomInfo Info;
+        u64 StatSize = 0;          // the file's size when read (the zip's, for a ROM in one)
         u64 MTime = 0;
         u8 RawIcon[512 + 32] = {}; // as in the banner, for the cache file
         bool Verified = false;     // checked against the file in this session
@@ -80,11 +93,16 @@ private:
     static void ThreadEntry(void* arg);
     void Run();
     void Process(const std::string& path);
+    // The worker's open zip, kept while it reads several ROMs of one zip;
+    // nullptr if it cannot be opened.
+    Archive::Zip* OpenZip(const std::string& path, u64 size, u64 mtime);
     void LoadFile();
     void SaveFile();
     void Enqueue(const std::string& path, bool front);
 
     ::Thread Worker = {};
+    std::unique_ptr<Archive::Zip> WorkerZip; // the worker's only
+    u64 WorkerZipSize = 0, WorkerZipTime = 0;
     bool Started = false;
     bool Quit = false;
 

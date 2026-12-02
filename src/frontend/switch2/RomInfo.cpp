@@ -19,12 +19,14 @@
 #include "RomInfo.h"
 
 #include <algorithm>
+#include <functional>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
 #include "NDS_Header.h"
 
+#include "Archive.h"
 #include "Log.h"
 #include "Util.h"
 
@@ -36,7 +38,7 @@ namespace
 
 constexpr int kThreadPriority = 0x3B; // with the save writer: behind everything that keeps time
 constexpr size_t kStackSize = 0x10000;
-constexpr char kMagic[8] = {'N', 'X', '2', 'R', 'O', 'M', 'C', '1'};
+constexpr char kMagic[8] = {'N', 'X', '2', 'R', 'O', 'M', 'C', '2'}; // 2: zips
 
 std::string CachePath()
 {
@@ -116,22 +118,18 @@ void DecodeIcon(const u8* tiles, const u16* palette, u8* rgba)
     }
 }
 
-bool ReadRom(const std::string& path, u64 size, RomInfo& info, u8* rawIcon)
+// A ROM's header and banner, read through read(offset, buffer, length),
+// which returns the count read: from a file, or from a ROM in a zip.
+using ReadFn = std::function<size_t(u64 offset, void* out, size_t len)>;
+
+bool ReadRom(const ReadFn& read, u64 size, RomInfo& info, u8* rawIcon)
 {
     info = RomInfo();
     info.FileSize = size;
 
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f)
-        return false;
-
     u8 header[0x200];
-    const bool haveHeader = fread(header, 1, sizeof(header), f) == sizeof(header);
-    if (!haveHeader)
-    {
-        fclose(f);
+    if (read(0, header, sizeof(header)) != sizeof(header))
         return false;
-    }
     info.Valid = true;
     memcpy(info.GameCode, header + 0x0C, 4);
     for (int i = 0; i < 4; i++)
@@ -141,11 +139,11 @@ bool ReadRom(const std::string& path, u64 size, RomInfo& info, u8* rawIcon)
 
     u32 bannerOffset = 0;
     memcpy(&bannerOffset, header + 0x68, 4);
-    if (bannerOffset >= 0x200 && bannerOffset + 0x840 <= size && fseek(f, bannerOffset, SEEK_SET) == 0)
+    if (bannerOffset >= 0x200 && bannerOffset + 0x840 <= size)
     {
         melonDS::NDSBanner banner;
         memset(&banner, 0, sizeof(banner));
-        const size_t got = fread(&banner, 1, sizeof(banner), f);
+        const size_t got = read(bannerOffset, &banner, sizeof(banner));
         if (got >= 0x840)
         {
             int titles = 6;
@@ -164,8 +162,35 @@ bool ReadRom(const std::string& path, u64 size, RomInfo& info, u8* rawIcon)
             info.HasIcon = true;
         }
     }
-    fclose(f);
     return true;
+}
+
+bool ReadRomFile(const std::string& path, u64 size, RomInfo& info, u8* rawIcon)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+    {
+        info = RomInfo();
+        info.FileSize = size;
+        return false;
+    }
+    const bool ok = ReadRom([&](u64 offset, void* out, size_t len) -> size_t {
+        return fseeko(f, (off_t)offset, SEEK_SET) == 0 ? fread(out, 1, len, f) : 0;
+    }, size, info, rawIcon);
+    fclose(f);
+    return ok;
+}
+
+bool ReadRomInZip(Archive::Zip& zip, const std::string& inner, RomInfo& info, u8* rawIcon)
+{
+    Archive::Member m;
+    if (!zip.Find(inner, m))
+    {
+        info = RomInfo();
+        return false;
+    }
+    return ReadRom([&](u64 offset, void* out, size_t len) { return zip.ReadAt(inner, offset, out, len); },
+                   m.Size, info, rawIcon);
 }
 
 bool FileStat(const std::string& path, u64& size, u64& mtime)
@@ -179,6 +204,10 @@ bool FileStat(const std::string& path, u64& size, u64& mtime)
 }
 
 }
+
+RomInfoCache::RomInfoCache() = default;
+
+RomInfoCache::~RomInfoCache() = default;
 
 void RomInfoCache::Start()
 {
@@ -234,7 +263,15 @@ void RomInfoCache::Run()
         mutexLock(&Lock);
         while (!Quit && Pending.empty())
         {
-            // Idle: a good moment to keep the cache file up to date.
+            // Idle: no zip stays open, and a good moment to keep the cache
+            // file up to date.
+            if (WorkerZip)
+            {
+                mutexUnlock(&Lock);
+                WorkerZip.reset();
+                mutexLock(&Lock);
+                continue;
+            }
             if (Dirty)
             {
                 mutexUnlock(&Lock);
@@ -258,14 +295,33 @@ void RomInfoCache::Run()
     }
 }
 
+Archive::Zip* RomInfoCache::OpenZip(const std::string& path, u64 size, u64 mtime)
+{
+    if (WorkerZip && WorkerZip->IsOpen() && WorkerZip->Path() == path && WorkerZipSize == size &&
+        WorkerZipTime == mtime)
+        return WorkerZip.get();
+    WorkerZip = std::make_unique<Archive::Zip>();
+    WorkerZipSize = size;
+    WorkerZipTime = mtime;
+    if (!WorkerZip->Open(path))
+    {
+        LogPrint("romlist: %s: %s\n", path.c_str(), Archive::ErrorName(WorkerZip->LastError()));
+        return nullptr;
+    }
+    return WorkerZip.get();
+}
+
 void RomInfoCache::Process(const std::string& path)
 {
+    std::string zipPath, inner;
+    const bool member = Archive::Split(path, zipPath, inner);
+    const bool zipFile = !member && Archive::IsZipName(path);
     u64 size = 0, mtime = 0;
-    const bool exists = FileStat(path, size, mtime);
+    const bool exists = FileStat(member ? zipPath : path, size, mtime);
 
     mutexLock(&Lock);
     auto it = Entries.find(path);
-    if (it != Entries.end() && exists && it->second.Info.FileSize == size && it->second.MTime == mtime)
+    if (it != Entries.end() && exists && it->second.StatSize == size && it->second.MTime == mtime)
     {
         it->second.Verified = true;
         mutexUnlock(&Lock);
@@ -274,13 +330,52 @@ void RomInfoCache::Process(const std::string& path)
     mutexUnlock(&Lock);
 
     Entry entry;
+    entry.StatSize = size;
     entry.MTime = mtime;
     entry.Verified = true;
-    if (exists)
-        ReadRom(path, size, entry.Info, entry.RawIcon);
+    // A zip with one ROM: that ROM's entry too, so that the list can show it
+    // as the game at once.
+    std::string singlePath;
+    Entry single;
+    if (exists && member)
+    {
+        if (Archive::Zip* zip = OpenZip(zipPath, size, mtime))
+            ReadRomInZip(*zip, inner, entry.Info, entry.RawIcon);
+    }
+    else if (exists && zipFile)
+    {
+        entry.Info.IsZip = true;
+        entry.Info.FileSize = size;
+        entry.Info.ZipRoms = -1;
+        if (Archive::Zip* zip = OpenZip(path, size, mtime))
+        {
+            const std::vector<Archive::Member> roms = zip->Roms();
+            entry.Info.ZipRoms = (int)roms.size();
+            if (!roms.empty())
+                entry.Info.ZipFirst = roms[0].Name;
+            if (roms.size() == 1)
+            {
+                singlePath = Archive::Join(path, roms[0].Name);
+                single.StatSize = size;
+                single.MTime = mtime;
+                single.Verified = true;
+                ReadRomInZip(*zip, roms[0].Name, single.Info, single.RawIcon);
+            }
+        }
+    }
+    else if (exists)
+    {
+        ReadRomFile(path, size, entry.Info, entry.RawIcon);
+    }
+    else
+    {
+        entry.Info.FileSize = size;
+    }
 
     mutexLock(&Lock);
     Entries[path] = entry;
+    if (!singlePath.empty())
+        Entries[singlePath] = single;
     Dirty = true;
     mutexUnlock(&Lock);
     Gen.fetch_add(1, std::memory_order_acq_rel);
@@ -341,9 +436,10 @@ void RomInfoCache::Queue(const std::vector<std::string>& paths)
     mutexUnlock(&Lock);
 }
 
-// romcache.bin: the magic, a record count, then per record the path, size,
-// time, flags, game code, the 8 titles and (with an icon) its raw tiles and
-// palette. Lengths are u16, numbers little-endian.
+// romcache.bin: the magic, a record count, then per record the path, the
+// file's size and time when read, the ROM's size, flags, game code, the 8
+// titles, (with an icon) its raw tiles and palette and (for a zip) its ROM
+// count and the first one's name. Lengths are u16, numbers little-endian.
 void RomInfoCache::LoadFile()
 {
     FILE* f = fopen(CachePath().c_str(), "rb");
@@ -364,7 +460,7 @@ void RomInfoCache::LoadFile()
     if (fread(magic, 1, 8, f) != 8 || memcmp(magic, kMagic, 8) != 0 || fread(&count, 4, 1, f) != 1)
     {
         fclose(f);
-        LogPrint("romlist: %s is not a ROM info cache; starting afresh\n", CachePath().c_str());
+        LogPrint("romlist: %s is not a ROM info cache of this version; starting afresh\n", CachePath().c_str());
         return;
     }
 
@@ -374,12 +470,14 @@ void RomInfoCache::LoadFile()
         std::string path;
         Entry e;
         u8 flags = 0;
-        if (!readString(path) || fread(&e.Info.FileSize, 8, 1, f) != 1 || fread(&e.MTime, 8, 1, f) != 1 ||
-            fread(&flags, 1, 1, f) != 1 || fread(e.Info.GameCode, 1, 4, f) != 4)
+        if (!readString(path) || fread(&e.StatSize, 8, 1, f) != 1 || fread(&e.MTime, 8, 1, f) != 1 ||
+            fread(&e.Info.FileSize, 8, 1, f) != 1 || fread(&flags, 1, 1, f) != 1 ||
+            fread(e.Info.GameCode, 1, 4, f) != 4)
             break;
         e.Info.Valid = flags & 1;
         e.Info.HasIcon = flags & 2;
         e.Info.DSi = flags & 4;
+        e.Info.IsZip = flags & 8;
         bool ok = true;
         for (int t = 0; t < RomInfo::Languages && ok; t++)
             ok = readString(e.Info.Titles[t]);
@@ -392,6 +490,12 @@ void RomInfoCache::LoadFile()
                 memcpy(palette, e.RawIcon + 512, 32);
                 DecodeIcon(e.RawIcon, palette, e.Info.Icon);
             }
+        }
+        if (ok && e.Info.IsZip)
+        {
+            s32 roms = 0;
+            ok = fread(&roms, 4, 1, f) == 1 && readString(e.Info.ZipFirst);
+            e.Info.ZipRoms = roms;
         }
         if (!ok)
             break;
@@ -439,15 +543,23 @@ void RomInfoCache::SaveFile()
     for (const auto& [p, e] : copy)
     {
         writeString(p);
-        fwrite(&e.Info.FileSize, 8, 1, f);
+        fwrite(&e.StatSize, 8, 1, f);
         fwrite(&e.MTime, 8, 1, f);
-        const u8 flags = (e.Info.Valid ? 1 : 0) | (e.Info.HasIcon ? 2 : 0) | (e.Info.DSi ? 4 : 0);
+        fwrite(&e.Info.FileSize, 8, 1, f);
+        const u8 flags = (e.Info.Valid ? 1 : 0) | (e.Info.HasIcon ? 2 : 0) | (e.Info.DSi ? 4 : 0) |
+                         (e.Info.IsZip ? 8 : 0);
         fwrite(&flags, 1, 1, f);
         fwrite(e.Info.GameCode, 1, 4, f);
         for (int t = 0; t < RomInfo::Languages; t++)
             writeString(e.Info.Titles[t]);
         if (e.Info.HasIcon)
             fwrite(e.RawIcon, 1, sizeof(e.RawIcon), f);
+        if (e.Info.IsZip)
+        {
+            const s32 roms = e.Info.ZipRoms;
+            fwrite(&roms, 4, 1, f);
+            writeString(e.Info.ZipFirst);
+        }
     }
     const bool ok = fflush(f) == 0;
     fclose(f);

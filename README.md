@@ -28,6 +28,8 @@ and play at full speed. DSi mode is experimental.
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About / Exit), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
+- **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
+  a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in
   `config.ini`
 - **In-game menu** (ZL + ZR): 8 save-state slots with thumbnails and undo, cheats (`.mch`, same format as the Qt
@@ -54,7 +56,8 @@ You need a Switch 2 that runs homebrew (kaiHEN).
    SD card root.
 
 Saves, save states and cheats are kept next to the ROM: `<ROM name>.sav`, `<ROM name>.ml1`–`.ml8` (with a `.thumb`
-picture each) and `<ROM name>.mch`. App data lives in `sdmc:/switch/melonDS-NX2/`:
+picture each) and `<ROM name>.mch`. For a ROM in a zip they go next to the zip, named after the ROM inside it (as on
+PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives in `sdmc:/switch/melonDS-NX2/`:
 
 | File | Purpose |
 |---|---|
@@ -121,6 +124,7 @@ with `-f FOLDER`, any file to `sdmc:/switch/FOLDER/`), `tools/switch2-fetch.sh` 
 - Icon `res/switch2/icon.jpg` from [melonDS-switch](https://github.com/eadmaster/melonDS-switch) (made by daedra000)
 - [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) (SIL Open Font License), bundled in `res/switch2/fonts/`
 - [stb_truetype](https://github.com/nothings/stb) by Sean Barrett, for font rasterization
+- [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
 
@@ -152,3 +156,4 @@ option) any later version.
 
 - Images used in the Qt Input Config Dialog: see `src/frontend/qt_sdl/InputConfig/resources/LICENSE.md`
 - Noto Sans: SIL Open Font License, see `res/switch2/fonts/`
+- miniz: MIT License, see `src/frontend/switch2/third_party/miniz/LICENSE`
