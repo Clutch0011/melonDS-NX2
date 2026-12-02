@@ -27,6 +27,7 @@
 #include <arpa/inet.h>
 #include <switch.h>
 
+#include "MPInterface.h"
 #include "NDS.h"
 #include "Platform.h"
 #include "version.h"
@@ -130,6 +131,27 @@ BootOptions BootFrom(const SettingValues& v)
     o.RenderScale = std::clamp(get(SettingId::RenderScale) + 1, 1, kMaxRenderScale);
     o.BetterPolygons = get(SettingId::BetterPolygons) != 0;
     return o;
+}
+
+// The Wi-Fi part of BootOptions, from [global] (ensured by EnsureWifiMac).
+BootOptions WithWifi(BootOptions o, const Config& config)
+{
+    Network::ParseMac(config.Extra("wifi.mac"), o.Mac);
+    o.MacOverride = config.Extra("wifi.mac_override") == "on";
+    return o;
+}
+
+// The built-in firmware's MAC address: made once per console and kept in
+// config.ini (wifi.mac), so that two consoles never share one.
+void EnsureWifiMac(Config& config)
+{
+    std::array<u8, 6> mac;
+    if (Network::ParseMac(config.Extra("wifi.mac"), mac))
+        return;
+    mac = Network::NewMac();
+    config.SetExtra("wifi.mac", Network::MacText(mac));
+    config.Save();
+    LogPrint("wifi: new MAC address %s for the built-in firmware (config wifi.mac)\n", Network::MacText(mac).c_str());
 }
 
 // With the screens turned and Turn buttons too on, the D-pad and A, B, X, Y
@@ -292,6 +314,7 @@ int main(int argc, char* argv[])
     // Before the video: the output resolution is chosen at startup.
     Config config;
     config.Load();
+    EnsureWifiMac(config);
     const bool output720 = config.Get(SettingId::OutputResolution) == kOutput720p;
 
     Video video;
@@ -598,7 +621,7 @@ int main(int argc, char* argv[])
         config.Save();
         const std::string key = Config::GameKeyForROM(path);
         std::string err;
-        const BootOptions options = BootFrom(config.Effective(key));
+        const BootOptions options = WithWifi(BootFrom(config.Effective(key)), config);
         // A ROM in a zip is unzipped first: a box with its progress, at most
         // every 150 ms, then the renderer's.
         Emulator::LoadProgress progress;
@@ -644,7 +667,7 @@ int main(int argc, char* argv[])
     {
         config.Save();
         std::string err;
-        const BootOptions options = BootFrom(config.Effective(""));
+        const BootOptions options = WithWifi(BootFrom(config.Effective("")), config);
         noteRendererStart(options);
         if (!emu.BootFirmware(audio.SampleRate(), options, err))
         {
@@ -789,9 +812,11 @@ int main(int argc, char* argv[])
 
     while (appletMainLoop())
     {
+        // Local multiplayer's network events, in the menus too (upstream's
+        // dummy interface when no session is on: nothing).
+        melonDS::MPInterface::Get().Process();
         if (std::string note; netProbe.TakeNotice(note))
             library->SetMessage(note);
-        netProbe.SetGameRunning(inGame);
 
         power.Poll();
         if (power.TakeBatteryChange() && inGame)

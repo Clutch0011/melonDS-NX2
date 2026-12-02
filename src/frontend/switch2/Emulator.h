@@ -19,6 +19,7 @@
 #ifndef SWITCH2_EMULATOR_H
 #define SWITCH2_EMULATOR_H
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -26,7 +27,7 @@
 #include <switch/types.h>
 #include "Platform.h"
 
-namespace melonDS { class NDS; class Savestate; class ARCodeFile; namespace NDSCart { class CartCommon; } }
+namespace melonDS { class NDS; class Savestate; class ARCodeFile; class Firmware; namespace NDSCart { class CartCommon; } }
 
 namespace Switch2
 {
@@ -67,6 +68,11 @@ struct BootOptions
     RendererKind Renderer = RendererKind::Software;
     int RenderScale = 1;         // OpenGL: 1 to 4 times the DS's resolution
     bool BetterPolygons = false; // OpenGL: improved polygon splitting
+    // Wi-Fi: the MAC address of the built-in firmware (config wifi.mac,
+    // made once per console), and of a dumped one too with MacOverride
+    // (config wifi.mac_override = on); otherwise a dump keeps its own.
+    std::array<u8, 6> Mac = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33};
+    bool MacOverride = false;
 };
 
 // Where the OpenGL renderer's time on the emulation thread went since the
@@ -272,6 +278,10 @@ public:
     bool StopRequested() const { return Stopped; }
 
     void OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength);
+    // The game wrote the firmware (Platform::WriteFirmware): kept as the
+    // Qt frontend keeps it, a dump whole in its file, the built-in
+    // firmware's Wi-Fi settings in wfcsettings.bin.
+    void OnFirmwareWrite(const melonDS::Firmware& firmware, u32 writeOffset, u32 writeLength);
     void OnStop(melonDS::Platform::StopReason reason);
     // The microphone's samples (Platform::Mic_ReadInput).
     int OnMicRead(s16* data, int maxLength);
@@ -311,6 +321,10 @@ private:
     std::string RendererMessage;
 
     std::unique_ptr<SaveManager> Save;
+    // Made at the first firmware write of a console (few games write).
+    std::unique_ptr<SaveManager> FirmwareSave;
+    std::string FirmwarePath; // where the console's firmware is kept
+    bool FirmwareGenerated = false;
 
     bool Stopped = false;
     std::string RomPath;

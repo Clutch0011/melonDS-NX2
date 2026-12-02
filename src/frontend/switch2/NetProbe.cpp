@@ -23,8 +23,7 @@
 #include "Util.h"
 
 #include "LAN.h"
-#include "MPInterface.h"
-#include "Net.h"
+#include "Net_Slirp.h"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -679,6 +678,8 @@ void NetProbe::Scatter(int fd)
              r.Count, kCount, sendErrors, sendErrno, recvErrors, recvErrno, mismatched, r.Median, r.Max);
 }
 
+// Upstream's code on objects of the probe's own (not the shared Net driver
+// and MP interface, which the main thread uses).
 void NetProbe::Upstream()
 {
     if (Network::InternetOn() || Network::LanOn())
@@ -686,44 +687,32 @@ void NetProbe::Upstream()
         LogPrint("net: upstream code: skipped (wireless play is on)\n");
         return;
     }
-    if (GameRunning)
-        LogPrint("net: upstream code: waiting until no game runs\n");
-    while (GameRunning && !Quit)
-        Wait(100000);
-    if (Quit)
-        return;
 
     // libslirp: made, polled as the core would (RecvCheck), freed.
     u64 t = NowUS();
-    const bool slirp = Network::StartInternet();
-    const double startMS = (NowUS() - t) / 1000.0;
     std::vector<u32> pollUS;
-    if (slirp)
+    double startMS = 0, stopMS = 0;
     {
-        u8 frame[2048];
+        auto slirp = std::make_unique<melonDS::Net_Slirp>([](const u8*, int) {});
+        startMS = (NowUS() - t) / 1000.0;
         for (int i = 0; i < 200; i++)
         {
             const u64 p = NowUS();
-            Network::DSNet().RecvPacket(frame, 0);
+            slirp->RecvCheck();
             pollUS.push_back((u32)(NowUS() - p));
         }
         t = NowUS();
-        Network::StopInternet();
     }
+    stopMS = (NowUS() - t) / 1000.0;
     const Spread r = SpreadOf(pollUS, 1);
-    LogPrint("net: slirp: %s in %.1f ms; RecvPacket (RecvCheck: slirp's poll) avg %.1f / p99 %.1f / max %.1f us; "
-             "stopped in %.1f ms\n",
-             slirp ? "started" : "did not start", startMS, r.Avg, r.P99, r.Max, slirp ? (NowUS() - t) / 1000.0 : 0.0);
+    LogPrint("net: slirp: started in %.1f ms; RecvCheck (slirp's poll) avg %.1f / p99 %.1f / max %.1f us; stopped in "
+             "%.1f ms\n",
+             startMS, r.Avg, r.P99, r.Max, stopMS);
 
     // LAN: ENet up, discovery for 5 s as a joining player would.
     t = NowUS();
-    if (!Network::StartLan())
-    {
-        LogPrint("net: LAN: did not start\n");
-        return;
-    }
-    melonDS::LAN& lan = static_cast<melonDS::LAN&>(melonDS::MPInterface::Get());
-    const bool discovery = lan.StartDiscovery();
+    auto lan = std::make_unique<melonDS::LAN>();
+    const bool discovery = lan->StartDiscovery();
     LogPrint("net: LAN: started in %.1f ms, discovery %s\n", (NowUS() - t) / 1000.0,
              discovery ? "listening on 7063" : "did not start");
     if (discovery)
@@ -733,20 +722,19 @@ void NetProbe::Upstream()
         while (!Quit && NowUS() < end)
         {
             const u64 p = NowUS();
-            lan.Process();
+            lan->Process();
             processUS.push_back((u32)(NowUS() - p));
             Wait(16667);
         }
-        const auto hosts = lan.GetDiscoveryList();
+        const auto hosts = lan->GetDiscoveryList();
         const Spread pr = SpreadOf(processUS, 1);
         LogPrint("net: LAN: %zu host(s) heard in 5 s; Process() avg %.1f / max %.1f us\n", hosts.size(), pr.Avg,
                  pr.Max);
         for (const auto& [ip, host] : hosts)
             LogPrint("net: LAN host %s: \"%s\", %u of %u players, status %u\n", IpText(htonl(ip)).c_str(),
                      host.SessionName, host.NumPlayers, host.MaxPlayers, host.Status);
-        lan.EndDiscovery();
+        lan->EndDiscovery();
     }
-    Network::StopLan();
 }
 
 void NetProbe::Ldn()

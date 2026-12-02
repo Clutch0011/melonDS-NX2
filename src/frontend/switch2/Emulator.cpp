@@ -269,6 +269,9 @@ static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, 
 static const char* kBios9 = "bios9.bin";
 static const char* kBios7 = "bios7.bin";
 static const char* kFirmware = "firmware.bin";
+// The built-in firmware's Wi-Fi settings (access points, WFC ID), as the Qt
+// frontend keeps them.
+static const char* kWifiSettings = "wfcsettings.bin";
 static const char* const kDSiBios9Names[] = {"bios9i.bin", "dsibios9.bin"};
 static const char* const kDSiBios7Names[] = {"bios7i.bin", "dsibios7.bin"};
 static const char* const kDSiFirmwareNames[] = {"dsfirmware.bin", "dsifirmware.bin"};
@@ -405,6 +408,50 @@ static bool LoadDSBios(NDSArgs& args, const BiosStatus& st)
     memcpy(args.ARM7BIOS->data(), bios7.get(), ARM7BIOSSize);
     args.Firmware = Firmware(firmware.get(), lenfw);
     return true;
+}
+
+// The Wi-Fi settings and the MAC address of the console's firmware. The
+// built-in (generated) firmware keeps only its access points between
+// sessions, in wfcsettings.bin; a dump keeps its own, written back whole
+// (OnFirmwareWrite). As the Qt frontend's generateFirmware/customizeFirmware.
+static void PrepareFirmware(Firmware& firmware, bool generated, const BootOptions& o)
+{
+    if (generated)
+    {
+        constexpr size_t kSize = 3 * (sizeof(Firmware::WifiAccessPoint) + sizeof(Firmware::ExtendedWifiAccessPoint));
+        if (FILE* f = fopen(DataPath(kWifiSettings).c_str(), "rb"))
+        {
+            const bool ok = fread(firmware.GetExtendedAccessPointPosition(), kSize, 1, f) == 1;
+            fclose(f);
+            if (ok)
+                Log(LogLevel::Info, "firmware: Wi-Fi settings from %s\n", kWifiSettings);
+            else
+            {
+                Log(LogLevel::Warn, "firmware: %s could not be read; the default Wi-Fi settings\n", kWifiSettings);
+                firmware.GetAccessPoints() = {Firmware::WifiAccessPoint(o.DSi ? 1 : 0), Firmware::WifiAccessPoint(),
+                                              Firmware::WifiAccessPoint()};
+                firmware.GetExtendedAccessPoints() = {Firmware::ExtendedWifiAccessPoint(),
+                                                      Firmware::ExtendedWifiAccessPoint(),
+                                                      Firmware::ExtendedWifiAccessPoint()};
+            }
+        }
+    }
+
+    auto& header = firmware.GetHeader();
+    const bool replace = generated || o.MacOverride;
+    if (replace)
+    {
+        MacAddress mac = o.Mac;
+        mac[0] &= 0xFC; // not a broadcast or multicast address
+        header.MacAddr = mac;
+        header.UpdateChecksum();
+    }
+    if (generated || replace)
+        firmware.UpdateChecksums();
+    const MacAddress& m = header.MacAddr;
+    Log(LogLevel::Info, "firmware: MAC %02X:%02X:%02X:%02X:%02X:%02X, %s\n", m[0], m[1], m[2], m[3], m[4], m[5],
+        generated ? "the built-in firmware's (config wifi.mac)"
+                  : (o.MacOverride ? "config wifi.mac over the dump's" : "the dump's own"));
 }
 
 static std::unique_ptr<DSiBIOSImage> LoadDSiBiosFile(const char* name)
@@ -554,6 +601,9 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
                                   st.DSiBios7File + ", " + st.DSiFirmwareFile + ")"
                             : std::string("FreeBIOS")) +
                (nand ? std::string(", NAND ") + st.DSiNandFile : std::string(", no NAND"));
+        PrepareFirmware(args.Firmware, !dsiExternal, options);
+        FirmwarePath = DataPath(dsiExternal ? st.DSiFirmwareFile : kWifiSettings);
+        FirmwareGenerated = !dsiExternal;
         DSiArgs dsiArgs {
             std::move(args),
             std::move(bios9i),
@@ -567,6 +617,9 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
     else
     {
         what = dsExternal ? "DS, BIOS and firmware from files" : "DS, FreeBIOS and a generated firmware";
+        PrepareFirmware(args.Firmware, !dsExternal, options);
+        FirmwarePath = DataPath(dsExternal ? kFirmware : kWifiSettings);
+        FirmwareGenerated = !dsExternal;
         NDS = std::make_unique<melonDS::NDS>(std::move(args), this);
     }
     Log(LogLevel::Info, "Console: %s, JIT %s, at %p\n", what.c_str(),
@@ -874,6 +927,8 @@ void Emulator::Unload()
     // After the console, so that nothing it reports while shutting down is
     // lost; SaveManager's destructor writes whatever is still pending.
     Save.reset();
+    FirmwareSave.reset();
+    FirmwarePath.clear();
 }
 
 u64 Emulator::TakeRender2DTicks()
@@ -912,12 +967,41 @@ void Emulator::CheckSaveFlush()
     // waiting while it writes the file) is "save" in the frame statistics.
     if (Save)
         Save->CheckFlush();
+    if (FirmwareSave)
+        FirmwareSave->CheckFlush();
 }
 
 void Emulator::OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength)
 {
     if (Save)
         Save->RequestFlush(data, length, writeOffset, writeLength);
+}
+
+void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 writeLength)
+{
+    if (FirmwarePath.empty())
+        return;
+    if (!FirmwareSave)
+    {
+        FirmwareSave = std::make_unique<SaveManager>(FirmwarePath);
+        Log(LogLevel::Info, "firmware: written by the game; kept in %s\n", FirmwarePath.c_str());
+    }
+
+    if (!FirmwareGenerated)
+    {
+        // A dump: all of it back to its file (as on PC).
+        FirmwareSave->RequestFlush(firmware.Buffer(), firmware.Length(), writeOffset, writeLength);
+        return;
+    }
+
+    // The built-in firmware: its access points only, when the write touches
+    // them (the extended ones come just before the others, see the Qt
+    // frontend's WriteFirmware).
+    const u32 eapStart = firmware.GetExtendedAccessPointOffset();
+    const u32 apEnd = firmware.GetWifiAccessPointOffset() + sizeof(firmware.GetAccessPoints());
+    if (eapStart <= writeOffset && writeOffset < apEnd)
+        FirmwareSave->RequestFlush(firmware.GetExtendedAccessPointPosition(), apEnd - eapStart,
+                                   writeOffset - eapStart, writeLength);
 }
 
 bool Emulator::QuickSave()

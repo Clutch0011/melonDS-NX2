@@ -40,14 +40,14 @@ namespace Switch2
 //  4. UDP round trips to the PC: single ones after idling, 1000 at 60 Hz,
 //     1000 at 500 Hz, then 100 sent and received in two pieces each with
 //     sendmsg and recvmsg, as ENet does,
-//  5. upstream's network code on the console (Network.h): libslirp starts,
+//  5. upstream's network code on the console: libslirp starts,
 //     is polled and stops; LAN (ENet) starts and lists the melonDS LAN
 //     hosts it hears in 5 s (a PC's melonDS hosting shows up here),
 //  6. the ldn service (Switch to Switch without a router): result codes,
 //  7. then a ping every second until the app closes, for what the HOME
 //     menu and sleep do to the sockets.
-// Step 5 sets the MP interface and the DS's network driver for a moment:
-// it is skipped while a game runs or wireless play is on.
+// Step 5 uses objects of its own, not the shared ones of Network.h; it is
+// skipped while wireless play is on (LAN discovery's port).
 // The PC runs tools/net-echo.ps1 (echoes UDP 7063 and broadcasts on it).
 // "debug.net_probe_host = a.b.c.d" names the PC; without it the PC is
 // found by broadcast.
@@ -62,8 +62,6 @@ public:
     // A note for the screen when the probe moves on (main thread only).
     bool TakeNotice(std::string& text);
 
-    // Whether a game runs (main thread): step 5 waits until none does.
-    void SetGameRunning(bool running) { GameRunning = running; }
 
 private:
     static void ThreadEntry(void* arg);
@@ -85,7 +83,6 @@ private:
     bool Running = false;
     std::atomic<bool> Quit {false};
     std::atomic<int> Notice {0};
-    std::atomic<bool> GameRunning {false};
 
     std::string HostText;
     u32 Host = 0;          // the PC (network order), 0 while unknown

@@ -19,6 +19,9 @@
 #ifndef SWITCH2_NETWORK_H
 #define SWITCH2_NETWORK_H
 
+#include <array>
+#include <string>
+
 #include <switch.h>
 
 namespace melonDS
@@ -59,6 +62,13 @@ bool LanOn();
 
 // At exit: everything above stopped.
 void Shutdown();
+
+// MAC addresses as "00:09:BF:12:34:56". NewMac makes one with Nintendo's
+// prefix 00:09:BF (the built-in firmware's) and three random bytes, so
+// that two consoles with the built-in firmware never share one.
+bool ParseMac(const std::string& text, std::array<u8, 6>& mac);
+std::string MacText(const std::array<u8, 6>& mac);
+std::array<u8, 6> NewMac();
 
 }
 

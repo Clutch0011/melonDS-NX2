@@ -32,7 +32,11 @@
 
 #include "Emulator.h"
 #include "Log.h"
+#include "Network.h"
 #include "Util.h"
+
+#include "MPInterface.h"
+#include "Net.h"
 
 namespace melonDS::Platform
 {
@@ -460,7 +464,8 @@ void WriteGBASave(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen
 
 void WriteFirmware(const Firmware& firmware, u32 writeoffset, u32 writelen, void* userdata)
 {
-    // The firmware's user settings are not kept between sessions yet.
+    if (userdata)
+        EmulatorFor(userdata)->OnFirmwareWrite(firmware, writeoffset, writelen);
 }
 
 void WriteDateTime(int year, int month, int day, int hour, int minute, int second, void* userdata)
@@ -471,21 +476,62 @@ void WriteDateTime(int year, int month, int day, int hour, int minute, int secon
 }
 
 // ---------------------------------------------------------------------------
-// Local multiplayer and network: not supported yet. A lone console sees no
-// other players and no packets.
+// Local multiplayer: the MP interface (Network.h), LAN during a session,
+// otherwise upstream's dummy (no other players). One DS: instance 0.
 
-void MP_Begin(void* userdata) {}
-void MP_End(void* userdata) {}
-int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata) { return len; }
-int MP_RecvPacket(u8* data, u64* timestamp, void* userdata) { return 0; }
-int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata) { return len; }
-int MP_SendReply(u8* data, int len, u64 timestamp, u16 aid, void* userdata) { return len; }
-int MP_SendAck(u8* data, int len, u64 timestamp, void* userdata) { return len; }
-int MP_RecvHostPacket(u8* data, u64* timestamp, void* userdata) { return 0; }
-u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata) { return 0; }
+void MP_Begin(void* userdata) { MPInterface::Get().Begin(0); }
+void MP_End(void* userdata) { MPInterface::Get().End(0); }
 
-int Net_SendPacket(u8* data, int len, void* userdata) { return len; }
-int Net_RecvPacket(u8* data, void* userdata) { return 0; }
+int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata)
+{
+    return MPInterface::Get().SendPacket(0, data, len, timestamp);
+}
+
+int MP_RecvPacket(u8* data, u64* timestamp, void* userdata)
+{
+    return MPInterface::Get().RecvPacket(0, data, timestamp);
+}
+
+int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata)
+{
+    return MPInterface::Get().SendCmd(0, data, len, timestamp);
+}
+
+int MP_SendReply(u8* data, int len, u64 timestamp, u16 aid, void* userdata)
+{
+    return MPInterface::Get().SendReply(0, data, len, timestamp, aid);
+}
+
+int MP_SendAck(u8* data, int len, u64 timestamp, void* userdata)
+{
+    return MPInterface::Get().SendAck(0, data, len, timestamp);
+}
+
+int MP_RecvHostPacket(u8* data, u64* timestamp, void* userdata)
+{
+    return MPInterface::Get().RecvHostPacket(0, data, timestamp);
+}
+
+u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata)
+{
+    return MPInterface::Get().RecvReplies(0, data, timestamp, aidmask);
+}
+
+// The DS's traffic through melonAP: to the internet through libslirp while
+// that is on, otherwise nowhere (the DS sees an access point without a
+// network, as before).
+
+int Net_SendPacket(u8* data, int len, void* userdata)
+{
+    if (Switch2::Network::InternetOn())
+        Switch2::Network::DSNet().SendPacket(data, len, 0);
+    return len;
+}
+
+int Net_RecvPacket(u8* data, void* userdata)
+{
+    return Switch2::Network::InternetOn() ? Switch2::Network::DSNet().RecvPacket(data, 0) : 0;
+}
 
 // ---------------------------------------------------------------------------
 // Camera, microphone, AAC (DSi), add-ons: not supported yet.

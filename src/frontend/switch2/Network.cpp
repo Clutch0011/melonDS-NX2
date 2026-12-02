@@ -25,6 +25,7 @@
 #include "Net_Slirp.h"
 
 #include <memory>
+#include <stdio.h>
 
 namespace Switch2
 {
@@ -145,6 +146,31 @@ void Shutdown()
 {
     StopLan();
     StopInternet();
+}
+
+bool ParseMac(const std::string& text, std::array<u8, 6>& mac)
+{
+    unsigned b[6];
+    char end;
+    if (sscanf(text.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x%c", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &end) != 6)
+        return false;
+    for (int i = 0; i < 6; i++)
+        mac[i] = (u8)b[i];
+    return true;
+}
+
+std::string MacText(const std::array<u8, 6>& mac)
+{
+    char s[18];
+    snprintf(s, sizeof(s), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    return s;
+}
+
+std::array<u8, 6> NewMac()
+{
+    std::array<u8, 6> mac = {0x00, 0x09, 0xBF, 0, 0, 0};
+    randomGet(&mac[3], 3);
+    return mac;
 }
 
 }

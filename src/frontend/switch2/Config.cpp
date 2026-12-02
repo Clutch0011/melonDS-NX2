@@ -652,6 +652,22 @@ std::string Config::Extra(const std::string& key) const
     return "";
 }
 
+void Config::SetExtra(const std::string& key, const std::string& value)
+{
+    for (auto& [k, v] : GlobalSection.Extra)
+        if (k == key)
+        {
+            if (v != value)
+            {
+                v = value;
+                Changed = true;
+            }
+            return;
+        }
+    GlobalSection.Extra.push_back({key, value});
+    Changed = true;
+}
+
 bool Config::Save()
 {
     if (!Changed)
