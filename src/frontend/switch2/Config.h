@@ -232,6 +232,10 @@ public:
     void SetBind(Bind id, u64 buttons);
     void ResetBind(Bind id) { SetBind(id, Binding(id).Default); }
 
+    // A line of [global] that is no setting (kept as it was, such as the
+    // debug.* switches written by hand), or "" when there is none.
+    std::string Extra(const std::string& key) const;
+
     // The section name of a game: "game:" and its game code when that is
     // four letters or digits, otherwise "file:" and the ROM's file name
     // (homebrew often has "####" or nothing).

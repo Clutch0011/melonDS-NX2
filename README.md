@@ -114,6 +114,8 @@ The desktop (Qt) frontend is still in the tree and builds as in upstream; see [B
 
 Development helpers for a device connected over MTP from WSL: `tools/switch2-push.sh` uploads the built `.nro` (or,
 with `-f FOLDER`, any file to `sdmc:/switch/FOLDER/`), `tools/switch2-fetch.sh` fetches logs and the config.
+`tools/net-echo.ps1` (run in Windows) is the PC side of the network probe that `debug.net_probe = 1` in `config.ini`
+turns on (see `NetProbe.h`).
 
 ## Credits
 

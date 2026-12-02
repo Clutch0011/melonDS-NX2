@@ -44,6 +44,7 @@
 #include "Lang.h"
 #include "Library.h"
 #include "Log.h"
+#include "NetProbe.h"
 #include "Perf.h"
 #include "Power.h"
 #include "RomInfo.h"
@@ -775,11 +776,21 @@ int main(int argc, char* argv[])
     bool quitFromMenu = false;
     AppletHookCookie appletHookCookie;
     appletHook(&appletHookCookie, LogAppletHook, nullptr);
+
+    // Phase 0 of the wireless plan, by hand in config.ini: measurements
+    // only, on a thread of its own (NetProbe.h).
+    NetProbe netProbe;
+    if (config.Extra("debug.net_probe") == "1")
+        netProbe.Start(config.Extra("debug.net_probe_host"), NxlinkActive);
+
     LogPrint("startup: done, main loop\n");
     LogSetImmediate(false); // the writer thread from here on (see Log.h)
 
     while (appletMainLoop())
     {
+        if (std::string note; netProbe.TakeNotice(note))
+            library->SetMessage(note);
+
         power.Poll();
         if (power.TakeBatteryChange() && inGame)
             applySettings(); // the GPU clock follows the charger
@@ -1182,6 +1193,7 @@ int main(int argc, char* argv[])
 
     LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
     stopGame();
+    netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
     config.Save();
     Emulator::ShutdownJIT(); // the code memory outlives each console; hbloader reuses the process
     clock.Shutdown(); // back to the rates before, for the next program

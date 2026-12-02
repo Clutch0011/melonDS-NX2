@@ -644,6 +644,14 @@ void Config::WriteSection(FILE* f, const Section& section, bool all) const
         fprintf(f, "%s = %s\n", key.c_str(), value.c_str());
 }
 
+std::string Config::Extra(const std::string& key) const
+{
+    for (const auto& [k, value] : GlobalSection.Extra)
+        if (k == key)
+            return value;
+    return "";
+}
+
 bool Config::Save()
 {
     if (!Changed)

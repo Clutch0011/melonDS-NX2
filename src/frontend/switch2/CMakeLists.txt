@@ -33,6 +33,7 @@ set(SOURCES_SWITCH2
     Power.cpp
     Canvas.cpp
     Log.cpp
+    NetProbe.cpp
     Perf.cpp
     SaveManager.cpp
     Util.cpp
