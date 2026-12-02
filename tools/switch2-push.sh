@@ -4,9 +4,11 @@
 # Runs from WSL through Windows PowerShell (Shell.Application), like
 # tools/switch2-fetch.sh.
 #
-#   tools/switch2-push.sh [FILE]
+#   tools/switch2-push.sh [-f FOLDER] [FILE]
 #
-# FILE defaults to build/switch2/melonDS-NX2.nro.
+# FILE defaults to build/switch2/melonDS-NX2.nro; FOLDER (under
+# sdmc:/switch/, and already there) to melonDS-NX2. The waits grow with
+# the file's size, for ROMs and zips.
 #
 # Shell copies to an MTP device run in the background of the calling
 # process (they stop when it exits) and give no sign when they finish, and
@@ -17,6 +19,11 @@
 
 set -eu
 
+folder="melonDS-NX2"
+if [ "${1:-}" = "-f" ]; then
+    folder="$2"
+    shift 2
+fi
 src="${1:-build/switch2/melonDS-NX2.nro}"
 [ -f "$src" ] || { echo "no $src" >&2; exit 1; }
 name=$(basename "$src")
@@ -31,7 +38,7 @@ mkdir -p "$up"
 cp "$src" "$up/$name"
 
 cat > "$script" <<'EOF'
-param([string]$Name)
+param([string]$Name, [string]$Folder)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $up = Join-Path $env:TEMP 'melonDS-NX2-mtp-up'
 $old = Join-Path $env:TEMP 'melonDS-NX2-mtp-old'
@@ -47,7 +54,7 @@ function DeviceFolder {
         $card = $f.Items() | Where-Object { $_.Name -in 'microSD card', 'SD Card' } | Select-Object -First 1
         if (-not $card) { continue }
         $f = $card.GetFolder
-        foreach ($p in 'switch', 'melonDS-NX2') {
+        foreach ($p in 'switch', $Folder) {
             $i = $f.Items() | Where-Object { $_.Name -eq $p }
             if (-not $i) { $f = $null; break }
             $f = $i.GetFolder
@@ -67,9 +74,11 @@ function WaitFor([scriptblock]$cond, [int]$seconds) {
 }
 
 $f = DeviceFolder
-if (-not $f) { 'error: no "Nintendo Switch\microSD card\switch\melonDS-NX2" (or "Nintendo Switch 2\SD Card\...") in This PC (connect the console over MTP)'; exit 1 }
+if (-not $f) { "error: no ""Nintendo Switch\microSD card\switch\$Folder"" (or ""Nintendo Switch 2\SD Card\..."") in This PC (connect the console over MTP)"; exit 1 }
 $local = Join-Path $up $Name
 $size = (Get-Item $local).Length
+# Seconds to wait for a copy of n bytes: 120, or more at under 2 MB/s.
+function Limit([int64]$n) { [Math]::Max(120, [int]($n / 2MB)) }
 $hash = (Get-FileHash $local -Algorithm MD5).Hash
 $t0 = Get-Date
 
@@ -79,14 +88,14 @@ $prev = DeviceItem
 if ($prev) {
     $prevSize = [int64]$prev.ExtendedProperty('System.Size')
     $sh.NameSpace($old).MoveHere($prev, $quiet)
-    $moved = WaitFor { -not (DeviceItem) -and (Test-Path (Join-Path $old $Name)) -and (Get-Item (Join-Path $old $Name)).Length -eq $prevSize } 120
+    $moved = WaitFor { -not (DeviceItem) -and (Test-Path (Join-Path $old $Name)) -and (Get-Item (Join-Path $old $Name)).Length -eq $prevSize } (Limit $prevSize)
     if (-not $moved) { 'error: could not move the old file off the console (is Windows showing a dialog?)'; exit 1 }
 }
 
 # 2. The new file goes up.
 (DeviceFolder).CopyHere($sh.NameSpace($up).ParseName($Name), $quiet)
-if (-not (WaitFor { $i = DeviceItem; $i -and [int64]$i.ExtendedProperty('System.Size') -eq $size } 120)) {
-    'error: the file did not appear on the console in 120 s (is Windows showing a dialog?)'
+if (-not (WaitFor { $i = DeviceItem; $i -and [int64]$i.ExtendedProperty('System.Size') -eq $size } (Limit $size))) {
+    "error: the file did not appear on the console in $(Limit $size) s (is Windows showing a dialog?)"
     if ($prev) { "the old file is kept in $old" }
     exit 1
 }
@@ -98,7 +107,7 @@ for ($try = 1; $try -le 10; $try++) {
     Start-Sleep -Seconds 1
     Remove-Item -Force -ErrorAction SilentlyContinue $out
     $sh.NameSpace($back).CopyHere((DeviceItem), $quiet)
-    if ((WaitFor { (Test-Path $out) -and (Get-Item $out).Length -eq $size } 120) -and
+    if ((WaitFor { (Test-Path $out) -and (Get-Item $out).Length -eq $size } (Limit $size)) -and
         (Get-FileHash $out -Algorithm MD5).Hash -eq $hash) {
         "verified`t$Name`t$size bytes`tmd5 $($hash.Substring(0, 12).ToLower())`t{0:N1} s" -f ((Get-Date) - $t0).TotalSeconds
         exit 0
@@ -109,4 +118,4 @@ if ($prev) { "the old file is kept in $old" }
 exit 1
 EOF
 
-(cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$script")" -Name "$name") | tr -d '\r' | tee /dev/stderr | grep -q '^verified'
+(cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$script")" -Name "$name" -Folder "$folder") | tr -d '\r' | tee /dev/stderr | grep -q '^verified'

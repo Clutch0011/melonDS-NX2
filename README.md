@@ -109,8 +109,8 @@ tested on the console.
 
 The desktop (Qt) frontend is still in the tree and builds as in upstream; see [BUILD.md](BUILD.md).
 
-Development helpers for a device connected over MTP from WSL: `tools/switch2-push.sh` uploads the built `.nro`,
-`tools/switch2-fetch.sh` fetches logs and the config.
+Development helpers for a device connected over MTP from WSL: `tools/switch2-push.sh` uploads the built `.nro` (or,
+with `-f FOLDER`, any file to `sdmc:/switch/FOLDER/`), `tools/switch2-fetch.sh` fetches logs and the config.
 
 ## Credits
 
