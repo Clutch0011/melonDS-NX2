@@ -73,6 +73,20 @@ constexpr u64 kLeft = HidNpadButton_Left | HidNpadButton_StickLLeft;
 constexpr u64 kRight = HidNpadButton_Right | HidNpadButton_StickLRight;
 
 constexpr int kCategories = (int)SettingCategory::Count;
+
+// The cards of the category list, above the footer: closer together when
+// the usual size does not fit (a game's settings add "use all-game
+// settings" to the seven categories).
+struct CardLayout
+{
+    float H, Step;
+};
+CardLayout Cards(int count)
+{
+    if (kCardsTop + (count - 1) * kCardStep + kCardH <= kFooterY - 8)
+        return {kCardH, kCardStep};
+    return {62, 68};
+}
 constexpr u64 kCaptureTimeoutMS = 10000;
 
 const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
@@ -599,9 +613,10 @@ void SettingsScreen::Tap(float x, float y, Action& action)
 
     if (Shown == Level::Home)
     {
-        const int index = (int)floorf((y - kCardsTop) / kCardStep);
+        const CardLayout cards = Cards(CategoryCount());
+        const int index = (int)floorf((y - kCardsTop) / cards.Step);
         if (x < kCardX || x >= kCardX + kCardW || index < 0 || index >= CategoryCount() ||
-            y - kCardsTop - index * kCardStep >= kCardH)
+            y - kCardsTop - index * cards.Step >= cards.H)
             return;
         Category = index;
         if (index < kCategories)
@@ -868,22 +883,23 @@ void SettingsScreen::DrawHeader(UiRender& ui)
 void SettingsScreen::DrawHome(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
+    const CardLayout cards = Cards(CategoryCount());
     for (int i = 0; i < CategoryCount(); i++)
     {
-        const float y = kCardsTop + i * kCardStep;
+        const float y = kCardsTop + i * cards.Step;
         const bool focused = i == Category;
         const bool clear = i >= kCategories; // "use all-game settings"
         if (clear)
-            ui.Rect(kCardX + 12, y - (kCardStep - kCardH) / 2 - 1, kCardW - 24, 1, c.Line);
+            ui.Rect(kCardX + 12, y - (cards.Step - cards.H) / 2 - 1, kCardW - 24, 1, c.Line);
 
         if (focused)
         {
-            ui.Rect(kCardX, y, kCardW, kCardH, c.Selection, 14);
-            ui.Outline(kCardX - 3, y - 3, kCardW + 6, kCardH + 6, c.Accent, 17, 3);
+            ui.Rect(kCardX, y, kCardW, cards.H, c.Selection, 14);
+            ui.Outline(kCardX - 3, y - 3, kCardW + 6, cards.H + 6, c.Accent, 17, 3);
         }
         else
         {
-            ui.Rect(kCardX, y, kCardW, kCardH, c.Panel, 14);
+            ui.Rect(kCardX, y, kCardW, cards.H, c.Panel, 14);
         }
 
         const char* name = clear ? T("Use all-game settings") : CategoryName((SettingCategory)i);
@@ -894,7 +910,7 @@ void SettingsScreen::DrawHome(UiRender& ui)
             ink = Cfg.HasGame(GameKeyName) ? c.Warn : c.Faint;
         // An accent bar marks the focused card.
         if (focused)
-            ui.Rect(kCardX + 12, y + 14, 4, kCardH - 28, c.Accent, 2);
+            ui.Rect(kCardX + 12, y + 14, 4, cards.H - 28, c.Accent, 2);
         Font.Draw(ui, kCardX + 30, y + 10, name, 20, ink, FontWeight::Medium, kCardW - 30 - 60);
         Font.Draw(ui, kCardX + 30, y + 38, help, 15, clear ? c.Faint : c.Dim, FontWeight::Regular, kCardW - 30 - 60);
         if (!clear)

@@ -552,6 +552,19 @@ int main(int argc, char* argv[])
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
         emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
+        // The internet through melonAP during a game only: on outside one,
+        // the sockets would stay up for nothing.
+        const bool wantInternet = inGame && get(SettingId::Internet) != 0;
+        if (wantInternet != Network::InternetOn())
+        {
+            bool connected = true;
+            if (!wantInternet)
+                Network::StopInternet();
+            else if (!Network::StartInternet(&connected))
+                showToast(T("The internet connection did not start"));
+            else if (!connected)
+                showToast(T("The Switch is not connected to the internet"));
+        }
         perf.DrawOverlay(overlay);
         overlayChanged = true;
     };
@@ -560,10 +573,10 @@ int main(int argc, char* argv[])
     auto beginSession = [&](const std::string& name)
     {
         inGame = true;
+        toastUntilMS = 0; // before applySettings, whose messages are for this game
         applySettings();
         controls.Reset();
         fastForward = false;
-        toastUntilMS = 0;
         audio.Attach(emu.GetNDS());
         audio.ResetRate();
         audio.TakeStats(); // count from the first frame
@@ -815,6 +828,8 @@ int main(int argc, char* argv[])
         // Local multiplayer's network events, in the menus too (upstream's
         // dummy interface when no session is on: nothing).
         melonDS::MPInterface::Get().Process();
+        // The internet's log line, once a second while it is on.
+        Network::Tick();
         if (std::string note; netProbe.TakeNotice(note))
             library->SetMessage(note);
 

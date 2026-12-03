@@ -523,14 +523,24 @@ u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata)
 
 int Net_SendPacket(u8* data, int len, void* userdata)
 {
-    if (Switch2::Network::InternetOn())
-        Switch2::Network::DSNet().SendPacket(data, len, 0);
+    if (!Switch2::Network::InternetOn())
+        return len;
+    const u64 start = Switch2::TimeUS();
+    Switch2::Network::DSNet().SendPacket(data, len, 0);
+    Switch2::Network::NoteInternetSend(data, len, Switch2::TimeUS() - start);
     return len;
 }
 
+// melonAP asks every 512 us of emulated time while the DS is connected to
+// it (and again after each frame): each ask polls libslirp's sockets.
 int Net_RecvPacket(u8* data, void* userdata)
 {
-    return Switch2::Network::InternetOn() ? Switch2::Network::DSNet().RecvPacket(data, 0) : 0;
+    if (!Switch2::Network::InternetOn())
+        return 0;
+    const u64 start = Switch2::TimeUS();
+    const int got = Switch2::Network::DSNet().RecvPacket(data, 0);
+    Switch2::Network::NoteInternetRecv(data, got, Switch2::TimeUS() - start);
+    return got;
 }
 
 // ---------------------------------------------------------------------------

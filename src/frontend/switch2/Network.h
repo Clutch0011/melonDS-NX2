@@ -50,9 +50,22 @@ void ReleaseSockets(const char* who);
 melonDS::Net& DSNet();
 
 // The internet through libslirp (the DS sees melonAP). Takes the sockets.
-bool StartInternet();
+// Settings > Wireless > Internet connection, during a game. connected (if
+// given) tells whether the Switch itself is connected to a network (nifm);
+// the internet starts either way.
+bool StartInternet(bool* connected = nullptr);
 void StopInternet();
 bool InternetOn();
+
+// The DS's frames through melonAP while the internet is on (Platform's
+// Net_* calls, main thread), with the time each call took; Recv with len 0
+// is a check that found nothing. Counted for a log line a second; DHCP,
+// DNS, new TCP connections and resets are described in the log.
+void NoteInternetSend(const u8* frame, int len, u64 us);
+void NoteInternetRecv(const u8* frame, int len, u64 us);
+
+// The main loop, each time: the internet's log line once a second.
+void Tick();
 
 // Local multiplayer over the LAN (upstream's LAN, ENet): the MP interface
 // the core's MP_* calls go to. Takes the sockets. Off: the dummy interface.

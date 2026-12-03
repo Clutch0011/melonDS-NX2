@@ -73,10 +73,12 @@ enum class SettingId
     Language,
     FileNames,
     ConfirmActions,
+    // Wireless
+    Internet,
     Count,
 };
 
-enum class SettingCategory { Emulation, Display, Audio, Input, Performance, Interface, Count };
+enum class SettingCategory { Emulation, Display, Audio, Input, Performance, Interface, Wireless, Count };
 const char* CategoryName(SettingCategory category);
 const char* CategoryHelp(SettingCategory category);
 

@@ -398,4 +398,10 @@ const Entry kSpanish[] = {
     {"This is not a state file", "No es un archivo de estado"},
     {"The state file could not be read", "No se pudo leer el archivo de estado"},
     {"This state does not fit this game or this version", "Este estado no corresponde a este juego o a esta versión"},
+    {"Internet connection", "Conexión a Internet"},
+    {"Lets games go online through the access point melonAP, for the servers that replace Nintendo Wi-Fi Connection. In the game's Nintendo WFC settings, search for an access point, choose melonAP, and set the DNS to that of your server. Needs the Switch to be connected to the internet. When off, melonAP has no network behind it.", "Permite que los juegos se conecten en línea a través del punto de acceso melonAP, para los servidores que sustituyen a la Conexión Wi-Fi de Nintendo. En los ajustes de Nintendo WFC del juego, busca un punto de acceso, elige melonAP y pon el DNS de tu servidor. La Switch debe estar conectada a Internet. Desactivada, melonAP no tiene ninguna red detrás."},
+    {"Wireless", "Inalámbrico"},
+    {"Internet connection for Nintendo WFC servers", "Conexión a Internet para servidores de Nintendo WFC"},
+    {"The internet connection did not start", "No se pudo iniciar la conexión a Internet"},
+    {"The Switch is not connected to the internet", "La Switch no está conectada a Internet"},
 };
