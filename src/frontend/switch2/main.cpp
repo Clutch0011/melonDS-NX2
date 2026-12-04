@@ -208,6 +208,16 @@ bool NxlinkActive = false;
 // With nxlink, stdout and stderr go to the host. Otherwise stray printf
 // output (rare messages of the core) goes to stdout.log and Mesa's messages
 // to stderr.log; the frontend log itself is melonDS.log (see Log.h).
+//
+// stdout is fully buffered: the core prints on the emulation thread, and
+// some of its prints can be long (DSi_NWifi dumps up to 64 KB of an unknown
+// HTC command, 16 bytes a line). Line buffering wrote each line to the card
+// at about 2.8 ms, which once held the thread for 30 s, past the 15 s the
+// system gives for closing from HOME. The buffer is written when full and
+// at exit (CloseStdio); a crash can lose its last part. stderr (Mesa, rare)
+// stays line-buffered so that a crash keeps it.
+constexpr size_t kStdoutBuffer = 64 * 1024;
+
 void OpenStdio()
 {
     MakeDirs(kDataDir);
@@ -220,7 +230,7 @@ void OpenStdio()
     }
 
     if (freopen(DataPath("stdout.log").c_str(), "w", stdout))
-        setvbuf(stdout, nullptr, _IOLBF, 0);
+        setvbuf(stdout, nullptr, _IOFBF, kStdoutBuffer);
     if (freopen(DataPath("stderr.log").c_str(), "w", stderr))
         setvbuf(stderr, nullptr, _IOLBF, 0);
 }
