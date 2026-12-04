@@ -48,36 +48,36 @@ std::atomic<int> Level {2};
 std::atomic<u32> Requests {0}; // Move() calls so far
 
 // Audio thread only.
-std::vector<float> Click; // at ClickRate, peak 1
-double ClickRate = 0;
+std::vector<float> Sound; // at SoundRate, peak 1
+double SoundRate = 0;
 u32 SeenRequests = 0;
-size_t Pos = 0;   // in Click; Click.size() when none is playing
+size_t Pos = 0;   // in Sound; Sound.size() when none is playing
 float Gain = 0;   // of the click that is playing
 
 // The sample at the output rate, by linear interpolation.
-void MakeClick(double rate)
+void MakeSound(double rate)
 {
     constexpr int count = sizeof(kMenuClick) / sizeof(kMenuClick[0]);
     const double step = (double)kMenuClickRate / rate;
     const size_t n = (size_t)((count - 1) / step) + 1;
-    Click.resize(n);
+    Sound.resize(n);
     float peak = 0;
     for (size_t i = 0; i < n; i++)
     {
         const double at = i * step;
         const int j = std::min((int)at, count - 2);
         const double f = at - j;
-        Click[i] = (float)(kMenuClick[j] + (kMenuClick[j + 1] - kMenuClick[j]) * f);
-        peak = std::max(peak, fabsf(Click[i]));
+        Sound[i] = (float)(kMenuClick[j] + (kMenuClick[j + 1] - kMenuClick[j]) * f);
+        peak = std::max(peak, fabsf(Sound[i]));
     }
     const size_t fade = std::min(n, (size_t)(rate * kFadeOut));
     for (size_t i = 0; i < n; i++)
     {
-        Click[i] /= peak;
+        Sound[i] /= peak;
         if (i >= n - fade)
-            Click[i] *= (float)(n - i) / (fade + 1);
+            Sound[i] *= (float)(n - i) / (fade + 1);
     }
-    ClickRate = rate;
+    SoundRate = rate;
     Pos = n;
 }
 
@@ -88,7 +88,7 @@ void SetLevel(int level)
     Level.store(std::clamp(level, 0, kLevels - 1), std::memory_order_relaxed);
 }
 
-void Move()
+void Click()
 {
     if (Level.load(std::memory_order_relaxed) > 0)
         Requests.fetch_add(1, std::memory_order_release);
@@ -96,8 +96,8 @@ void Move()
 
 void Mix(s16* stereo, int frames, double rate)
 {
-    if (rate != ClickRate)
-        MakeClick(rate);
+    if (rate != SoundRate)
+        MakeSound(rate);
     const u32 requests = Requests.load(std::memory_order_acquire);
     if (requests != SeenRequests)
     {
@@ -105,9 +105,9 @@ void Mix(s16* stereo, int frames, double rate)
         Pos = 0;
         Gain = kGains[Level.load(std::memory_order_relaxed)] * 32767.0f;
     }
-    for (int i = 0; i < frames && Pos < Click.size(); i++, Pos++)
+    for (int i = 0; i < frames && Pos < Sound.size(); i++, Pos++)
     {
-        const int add = (int)lrintf(Click[Pos] * Gain);
+        const int add = (int)lrintf(Sound[Pos] * Gain);
         for (int c = 0; c < 2; c++)
         {
             s16& s = stereo[i * 2 + c];

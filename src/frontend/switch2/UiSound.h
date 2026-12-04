@@ -25,7 +25,7 @@ namespace Switch2
 {
 
 // The menus' sounds: a short click each time the cursor moves to another item
-// (the library, the settings, the in-game menu). The audio thread mixes it
+// or a button does something (the library, the settings, the in-game menu). The audio thread mixes it
 // over whatever it plays, game or silence, so it sounds in every menu. The
 // click is a 10 ms CC0 sample (UiSoundData.h), chosen by ear on 2026-12-05
 // from the candidates in docs/sfx (local notes).
@@ -36,8 +36,9 @@ namespace UiSound
 // (main thread).
 void SetLevel(int level);
 
-// The cursor moved (main thread). A click still playing starts again.
-void Move();
+// The cursor moved or a button did something (main thread). A click still
+// playing starts again.
+void Click();
 
 // Adds the click, if one is playing, into a buffer of stereo frames that is
 // ready to play (audio thread).

@@ -98,7 +98,7 @@ const Entry kSpanish[] = {
     {"Ask before reset or close", "Confirmar reinicio y cierre"},
     {"Asks before Reset and Close game in the in-game menu. When off, they happen at once.", "Pide confirmación antes de «Reiniciar» y «Cerrar juego» en el menú de la partida. Si está desactivado, se hacen al momento."},
     {"Menu sounds", "Sonidos del menú"},
-    {"A short sound each time the cursor moves to another item in the menus. The console's volume applies to it too.", "Un sonido breve cada vez que el cursor pasa a otro elemento en los menús. También se aplica el volumen de la consola."},
+    {"A short click each time the cursor moves to another item in the menus, or a button does something there. The console's volume applies to it too.", "Un clic breve cada vez que el cursor pasa a otro elemento en los menús o un botón hace algo en ellos. También se aplica el volumen de la consola."},
     {"Quiet", "Bajo"},
     {"Normal", "Medio"},
     {"Loud", "Alto"},

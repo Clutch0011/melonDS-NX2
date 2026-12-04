@@ -114,8 +114,9 @@ private:
     int CategoryCount() const; // with the "use all-game settings" entry for one game
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
-    // Where the cursor is, to hear when it moves (UiSound).
-    std::array<int, 5> CursorState() const;
+    // Where the cursor is and what a button changes, to hear when the cursor
+    // moves or a button does something (UiSound).
+    std::array<int, 6> MenuState() const;
     Action UpdateHome(u64 down, u64 nav);
     Action UpdateCategory(u64 down, u64 nav);
     Action UpdatePopup(u64 down, u64 nav);

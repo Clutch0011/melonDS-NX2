@@ -122,8 +122,9 @@ private:
     int ListIndex() const { return CurrentPage == Page::Recent ? 0 : 1; }
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
-    // Where the cursor is, to hear when it moves (UiSound).
-    std::array<int, 4> CursorState() const;
+    // Where the cursor is and what a button changes, to hear when the cursor
+    // moves or a button does something (UiSound).
+    std::array<int, 6> MenuState() const;
     std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
 
     // Lists a folder; false (and a message) if it cannot be opened, and

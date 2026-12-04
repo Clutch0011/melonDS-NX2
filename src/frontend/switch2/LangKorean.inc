@@ -98,7 +98,7 @@ const Entry kKorean[] = {
     {"Ask before reset or close", "리셋·게임 종료 전에 묻기"},
     {"Asks before Reset and Close game in the in-game menu. When off, they happen at once.", "게임 중 메뉴의 리셋과 게임 종료 전에 확인을 묻습니다. 끄면 묻지 않고 바로 실행합니다."},
     {"Menu sounds", "메뉴 효과음"},
-    {"A short sound each time the cursor moves to another item in the menus. The console's volume applies to it too.", "메뉴에서 커서가 다른 항목으로 움직일 때마다 짧은 소리를 냅니다. 콘솔 볼륨도 적용됩니다."},
+    {"A short click each time the cursor moves to another item in the menus, or a button does something there. The console's volume applies to it too.", "메뉴에서 커서가 다른 항목으로 움직이거나 버튼으로 무언가를 할 때마다 짧은 소리를 냅니다. 콘솔 볼륨도 적용됩니다."},
     {"Quiet", "작게"},
     {"Normal", "보통"},
     {"Loud", "크게"},

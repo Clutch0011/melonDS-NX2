@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <dirent.h>
 #include <errno.h>
+#include <functional>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -499,21 +500,25 @@ void Library::OpenGameSettings(Action& action)
 
 Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
 {
-    // A click when a direction or a page button moves the cursor, not for a
-    // tap or for what A, B and the others do.
-    const std::array<int, 4> before = CursorState();
+    // A click when a direction or a page button moves the cursor, or another
+    // button does something (an action, or a change on screen); a tapped
+    // hint counts as its button. Not for other taps.
+    const u64 pressed = down | PendingDown;
+    const std::array<int, 6> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight | kPageUp | kPageDown;
-    const u64 others = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
-                       HidNpadButton_Minus;
-    if (((down | held) & moves) && !(down & others) && CursorState() != before)
-        UiSound::Move();
+    const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
+                        HidNpadButton_Minus;
+    const bool changed = MenuState() != before;
+    if (pressed & buttons ? action != Action::None || changed : ((pressed | held) & moves) && changed)
+        UiSound::Click();
     return action;
 }
 
-std::array<int, 4> Library::CursorState() const
+std::array<int, 6> Library::MenuState() const
 {
-    return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()]};
+    return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
+            Cfg.Get(SettingId::FileNames)};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)

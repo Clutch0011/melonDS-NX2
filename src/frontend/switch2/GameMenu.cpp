@@ -423,19 +423,22 @@ GameMenu::Action GameMenu::Activate(Entry entry)
 GameMenu::Action GameMenu::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
 {
     // A click when a direction moves the cursor or changes a value on the
-    // Display page; not for a tap or for what A, B and the others do.
-    const std::array<int, 7> before = CursorState();
+    // Display page, or another button does something (an action, or a change
+    // on screen); a tapped hint counts as its button. Not for other taps.
+    const u64 pressed = down | PendingDown;
+    const std::array<int, 7> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight;
-    const u64 others = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
-                       HidNpadButton_Minus;
-    if (((down | held) & moves) && !(down & others) &&
-        (CursorState() != before || action == Action::SettingsChanged))
-        UiSound::Move();
+    const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
+                        HidNpadButton_Minus;
+    const bool changed = MenuState() != before;
+    if (pressed & buttons ? action != Action::None || changed
+                          : ((pressed | held) & moves) && (changed || action == Action::SettingsChanged))
+        UiSound::Click();
     return action;
 }
 
-std::array<int, 7> GameMenu::CursorState() const
+std::array<int, 7> GameMenu::MenuState() const
 {
     return {(int)Prompt.Open, Prompt.Choice, (int)FocusOn, (int)Selected, SlotSel, CheatSel, DisplaySel};
 }

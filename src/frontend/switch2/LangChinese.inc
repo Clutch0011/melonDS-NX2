@@ -98,7 +98,7 @@ const Entry kChinese[] = {
     {"Ask before reset or close", "重置或关闭前确认"},
     {"Asks before Reset and Close game in the in-game menu. When off, they happen at once.", "在游戏中的菜单里执行“重置”和“关闭游戏”前进行确认。关闭此项时会立即执行。"},
     {"Menu sounds", "菜单音效"},
-    {"A short sound each time the cursor moves to another item in the menus. The console's volume applies to it too.", "在菜单中光标每移到另一项时发出短促的声音。主机音量同样适用。"},
+    {"A short click each time the cursor moves to another item in the menus, or a button does something there. The console's volume applies to it too.", "在菜单中光标每移到另一项、或按钮执行操作时发出短促的声音。主机音量同样适用。"},
     {"Quiet", "小"},
     {"Normal", "中"},
     {"Loud", "大"},

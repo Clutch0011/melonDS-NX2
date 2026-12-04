@@ -98,7 +98,7 @@ const Entry kFrench[] = {
     {"Ask before reset or close", "Confirmer redémarrage/fermeture"},
     {"Asks before Reset and Close game in the in-game menu. When off, they happen at once.", "Demande une confirmation avant « Redémarrer » et « Fermer le jeu » dans le menu en jeu. Si désactivé, l’action est immédiate."},
     {"Menu sounds", "Sons des menus"},
-    {"A short sound each time the cursor moves to another item in the menus. The console's volume applies to it too.", "Un son bref chaque fois que le curseur passe à un autre élément dans les menus. Le volume de la console s'applique aussi."},
+    {"A short click each time the cursor moves to another item in the menus, or a button does something there. The console's volume applies to it too.", "Un clic bref chaque fois que le curseur passe à un autre élément dans les menus ou qu'un bouton y fait quelque chose. Le volume de la console s'applique aussi."},
     {"Quiet", "Faible"},
     {"Normal", "Moyen"},
     {"Loud", "Fort"},

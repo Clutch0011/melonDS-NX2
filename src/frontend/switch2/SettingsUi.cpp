@@ -399,24 +399,28 @@ void SettingsScreen::ClosePopup(bool apply, Action& action)
 
 SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
 {
-    // A click when a direction moves the cursor or the value in a popup, or L
-    // and R move to another category; not while a binding is captured, for a
-    // tap, or for what A, B and the others do.
-    const bool capturing = Capture != CapturePhase::None;
-    const std::array<int, 5> before = CursorState();
+    // A click when a direction moves the cursor or the value in a popup, L
+    // and R move to another category, or another button does something (an
+    // action, or a change on screen); a tapped hint counts as its button.
+    // Not while a binding is captured (the buttons are the binding), or for
+    // other taps.
+    if (Capture != CapturePhase::None)
+        return UpdateInput(down, held, touching, touchX, touchY);
+    const u64 pressed = down | PendingDown;
+    const std::array<int, 6> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight | HidNpadButton_L | HidNpadButton_R;
-    const u64 others = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
-                       HidNpadButton_Minus;
-    if (!capturing && Capture == CapturePhase::None && ((down | held) & moves) && !(down & others) &&
-        CursorState() != before)
-        UiSound::Move();
+    const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
+                        HidNpadButton_Minus;
+    const bool changed = MenuState() != before;
+    if (pressed & buttons ? action != Action::None || changed : ((pressed | held) & moves) && changed)
+        UiSound::Click();
     return action;
 }
 
-std::array<int, 5> SettingsScreen::CursorState() const
+std::array<int, 6> SettingsScreen::MenuState() const
 {
-    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue};
+    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue, (int)Capture};
 }
 
 SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)

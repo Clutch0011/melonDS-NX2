@@ -98,7 +98,7 @@ const Entry kGerman[] = {
     {"Ask before reset or close", "Vor Neustart oder Beenden fragen"},
     {"Asks before Reset and Close game in the in-game menu. When off, they happen at once.", "Fragt im Spielmenü vor „Neu starten“ und „Spiel beenden“ nach. Wenn aus, geschieht beides sofort."},
     {"Menu sounds", "Menütöne"},
-    {"A short sound each time the cursor moves to another item in the menus. The console's volume applies to it too.", "Ein kurzer Ton, sobald der Cursor in den Menüs zu einem anderen Eintrag wechselt. Die Lautstärke der Konsole gilt auch dafür."},
+    {"A short click each time the cursor moves to another item in the menus, or a button does something there. The console's volume applies to it too.", "Ein kurzer Klick, sobald der Cursor in den Menüs zu einem anderen Eintrag wechselt oder eine Taste dort etwas bewirkt. Die Lautstärke der Konsole gilt auch dafür."},
     {"Quiet", "Leise"},
     {"Normal", "Mittel"},
     {"Loud", "Laut"},

@@ -98,7 +98,7 @@ const Entry kJapanese[] = {
     {"Ask before reset or close", "リセット・終了前に確認"},
     {"Asks before Reset and Close game in the in-game menu. When off, they happen at once.", "ゲーム中のメニューで「リセット」と「ゲーム終了」を選んだときに確認します。OFFにすると、すぐに実行します。"},
     {"Menu sounds", "メニューの効果音"},
-    {"A short sound each time the cursor moves to another item in the menus. The console's volume applies to it too.", "メニューでカーソルが別の項目に移るたびに短い音を鳴らします。本体の音量も反映されます。"},
+    {"A short click each time the cursor moves to another item in the menus, or a button does something there. The console's volume applies to it too.", "メニューでカーソルが別の項目に移ったり、ボタンで操作したりするたびに短い音を鳴らします。本体の音量も反映されます。"},
     {"Quiet", "小"},
     {"Normal", "標準"},
     {"Loud", "大"},
