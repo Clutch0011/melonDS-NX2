@@ -16,7 +16,7 @@ This is an unofficial fork and is not affiliated with the melonDS team.
 
 ## Status
 
-Current version: **1.0-beta**, based on melonDS 1.1.
+Current version: **1.1**, based on melonDS 1.1.
 
 Tested on a real Switch 2 (firmware 23.0.1) in handheld and docked mode. Commercial games such as Pokémon Black boot
 and play at full speed. DSi mode is experimental.
@@ -30,6 +30,15 @@ and play at full speed. DSi mode is experimental.
   banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
+- **Internet connection** for Nintendo WFC replacement servers: Settings > Wireless > Internet connection (off by
+  default, may be set per game) sends the DS's Wi-Fi traffic out through the Switch's connection, as PC melonDS does
+  (libslirp). Enter the server's DNS in the game's WFC connection settings: with an automatic DNS, names are looked up
+  by the Switch's own DNS server (90DNS, for example, blocks Nintendo's names) and each lookup pauses the game for a
+  moment. DHCP, DNS, the WFC connection test and the TLS connection to the login server work; a whole online session
+  is not confirmed yet. Local multiplayer over the LAN is not supported yet. DSi-mode Wi-Fi is upstream's partial
+  emulation: homebrew built with BlocksDS (DSWiFi 0.4.2) cannot connect in DSi mode, as in upstream, so use DS mode
+- **Firmware settings are saved** as on PC: changes a game or the DS menu makes (user settings, WFC connections) are
+  written back into `firmware.bin` (keep a copy of your dump) or, with the built-in firmware, into `wfcsettings.bin`
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in
   `config.ini`
 - **In-game menu** (ZL + ZR): 8 save-state slots with thumbnails and undo, cheats (`.mch`, same format as the Qt
@@ -64,6 +73,7 @@ PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives i
 | `config.ini` | Settings (`[global]` plus one section per game) |
 | `bios9.bin`, `bios7.bin`, `firmware.bin` | Optional DS BIOS/firmware. Without them, FreeBIOS and a generated firmware are used (direct boot only) |
 | `bios9i.bin`, `bios7i.bin`, `dsfirmware.bin`, `nand.bin` | Optional DSi BIOS/firmware/NAND for DSi mode, with the names a dump with dumpTool gives them (`dsibios9.bin`, `dsibios7.bin`, `dsifirmware.bin`, `dsinand.bin` also work) |
+| `wfcsettings.bin` | Wi-Fi settings (WFC connections and ID) of the built-in firmware |
 | `usrcheat.dat` | Optional cheat database to import codes from (also found next to the ROM or in `sdmc:/`) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
 | `recent.txt`, `lastdir.txt`, `romcache.bin`, `rtc.bin` | Recent games, the last opened folder, the banner cache, the DS clock state |

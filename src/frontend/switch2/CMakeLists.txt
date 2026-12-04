@@ -122,7 +122,7 @@ endif()
 
 # melonDS NX2's own version (the port's releases), apart from melonDS's
 # (MELONDS_VERSION in version.h, the core it is built on).
-set(MELONDS_NX2_VERSION "1.0-beta")
+set(MELONDS_NX2_VERSION "1.1")
 target_compile_definitions(melonDS-NX2 PRIVATE "MELONDS_NX2_VERSION=\"${MELONDS_NX2_VERSION}\"")
 
 nx_generate_nacp(
