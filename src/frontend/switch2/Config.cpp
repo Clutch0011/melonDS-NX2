@@ -29,6 +29,7 @@
 #include "Archive.h"
 #include "Lang.h"
 #include "Log.h"
+#include "UiIcons.h"
 #include "Util.h"
 
 namespace Switch2
@@ -269,7 +270,8 @@ const ButtonName kButtonNames[] = {
     {Button::ZL, "ZL", "ZL"}, {Button::ZR, "ZR", "ZR"}, {Button::L, "L", "L"}, {Button::R, "R", "R"},
     {Button::A, "A", "A"}, {Button::B, "B", "B"}, {Button::X, "X", "X"}, {Button::Y, "Y", "Y"},
     {Button::Plus, "Plus", "+"}, {Button::Minus, "Minus", "\xE2\x88\x92"},
-    {Button::StickL, "LStick", "L3"}, {Button::StickR, "RStick", "R3"},
+    // Pressing a stick in: an icon (UiIcons.h), not "L3"/"R3".
+    {Button::StickL, "LStick", SWITCH2_ICON_STICK_L_PRESS}, {Button::StickR, "RStick", SWITCH2_ICON_STICK_R_PRESS},
     {Button::Up, "Up", "Up"}, {Button::Down, "Down", "Down"}, {Button::Left, "Left", "Left"}, {Button::Right, "Right", "Right"},
     {Button::StickLUp, "LStickUp", "LS Up"}, {Button::StickLDown, "LStickDown", "LS Down"},
     {Button::StickLLeft, "LStickLeft", "LS Left"}, {Button::StickLRight, "LStickRight", "LS Right"},

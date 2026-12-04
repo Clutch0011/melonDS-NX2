@@ -128,6 +128,8 @@ private:
     // The two built-in weights, then the shared fonts (no weights of their own).
     static constexpr int kBuiltinFaces = 2;
     static constexpr int kFaces = kBuiltinFaces + 5;
+    // Not a face: the icons of UiIcons.h, drawn from shapes.
+    static constexpr int kIconFace = kFaces;
     void LoadSharedFonts();
 
     Face Faces[kFaces];

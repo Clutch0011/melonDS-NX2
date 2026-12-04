@@ -23,6 +23,7 @@ set(SOURCES_SWITCH2
     RomInfo.cpp
     Theme.cpp
     UiFont.cpp
+    UiIcons.cpp
     UiFonts.c
     UiImages.c
     UiRender.cpp

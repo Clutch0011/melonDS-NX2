@@ -16,6 +16,9 @@
     with melonDS. If not, see http://www.gnu.org/licenses/.
 */
 
+// stb_truetype's declarations first (UiIcons.h includes them too), then its
+// implementation, once.
+#include "UiIcons.h"
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "UiFont.h"
 
@@ -274,6 +277,8 @@ float UiFont::LineHeight(float size) const
 
 int UiFont::FaceFor(u32 codepoint, FontWeight weight) const
 {
+    if (UiIcons::Has(codepoint))
+        return kIconFace;
     const u32 key = (codepoint << 1) | (u32)weight;
     const auto it = FaceCache.find(key);
     if (it != FaceCache.end())
@@ -299,6 +304,8 @@ int UiFont::FaceFor(u32 codepoint, FontWeight weight) const
 
 float UiFont::Advance(int face, u32 codepoint, int pixelSize)
 {
+    if (face == kIconFace)
+        return UiIcons::Measure(codepoint, pixelSize).Advance;
     const stbtt_fontinfo& info = Faces[face].Info;
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, (float)pixelSize);
     int advance = 0, bearing = 0;
@@ -313,21 +320,34 @@ const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int
     if (it != Glyphs.end())
         return &it->second;
 
-    const stbtt_fontinfo& info = Faces[face].Info;
+    const bool icon = face == kIconFace;
+    const stbtt_fontinfo& info = icon ? Faces[0].Info : Faces[face].Info;
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, (float)pixelSize);
-    const int index = stbtt_FindGlyphIndex(&info, (int)codepoint);
+    const int index = icon ? 0 : stbtt_FindGlyphIndex(&info, (int)codepoint);
 
     Glyph g;
-    int advance = 0, bearing = 0;
-    stbtt_GetGlyphHMetrics(&info, index, &advance, &bearing);
-    g.Advance = advance * scale;
+    if (icon)
+    {
+        const UiIcons::Box box = UiIcons::Measure(codepoint, pixelSize);
+        g.Advance = box.Advance;
+        g.X0 = box.X0;
+        g.Y0 = box.Y0;
+        g.W = box.W;
+        g.H = box.H;
+    }
+    else
+    {
+        int advance = 0, bearing = 0;
+        stbtt_GetGlyphHMetrics(&info, index, &advance, &bearing);
+        g.Advance = advance * scale;
 
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    stbtt_GetGlyphBitmapBox(&info, index, scale, scale, &x0, &y0, &x1, &y1);
-    g.X0 = x0;
-    g.Y0 = y0;
-    g.W = x1 - x0;
-    g.H = y1 - y0;
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        stbtt_GetGlyphBitmapBox(&info, index, scale, scale, &x0, &y0, &x1, &y1);
+        g.X0 = x0;
+        g.Y0 = y0;
+        g.W = x1 - x0;
+        g.H = y1 - y0;
+    }
 
     if (g.W > 0 && g.H > 0)
     {
@@ -350,7 +370,10 @@ const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int
         }
 
         Scratch.assign((size_t)g.W * g.H, 0);
-        stbtt_MakeGlyphBitmap(&info, Scratch.data(), g.W, g.H, g.W, scale, scale, index);
+        if (icon) // the stick's letter in the medium weight
+            UiIcons::Render(codepoint, pixelSize, Faces[Faces[1].Loaded ? 1 : 0].Info, Scratch.data());
+        else
+            stbtt_MakeGlyphBitmap(&info, Scratch.data(), g.W, g.H, g.W, scale, scale, index);
 
         GLint previous = 0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
