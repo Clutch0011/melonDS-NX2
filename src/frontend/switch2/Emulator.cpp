@@ -826,10 +826,16 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     }
 
     const NDSHeader& header = cart->GetHeader();
-    Log(LogLevel::Info, "ROM: \"%.12s\" (%.4s), %u bytes, %s, save %u bytes\n",
+    // Unit code 3 is a DSi-only title (DSiWare and DSi-only carts), which a
+    // DS cannot start. Code 2 runs on both, even with a DSiWare title ID
+    // (00030004): BlocksDS and devkitPro's ndstool give homebrew one by
+    // default. Upstream starts anything; this only stops what cannot run.
+    const bool dsiOnly = header.UnitCode == 0x03;
+    Log(LogLevel::Info, "ROM: \"%.12s\" (%.4s), %u bytes, %s%s, save %u bytes\n",
         header.GameTitle, header.GameCode, romLength,
-        header.IsDSiWare() ? "DSiWare" : (header.IsDSi() ? "DSi-enhanced" : "DS"), saveLength);
-    if (header.IsDSiWare() && !options.DSi)
+        dsiOnly ? "DSi only" : (header.IsDSi() ? "DSi-enhanced" : "DS"),
+        header.IsDSiWare() ? " (DSiWare title ID)" : "", saveLength);
+    if (dsiOnly && !options.DSi)
     {
         err = TF("%s is DSiWare: set Console to DSi in Settings > Emulation", FileNameOf(path).c_str());
         return false;
