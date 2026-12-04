@@ -54,6 +54,8 @@ and play at full speed. DSi mode is experimental.
 - **Audio** paced to vsync with a small (±0.5%) output-rate correction instead of waiting on the audio clock
 - **Optional maximum CPU/GPU clock** while a game is running, restored afterwards. The GPU maximum applies only while
   a charger is connected: on battery it makes the console halve its CPU and GPU clocks
+- **Menu sounds:** a short click when the cursor moves or a button does something in the menus (Settings > Interface >
+  Menu sounds: off, quiet, normal or loud)
 - Asynchronous save writing, RTC kept in sync with the Switch clock, fast-forward, touch screen support
 - Interface in the eight languages of the DS's own settings: English, Japanese, French, German, Italian, Spanish,
   Simplified Chinese and Korean (System follows the console's language). Game titles come from the ROM banner in the
@@ -145,6 +147,7 @@ turns on (see `NetProbe.h`).
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
 - [ENet](http://enet.bespin.org) by Lee Salzman (MIT), for local multiplayer over the LAN (as in upstream melonDS)
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
+- [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0)
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
 
 ### References
