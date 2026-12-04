@@ -59,6 +59,7 @@ enum class SettingId
     OutputResolution,
     // Audio
     AudioLatency,
+    MicInput,
     // Input (the buttons themselves are Bind values)
     FastForwardMode,
     FastForwardSpeed,

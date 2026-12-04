@@ -39,6 +39,9 @@ and play at full speed. DSi mode is experimental.
   moment. DHCP, DNS, the WFC connection test and the TLS connection to the login server work; a whole online session
   is not confirmed yet. Local multiplayer over the LAN is not supported yet. DSi-mode Wi-Fi is upstream's partial
   emulation: homebrew built with BlocksDS (DSWiFi 0.4.2) cannot connect in DSi mode, as in upstream, so use DS mode
+- **Microphone:** the DS hears the Switch's microphone while a game uses it, as melonDS on PC hears the computer's
+  (Settings > Audio > Microphone; works docked too). The Switch takes steady noise out of its microphone, so a long
+  blow fades at once: holding L3 sends the sound of blowing instead. "Blowing sound only" uses just L3, as before
 - **Firmware settings are saved** as on PC: changes a game or the DS menu makes (user settings, WFC connections) are
   written back into `firmware.bin` (keep a copy of your dump) or, with the built-in firmware, into `wfcsettings.bin`
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in
@@ -95,7 +98,7 @@ Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a
 | ZL + L / ZR + R | Quick save / quick load |
 | ZR | Fast-forward (hold, or toggle in settings) |
 | R3 | Swap the large screen |
-| L3 | Blow into the microphone (hold) |
+| L3 | Blow into the microphone (hold): the sound of blowing in place of the Switch's microphone |
 
 All buttons and hotkeys can be remapped in Settings > Input.
 

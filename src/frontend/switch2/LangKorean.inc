@@ -104,7 +104,7 @@ const Entry kKorean[] = {
     {"Display", "화면"},
     {"Screen layout, rotation, scaling, renderer", "화면 배치, 회전, 확대, 렌더러"},
     {"Audio", "오디오"},
-    {"Sound buffer", "소리 버퍼"},
+    {"Sound buffer, microphone", "소리 버퍼, 마이크"},
     {"Input", "입력"},
     {"Buttons, hotkeys, fast-forward", "버튼, 단축키, 빨리감기"},
     {"Performance", "성능"},
@@ -400,4 +400,9 @@ const Entry kKorean[] = {
     {"This state does not fit this game or this version", "이 게임이나 이 버전에 맞지 않는 상태입니다"},
     {"The internet connection did not start", "인터넷 연결을 시작하지 못했습니다"},
     {"The Switch is not connected to the internet", "Switch가 인터넷에 연결되어 있지 않습니다"},
+    {"Microphone", "마이크"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "DS의 마이크에 들어갈 소리입니다. Switch 마이크: 게임이 마이크를 쓰는 동안 본체 마이크의 소리. Switch가 계속되는 소음을 걸러내서 길게 부는 바람은 바로 사라지므로, 그럴 때는 \"마이크에 불기\" 단축키를 누르고 있으세요. 바람 소리만: 단축키로만. 끔: 아무 소리도 들어가지 않음."},
+    {"Switch microphone", "Switch 마이크"},
+    {"Blowing sound only", "바람 소리만"},
+    {"The microphone did not open", "마이크를 열지 못했습니다"},
 };

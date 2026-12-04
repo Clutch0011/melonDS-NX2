@@ -104,7 +104,7 @@ const Entry kGerman[] = {
     {"Display", "Anzeige"},
     {"Screen layout, rotation, scaling, renderer", "Anordnung, Drehung, Skalierung, Renderer"},
     {"Audio", "Audio"},
-    {"Sound buffer", "Audiopuffer"},
+    {"Sound buffer, microphone", "Audiopuffer, Mikrofon"},
     {"Input", "Eingabe"},
     {"Buttons, hotkeys, fast-forward", "Tasten, Hotkeys, Vorspulen"},
     {"Performance", "Leistung"},
@@ -400,4 +400,9 @@ const Entry kGerman[] = {
     {"This state does not fit this game or this version", "Dieser Speicherstand passt nicht zu diesem Spiel oder dieser Version"},
     {"The internet connection did not start", "Die Internetverbindung konnte nicht gestartet werden"},
     {"The Switch is not connected to the internet", "Die Switch ist nicht mit dem Internet verbunden"},
+    {"Microphone", "Mikrofon"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "Was das Mikrofon des DS hört. Switch-Mikrofon: das Mikrofon der Konsole, während ein Spiel es nutzt. Die Switch filtert gleichmäßige Geräusche heraus, daher verklingt langes Pusten sofort: Halte dafür den Hotkey „Ins Mikrofon pusten“. Nur Pustgeräusch: nur der Hotkey. Aus: nichts."},
+    {"Switch microphone", "Switch-Mikrofon"},
+    {"Blowing sound only", "Nur Pustgeräusch"},
+    {"The microphone did not open", "Das Mikrofon konnte nicht geöffnet werden"},
 };

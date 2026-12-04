@@ -33,6 +33,8 @@ set(SOURCES_SWITCH2
     Power.cpp
     Canvas.cpp
     Log.cpp
+    MicProbe.cpp
+    Microphone.cpp
     NetProbe.cpp
     Network.cpp
     Perf.cpp

@@ -104,7 +104,7 @@ const Entry kSpanish[] = {
     {"Display", "Pantalla"},
     {"Screen layout, rotation, scaling, renderer", "Disposición, rotación, escalado, renderizador"},
     {"Audio", "Audio"},
-    {"Sound buffer", "Búfer de sonido"},
+    {"Sound buffer, microphone", "Búfer de sonido, micrófono"},
     {"Input", "Controles"},
     {"Buttons, hotkeys, fast-forward", "Botones, atajos, avance rápido"},
     {"Performance", "Rendimiento"},
@@ -400,4 +400,9 @@ const Entry kSpanish[] = {
     {"This state does not fit this game or this version", "Este estado no corresponde a este juego o a esta versión"},
     {"The internet connection did not start", "No se pudo iniciar la conexión a Internet"},
     {"The Switch is not connected to the internet", "La Switch no está conectada a Internet"},
+    {"Microphone", "Micrófono"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "Lo que oye el micrófono de la DS. Micrófono de Switch: el micrófono de la consola, mientras un juego lo usa. La Switch elimina el ruido continuo, así que un soplido largo se desvanece enseguida: para eso, mantén pulsado el atajo «Soplar al micrófono». Solo sonido de soplido: solo el atajo. No: nada."},
+    {"Switch microphone", "Micrófono de Switch"},
+    {"Blowing sound only", "Solo sonido de soplido"},
+    {"The microphone did not open", "No se pudo abrir el micrófono"},
 };

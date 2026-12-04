@@ -104,7 +104,7 @@ const Entry kFrench[] = {
     {"Display", "Affichage"},
     {"Screen layout, rotation, scaling, renderer", "Disposition, rotation, mise à l’échelle, moteur de rendu"},
     {"Audio", "Audio"},
-    {"Sound buffer", "Tampon audio"},
+    {"Sound buffer, microphone", "Tampon audio, microphone"},
     {"Input", "Commandes"},
     {"Buttons, hotkeys, fast-forward", "Boutons, raccourcis, avance rapide"},
     {"Performance", "Performances"},
@@ -400,4 +400,9 @@ const Entry kFrench[] = {
     {"This state does not fit this game or this version", "Cet état ne correspond pas à ce jeu ou à cette version"},
     {"The internet connection did not start", "La connexion Internet n’a pas pu démarrer"},
     {"The Switch is not connected to the internet", "La Switch n’est pas connectée à Internet"},
+    {"Microphone", "Microphone"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "Ce qu’entend le micro de la DS. Micro de la Switch : le micro de la console, quand un jeu l’utilise. La Switch retire les bruits continus, donc un long souffle s’efface aussitôt : maintenez alors le raccourci « Souffler dans le micro ». Bruit de souffle seul : seulement le raccourci. Désactivé : rien."},
+    {"Switch microphone", "Micro de la Switch"},
+    {"Blowing sound only", "Bruit de souffle seul"},
+    {"The microphone did not open", "Le micro n’a pas pu être ouvert"},
 };

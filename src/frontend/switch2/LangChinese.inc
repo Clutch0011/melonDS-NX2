@@ -104,7 +104,7 @@ const Entry kChinese[] = {
     {"Display", "显示"},
     {"Screen layout, rotation, scaling, renderer", "屏幕布局、旋转、缩放、渲染器"},
     {"Audio", "音频"},
-    {"Sound buffer", "音频缓冲"},
+    {"Sound buffer, microphone", "音频缓冲、麦克风"},
     {"Input", "输入"},
     {"Buttons, hotkeys, fast-forward", "按钮、快捷键、快进"},
     {"Performance", "性能"},
@@ -400,4 +400,9 @@ const Entry kChinese[] = {
     {"This state does not fit this game or this version", "此即时存档与本游戏或此版本不符"},
     {"The internet connection did not start", "互联网连接未能启动"},
     {"The Switch is not connected to the internet", "Switch未连接到互联网"},
+    {"Microphone", "麦克风"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "DS 麦克风听到的声音。Switch 麦克风：游戏使用麦克风期间，主机麦克风的声音。Switch 会滤除持续的噪音，因此长时间吹气会立刻消失：这时请按住“对麦克风吹气”快捷键。仅吹气声：仅限快捷键。关闭：没有声音。"},
+    {"Switch microphone", "Switch 麦克风"},
+    {"Blowing sound only", "仅吹气声"},
+    {"The microphone did not open", "无法打开麦克风"},
 };

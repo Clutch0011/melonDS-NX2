@@ -909,7 +909,9 @@ void Emulator::Unload()
     if (!NDS)
         return;
 
-    NDS->Stop();
+    NDS->Stop(); // closes the DS's microphone (Mic_Stop)
+    HostMic.Shutdown();
+    MicOpen = false;
     {
         // The display-capture blocks the console leaves marked: before the
         // fix in GPU.h, a new console placed in this memory crashed in its
@@ -1377,14 +1379,55 @@ bool Emulator::ImportCheats(std::string& message)
     return true;
 }
 
+void Emulator::SetMicMode(MicMode mode)
+{
+    if (mode == MicInput)
+        return;
+    MicInput = mode;
+    if (!MicOpen)
+        return;
+    if (mode == MicMode::Switch)
+        HostMic.Start();
+    else
+        HostMic.Stop();
+}
+
+void Emulator::OnMicStart()
+{
+    MicOpen = true;
+    if (MicInput == MicMode::Switch)
+        HostMic.Start();
+}
+
+void Emulator::OnMicStop()
+{
+    MicOpen = false;
+    HostMic.Stop();
+}
+
 int Emulator::OnMicRead(s16* data, int maxLength)
 {
-    if (!MicBlow)
+    if (MicInput == MicMode::Off || (!MicBlow && MicInput == MicMode::Blow))
     {
         MicPos = 0;
         memset(data, 0, maxLength * sizeof(s16));
         return maxLength;
     }
+    if (!MicBlow)
+    {
+        MicPos = 0;
+        // As the Qt frontend: what the Switch's microphone queued, nothing
+        // while it is still opening (the core keeps its last sample);
+        // silence when it is not open (it did not open), so that the last
+        // sample of a blow does not stay.
+        const int got = HostMic.Read(data, maxLength);
+        if (got > 0 || HostMic.Capturing())
+            return got;
+        memset(data, 0, maxLength * sizeof(s16));
+        return maxLength;
+    }
+    if (MicInput == MicMode::Switch)
+        HostMic.Skip(maxLength); // what it heard meanwhile is not for later
     constexpr int kLength = sizeof(mic_blow) / sizeof(mic_blow[0]);
     for (int i = 0; i < maxLength; i++)
     {

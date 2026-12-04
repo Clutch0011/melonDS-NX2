@@ -149,6 +149,11 @@ std::vector<SettingDef> MakeSettings()
                  "How much sound is kept queued ahead of the speaker. Less makes the sound follow the "
                  "game more closely; more leaves room for slow frames. Raise it if you hear crackling.",
                  false, 1, {"1024", "1536", "2048", "2560"}, {"21 ms", "32 ms", "43 ms", "53 ms"}});
+    s.push_back({S::MicInput, C::Audio, T::Choice, "mic.input", "Microphone",
+                 "What the DS's microphone hears. Switch microphone: the console's microphone, while a game "
+                 "uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the "
+                 "\"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.",
+                 true, 0, {"switch", "blow", "off"}, {"Switch microphone", "Blowing sound only", "Off"}});
 
     // ---------------------------------------------------------------- Input
     s.push_back({S::FastForwardMode, C::Input, T::Choice, "fast_forward.mode", "Fast-forward",
@@ -368,7 +373,7 @@ const char* CategoryHelp(SettingCategory category)
     {
     case SettingCategory::Emulation: return T("Console, BIOS, JIT recompiler, cheats");
     case SettingCategory::Display: return T("Screen layout, rotation, scaling, renderer");
-    case SettingCategory::Audio: return T("Sound buffer");
+    case SettingCategory::Audio: return T("Sound buffer, microphone");
     case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
     case SettingCategory::Performance: return T("CPU and GPU clock, overlay, latency");
     case SettingCategory::Interface: return T("Language, how the game list looks, confirmations");

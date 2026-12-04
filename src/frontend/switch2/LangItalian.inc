@@ -104,7 +104,7 @@ const Entry kItalian[] = {
     {"Display", "Schermo"},
     {"Screen layout, rotation, scaling, renderer", "Disposizione schermi, rotazione, scala, renderer"},
     {"Audio", "Audio"},
-    {"Sound buffer", "Buffer audio"},
+    {"Sound buffer, microphone", "Buffer audio, microfono"},
     {"Input", "Comandi"},
     {"Buttons, hotkeys, fast-forward", "Pulsanti, scorciatoie, avanti veloce"},
     {"Performance", "Prestazioni"},
@@ -400,4 +400,9 @@ const Entry kItalian[] = {
     {"This state does not fit this game or this version", "Questo stato non è compatibile con questo gioco o con questa versione"},
     {"The internet connection did not start", "Impossibile avviare la connessione a Internet"},
     {"The Switch is not connected to the internet", "La Switch non è connessa a Internet"},
+    {"Microphone", "Microfono"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "Ciò che sente il microfono del DS. Microfono di Switch: il microfono della console, mentre un gioco lo usa. Switch elimina i rumori continui, quindi un soffio lungo svanisce subito: per questo tieni premuta la scorciatoia «Soffia nel microfono». Solo suono del soffio: solo la scorciatoia. No: niente."},
+    {"Switch microphone", "Microfono di Switch"},
+    {"Blowing sound only", "Solo suono del soffio"},
+    {"The microphone did not open", "Impossibile aprire il microfono"},
 };

@@ -544,7 +544,8 @@ int Net_RecvPacket(u8* data, void* userdata)
 }
 
 // ---------------------------------------------------------------------------
-// Camera, microphone, AAC (DSi), add-ons: not supported yet.
+// The microphone: the emulator's (Emulator::OnMic*). Camera, AAC (DSi),
+// add-ons: not supported yet.
 
 void Camera_Start(int num, void* userdata) {}
 void Camera_Stop(int num, void* userdata) {}
@@ -558,8 +559,18 @@ void Camera_CaptureFrame(int num, u32* frame, int width, int height, bool yuv, v
         frame[i] = black;
 }
 
-void Mic_Start(void* userdata) {}
-void Mic_Stop(void* userdata) {}
+void Mic_Start(void* userdata)
+{
+    if (userdata)
+        EmulatorFor(userdata)->OnMicStart();
+}
+
+void Mic_Stop(void* userdata)
+{
+    if (userdata)
+        EmulatorFor(userdata)->OnMicStop();
+}
+
 int Mic_ReadInput(s16* data, int maxlength, void* userdata)
 {
     return userdata ? EmulatorFor(userdata)->OnMicRead(data, maxlength) : 0;

@@ -104,7 +104,7 @@ const Entry kJapanese[] = {
     {"Display", "画面"},
     {"Screen layout, rotation, scaling, renderer", "画面配置、回転、拡大、レンダラー"},
     {"Audio", "サウンド"},
-    {"Sound buffer", "サウンドバッファー"},
+    {"Sound buffer, microphone", "サウンドバッファー、マイク"},
     {"Input", "入力"},
     {"Buttons, hotkeys, fast-forward", "ボタン、ホットキー、早送り"},
     {"Performance", "パフォーマンス"},
@@ -400,4 +400,9 @@ const Entry kJapanese[] = {
     {"This state does not fit this game or this version", "このゲームまたはこのバージョンに合わないステートです"},
     {"The internet connection did not start", "インターネット接続を開始できませんでした"},
     {"The Switch is not connected to the internet", "Switchがインターネットに接続されていません"},
+    {"Microphone", "マイク"},
+    {"What the DS's microphone hears. Switch microphone: the console's microphone, while a game uses it. The Switch takes steady noise out of it, so a long blow fades at once: hold the \"Blow into the mic\" hotkey for that. Blowing sound only: just the hotkey. Off: nothing.", "DSのマイクに入る音です。Switchのマイク：ゲームがマイクを使っている間、本体のマイクの音。Switchは続く雑音を取り除くため、長く吹いた息はすぐに消えます。その場合は「マイクに息を吹く」のホットキーを押し続けてください。息の音のみ：ホットキーのみ。OFF：何も入りません。"},
+    {"Switch microphone", "Switchのマイク"},
+    {"Blowing sound only", "息の音のみ"},
+    {"The microphone did not open", "マイクを開けませんでした"},
 };

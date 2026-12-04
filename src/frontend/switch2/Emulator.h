@@ -26,6 +26,7 @@
 
 #include <switch/types.h>
 #include "Platform.h"
+#include "Microphone.h"
 
 namespace melonDS { class NDS; class Savestate; class ARCodeFile; class Firmware; namespace NDSCart { class CartCommon; } }
 
@@ -271,8 +272,23 @@ public:
     // Where ImportCheats looks for usrcheat.dat, in order.
     static std::vector<std::string> CheatDatabasePaths(const std::string& romPath);
 
-    // While on, the microphone hears the sound of blowing (mic_blow.h).
+    // What the DS's microphone hears (Settings > Audio > Microphone).
+    // Switch: the Switch's microphone while the game uses the DS's, as the
+    // Qt frontend's external microphone. Blow: only the blowing hotkey, as
+    // before. Off: nothing.
+    enum class MicMode
+    {
+        Switch,
+        Blow,
+        Off,
+    };
+    void SetMicMode(MicMode mode);
+    // While on (the hotkey is held), the microphone hears the sound of
+    // blowing (mic_blow.h) in place of the Switch's microphone, which takes
+    // a long blow away (its noise suppression); not with MicMode::Off.
     void SetMicBlow(bool on) { MicBlow = on; }
+    // True once after the Switch's microphone did not open.
+    bool TakeMicFailure() { return HostMic.TakeFailure(); }
 
     // True once the console asked to stop (power off, error).
     bool StopRequested() const { return Stopped; }
@@ -283,7 +299,10 @@ public:
     // firmware's Wi-Fi settings in wfcsettings.bin.
     void OnFirmwareWrite(const melonDS::Firmware& firmware, u32 writeOffset, u32 writeLength);
     void OnStop(melonDS::Platform::StopReason reason);
-    // The microphone's samples (Platform::Mic_ReadInput).
+    // The game opened / closed the DS's microphone (Platform::Mic_Start,
+    // Mic_Stop), and its samples (Platform::Mic_ReadInput).
+    void OnMicStart();
+    void OnMicStop();
     int OnMicRead(s16* data, int maxLength);
     // The game set the DS clock (Platform::WriteDateTime).
     void OnRTCWrite(int year, int month, int day, int hour, int minute, int second);
@@ -336,6 +355,9 @@ private:
     bool CheatsOn = false;
     bool MicBlow = false;
     int MicPos = 0;
+    MicMode MicInput = MicMode::Switch;
+    bool MicOpen = false; // the game uses the DS's microphone
+    Microphone HostMic;
     bool UseJIT = false;
     bool ConsoleDSi = false;
 

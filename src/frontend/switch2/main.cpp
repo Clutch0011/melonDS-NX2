@@ -45,6 +45,7 @@
 #include "Lang.h"
 #include "Library.h"
 #include "Log.h"
+#include "MicProbe.h"
 #include "NetProbe.h"
 #include "Network.h"
 #include "Perf.h"
@@ -563,6 +564,7 @@ int main(int argc, char* argv[])
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
         emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
+        emu.SetMicMode((Emulator::MicMode)std::clamp(get(SettingId::MicInput), 0, 2));
         perf.DrawOverlay(overlay);
         overlayChanged = true;
     };
@@ -820,6 +822,10 @@ int main(int argc, char* argv[])
     NetProbe netProbe;
     if (config.Extra("debug.net_probe") == "1")
         netProbe.Start(config.Extra("debug.net_probe_host"));
+    // Step 0 of the microphone plan, the same way (MicProbe.h).
+    MicProbe micProbe;
+    if (const std::string mode = config.Extra("debug.mic_probe"); mode == "1" || mode == "blow")
+        micProbe.Start(mode);
 
     LogPrint("startup: done, main loop\n");
     LogSetImmediate(false); // the writer thread from here on (see Log.h)
@@ -843,7 +849,11 @@ int main(int argc, char* argv[])
         case Network::InternetNotice::None:
             break;
         }
+        if (emu.TakeMicFailure())
+            showToast(T("The microphone did not open"));
         if (std::string note; netProbe.TakeNotice(note))
+            library->SetMessage(note);
+        if (std::string note; micProbe.TakeNotice(note))
             library->SetMessage(note);
 
         power.Poll();
@@ -1248,6 +1258,7 @@ int main(int argc, char* argv[])
 
     LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
     stopGame();
+    micProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
     Network::Shutdown();
     config.Save();
