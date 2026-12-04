@@ -76,7 +76,7 @@ constexpr int kCategories = (int)SettingCategory::Count;
 
 // The cards of the category list, above the footer: closer together when
 // the usual size does not fit (a game's settings add "use all-game
-// settings" to the seven categories).
+// settings" to the categories).
 struct CardLayout
 {
     float H, Step;

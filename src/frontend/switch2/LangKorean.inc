@@ -398,10 +398,6 @@ const Entry kKorean[] = {
     {"This is not a state file", "상태 파일이 아닙니다"},
     {"The state file could not be read", "상태 파일을 읽을 수 없습니다"},
     {"This state does not fit this game or this version", "이 게임이나 이 버전에 맞지 않는 상태입니다"},
-    {"Internet connection", "인터넷 연결"},
-    {"Lets games go online through the access point melonAP, for the servers that replace Nintendo Wi-Fi Connection. In the game's Nintendo WFC settings, search for an access point, choose melonAP, and set the DNS to that of your server. Needs the Switch to be connected to the internet. When off, melonAP has no network behind it.", "액세스 포인트 melonAP를 거쳐 게임이 온라인에 접속합니다. 닌텐도 Wi-Fi 커넥션을 대신하는 서버용입니다. 게임의 닌텐도 WFC 설정에서 액세스 포인트를 검색해 melonAP를 고르고, DNS를 쓰려는 서버의 DNS로 지정하세요. Switch가 인터넷에 연결되어 있어야 합니다. 끄면 melonAP 뒤에 네트워크가 없습니다."},
-    {"Wireless", "무선"},
-    {"Internet connection for Nintendo WFC servers", "닌텐도 WFC 서버용 인터넷 연결"},
     {"The internet connection did not start", "인터넷 연결을 시작하지 못했습니다"},
     {"The Switch is not connected to the internet", "Switch가 인터넷에 연결되어 있지 않습니다"},
 };

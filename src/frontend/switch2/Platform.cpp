@@ -517,13 +517,13 @@ u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata)
     return MPInterface::Get().RecvReplies(0, data, timestamp, aidmask);
 }
 
-// The DS's traffic through melonAP: to the internet through libslirp while
-// that is on, otherwise nowhere (the DS sees an access point without a
-// network, as before).
+// The DS's traffic through melonAP: to the internet through libslirp, as on
+// PC. The first frame starts it (most games never send one); if it cannot
+// start, the frames go nowhere (an access point without a network).
 
 int Net_SendPacket(u8* data, int len, void* userdata)
 {
-    if (!Switch2::Network::InternetOn())
+    if (!Switch2::Network::EnsureInternet())
         return len;
     const u64 start = Switch2::TimeUS();
     Switch2::Network::DSNet().SendPacket(data, len, 0);

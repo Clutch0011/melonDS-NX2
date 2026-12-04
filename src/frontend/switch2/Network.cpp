@@ -42,6 +42,8 @@ Mutex SocketLock;    // guards SocketUsers
 int SocketUsers = 0;
 
 bool Internet = false;
+bool InternetFailed = false; // a start failed: not again before StopInternet
+InternetNotice Notice = InternetNotice::None;
 bool Lan = false;
 
 u64 NowUS()
@@ -360,15 +362,23 @@ melonDS::Net& DSNet()
     return net;
 }
 
-bool StartInternet(bool* connected)
+bool EnsureInternet()
 {
-    if (connected)
-        *connected = true;
     if (Internet)
         return true;
-    if (R_FAILED(AcquireSockets("the internet")))
+    if (InternetFailed)
         return false;
-    LogConnection(connected);
+    if (R_FAILED(AcquireSockets("the internet")))
+    {
+        InternetFailed = true;
+        Notice = InternetNotice::StartFailed;
+        LogPrint("net: the internet did not start (no sockets)\n");
+        return false;
+    }
+    bool connected = true;
+    LogConnection(&connected);
+    if (!connected)
+        Notice = InternetNotice::NotConnected;
     const u64 start = NowUS();
     DSNet().SetDriver(std::make_unique<melonDS::Net_Slirp>([](const u8* data, int len) { DSNet().RXEnqueue(data, len); }));
     Internet = true;
@@ -381,6 +391,8 @@ bool StartInternet(bool* connected)
 
 void StopInternet()
 {
+    InternetFailed = false;
+    Notice = InternetNotice::None;
     if (!Internet)
         return;
     // Frames still queued for the DS would reach it from the next start.
@@ -400,6 +412,13 @@ void StopInternet()
 bool InternetOn()
 {
     return Internet;
+}
+
+InternetNotice TakeInternetNotice()
+{
+    const InternetNotice n = Notice;
+    Notice = InternetNotice::None;
+    return n;
 }
 
 void NoteInternetSend(const u8* frame, int len, u64 us)

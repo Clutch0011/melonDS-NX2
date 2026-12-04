@@ -32,9 +32,9 @@ and play at full speed. DSi mode is experimental.
   banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
-- **Internet connection** for Nintendo WFC replacement servers: Settings > Wireless > Internet connection (off by
-  default, may be set per game) sends the DS's Wi-Fi traffic out through the Switch's connection, as PC melonDS does
-  (libslirp). Enter the server's DNS in the game's WFC connection settings: with an automatic DNS, names are looked up
+- **Internet connection** for Nintendo WFC replacement servers, as on PC melonDS: the DS's Wi-Fi traffic through the
+  access point melonAP goes out through the Switch's connection (libslirp). There is nothing to turn on: it starts when
+  a game first goes online and stops when the game ends. Enter the server's DNS in the game's WFC connection settings: with an automatic DNS, names are looked up
   by the Switch's own DNS server (90DNS, for example, blocks Nintendo's names) and each lookup pauses the game for a
   moment. DHCP, DNS, the WFC connection test and the TLS connection to the login server work; a whole online session
   is not confirmed yet. Local multiplayer over the LAN is not supported yet. DSi-mode Wi-Fi is upstream's partial

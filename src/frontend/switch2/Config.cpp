@@ -205,14 +205,6 @@ std::vector<SettingDef> MakeSettings()
                  "Asks before Reset and Close game in the in-game menu. When off, they happen at once.",
                  false, 1});
 
-    // ------------------------------------------------------------- Wireless
-    s.push_back({S::Internet, C::Wireless, T::Toggle, "wifi.internet", "Internet connection",
-                 "Lets games go online through the access point melonAP, for the servers that replace "
-                 "Nintendo Wi-Fi Connection. In the game's Nintendo WFC settings, search for an access "
-                 "point, choose melonAP, and set the DNS to that of your server. Needs the Switch to be "
-                 "connected to the internet. When off, melonAP has no network behind it.",
-                 true, 0});
-
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
     return s;
 }
@@ -366,7 +358,6 @@ const char* CategoryName(SettingCategory category)
     case SettingCategory::Input: return T("Input");
     case SettingCategory::Performance: return T("Performance");
     case SettingCategory::Interface: return T("Interface");
-    case SettingCategory::Wireless: return T("Wireless");
     default: return "?";
     }
 }
@@ -381,7 +372,6 @@ const char* CategoryHelp(SettingCategory category)
     case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
     case SettingCategory::Performance: return T("CPU and GPU clock, overlay, latency");
     case SettingCategory::Interface: return T("Language, how the game list looks, confirmations");
-    case SettingCategory::Wireless: return T("Internet connection for Nintendo WFC servers");
     default: return "";
     }
 }

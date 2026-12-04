@@ -49,13 +49,25 @@ void ReleaseSockets(const char* who);
 // one DS: instance 0.
 melonDS::Net& DSNet();
 
-// The internet through libslirp (the DS sees melonAP). Takes the sockets.
-// Settings > Wireless > Internet connection, during a game. connected (if
-// given) tells whether the Switch itself is connected to a network (nifm);
-// the internet starts either way.
-bool StartInternet(bool* connected = nullptr);
+// The internet through libslirp behind melonAP, always there as on PC (no
+// setting): Platform's Net_SendPacket starts it with the DS's first frame
+// through melonAP, so that only games that go online pay for it, and the
+// main loop stops it when the game ends. Takes the sockets. EnsureInternet
+// returns whether it is on; after a failed start it is not tried again
+// before StopInternet. It starts even when the Switch itself is not
+// connected (nifm), with a notice.
+bool EnsureInternet();
 void StopInternet();
 bool InternetOn();
+
+// What the last start has to tell the user, once (the main loop shows it).
+enum class InternetNotice
+{
+    None,
+    StartFailed,
+    NotConnected,
+};
+InternetNotice TakeInternetNotice();
 
 // The DS's frames through melonAP while the internet is on (Platform's
 // Net_* calls, main thread), with the time each call took; Recv with len 0

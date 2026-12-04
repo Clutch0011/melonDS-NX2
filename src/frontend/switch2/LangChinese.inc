@@ -398,10 +398,6 @@ const Entry kChinese[] = {
     {"This is not a state file", "这不是即时存档文件"},
     {"The state file could not be read", "无法读取即时存档文件"},
     {"This state does not fit this game or this version", "此即时存档与本游戏或此版本不符"},
-    {"Internet connection", "互联网连接"},
-    {"Lets games go online through the access point melonAP, for the servers that replace Nintendo Wi-Fi Connection. In the game's Nintendo WFC settings, search for an access point, choose melonAP, and set the DNS to that of your server. Needs the Switch to be connected to the internet. When off, melonAP has no network behind it.", "让游戏通过接入点melonAP上网，用于替代任天堂Wi-Fi连接的服务器。请在游戏的任天堂WFC设置中搜索接入点，选择melonAP，并将DNS设为所用服务器的DNS。需要Switch已连接到互联网。关闭时，melonAP后面没有网络。"},
-    {"Wireless", "无线"},
-    {"Internet connection for Nintendo WFC servers", "用于任天堂WFC服务器的互联网连接"},
     {"The internet connection did not start", "互联网连接未能启动"},
     {"The Switch is not connected to the internet", "Switch未连接到互联网"},
 };
