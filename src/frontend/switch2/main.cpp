@@ -56,6 +56,7 @@
 #include "Theme.h"
 #include "UiFont.h"
 #include "UiRender.h"
+#include "UiSound.h"
 #include "Util.h"
 #include "Video.h"
 
@@ -565,6 +566,7 @@ int main(int argc, char* argv[])
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
         emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
         emu.SetMicMode((Emulator::MicMode)std::clamp(get(SettingId::MicInput), 0, 2));
+        UiSound::SetLevel(get(SettingId::MenuSounds));
         perf.DrawOverlay(overlay);
         overlayChanged = true;
     };

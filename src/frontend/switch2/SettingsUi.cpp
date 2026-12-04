@@ -28,6 +28,7 @@
 #include "Theme.h"
 #include "UiFont.h"
 #include "UiRender.h"
+#include "UiSound.h"
 #include "Util.h"
 
 namespace Switch2
@@ -397,6 +398,28 @@ void SettingsScreen::ClosePopup(bool apply, Action& action)
 }
 
 SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
+{
+    // A click when a direction moves the cursor or the value in a popup, or L
+    // and R move to another category; not while a binding is captured, for a
+    // tap, or for what A, B and the others do.
+    const bool capturing = Capture != CapturePhase::None;
+    const std::array<int, 5> before = CursorState();
+    const Action action = UpdateInput(down, held, touching, touchX, touchY);
+    const u64 moves = kUp | kDown | kLeft | kRight | HidNpadButton_L | HidNpadButton_R;
+    const u64 others = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
+                       HidNpadButton_Minus;
+    if (!capturing && Capture == CapturePhase::None && ((down | held) & moves) && !(down & others) &&
+        CursorState() != before)
+        UiSound::Move();
+    return action;
+}
+
+std::array<int, 5> SettingsScreen::CursorState() const
+{
+    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue};
+}
+
+SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
 {
     if (Capture != CapturePhase::None)
         return UpdateCapture(held, touching, touchX, touchY);

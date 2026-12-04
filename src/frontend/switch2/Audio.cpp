@@ -28,6 +28,7 @@
 #include "SPU.h"
 
 #include "Emulator.h"
+#include "UiSound.h"
 #include "Util.h"
 
 using namespace melonDS;
@@ -590,6 +591,9 @@ void Audio::Fill(AudioOutBuffer* buffer, u64 now)
             samples[i * 2 + 1] = right;
         }
     }
+
+    // The menus' click over it (UiSound.h), with or without a game.
+    UiSound::Mix(samples, kBufferFrames, Rate);
 
     buffer->data_size = kBufferFrames * 2 * sizeof(s16);
 }

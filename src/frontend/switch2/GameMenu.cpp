@@ -28,6 +28,7 @@
 #include "Lang.h"
 #include "Theme.h"
 #include "UiFont.h"
+#include "UiSound.h"
 #include "Util.h"
 
 using melonDS::ARCode;
@@ -420,6 +421,26 @@ GameMenu::Action GameMenu::Activate(Entry entry)
 }
 
 GameMenu::Action GameMenu::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
+{
+    // A click when a direction moves the cursor or changes a value on the
+    // Display page; not for a tap or for what A, B and the others do.
+    const std::array<int, 7> before = CursorState();
+    const Action action = UpdateInput(down, held, touching, touchX, touchY);
+    const u64 moves = kUp | kDown | kLeft | kRight;
+    const u64 others = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
+                       HidNpadButton_Minus;
+    if (((down | held) & moves) && !(down & others) &&
+        (CursorState() != before || action == Action::SettingsChanged))
+        UiSound::Move();
+    return action;
+}
+
+std::array<int, 7> GameMenu::CursorState() const
+{
+    return {(int)Prompt.Open, Prompt.Choice, (int)FocusOn, (int)Selected, SlotSel, CheatSel, DisplaySel};
+}
+
+GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
 {
     if (!Busy.empty())
     {

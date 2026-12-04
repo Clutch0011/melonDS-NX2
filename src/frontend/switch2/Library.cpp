@@ -37,6 +37,7 @@
 #include "Lang.h"
 #include "Theme.h"
 #include "UiFont.h"
+#include "UiSound.h"
 #include "Util.h"
 
 namespace Switch2
@@ -497,6 +498,25 @@ void Library::OpenGameSettings(Action& action)
 }
 
 Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
+{
+    // A click when a direction or a page button moves the cursor, not for a
+    // tap or for what A, B and the others do.
+    const std::array<int, 4> before = CursorState();
+    const Action action = UpdateInput(down, held, touching, touchX, touchY);
+    const u64 moves = kUp | kDown | kLeft | kRight | kPageUp | kPageDown;
+    const u64 others = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
+                       HidNpadButton_Minus;
+    if (((down | held) & moves) && !(down & others) && CursorState() != before)
+        UiSound::Move();
+    return action;
+}
+
+std::array<int, 4> Library::CursorState() const
+{
+    return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()]};
+}
+
+Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
 {
     Action action = Action::None;
     down |= PendingDown;

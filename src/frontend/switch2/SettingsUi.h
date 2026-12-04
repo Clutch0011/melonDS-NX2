@@ -19,6 +19,7 @@
 #ifndef SWITCH2_SETTINGSUI_H
 #define SWITCH2_SETTINGSUI_H
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -111,6 +112,10 @@ private:
     void KeepRowVisible();
     float RowTop(int index) const; // on screen
     int CategoryCount() const; // with the "use all-game settings" entry for one game
+    // One frame of input, without the menu sound (Update adds it).
+    Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
+    // Where the cursor is, to hear when it moves (UiSound).
+    std::array<int, 5> CursorState() const;
     Action UpdateHome(u64 down, u64 nav);
     Action UpdateCategory(u64 down, u64 nav);
     Action UpdatePopup(u64 down, u64 nav);

@@ -209,6 +209,10 @@ std::vector<SettingDef> MakeSettings()
     s.push_back({S::ConfirmActions, C::Interface, T::Toggle, "menu.confirm_reset_close", "Ask before reset or close",
                  "Asks before Reset and Close game in the in-game menu. When off, they happen at once.",
                  false, 1});
+    s.push_back({S::MenuSounds, C::Interface, T::Choice, "menu.sounds", "Menu sounds",
+                 "A short sound each time the cursor moves to another item in the menus. The console's volume "
+                 "applies to it too.",
+                 false, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
 
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
     return s;

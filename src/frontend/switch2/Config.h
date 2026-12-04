@@ -74,6 +74,7 @@ enum class SettingId
     Language,
     FileNames,
     ConfirmActions,
+    MenuSounds,
     Count,
 };
 

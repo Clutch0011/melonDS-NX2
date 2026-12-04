@@ -19,6 +19,7 @@
 #ifndef SWITCH2_GAMEMENU_H
 #define SWITCH2_GAMEMENU_H
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -144,6 +145,10 @@ private:
     // The slot index used for "Undo load" in the slot grid.
     static constexpr int kUndoCell = SaveStates::kSlots;
 
+    // One frame of input, without the menu sound (Update adds it).
+    Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
+    // Where the cursor is, to hear when it moves (UiSound).
+    std::array<int, 7> CursorState() const;
     Action Activate(Entry entry);
     Action UpdateStates(u64 down, u64 nav);
     Action UpdateCheats(u64 down, u64 nav);

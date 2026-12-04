@@ -19,6 +19,7 @@
 #ifndef SWITCH2_LIBRARY_H
 #define SWITCH2_LIBRARY_H
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,10 @@ private:
     // Recent and Games each keep their own list and position.
     bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
     int ListIndex() const { return CurrentPage == Page::Recent ? 0 : 1; }
+    // One frame of input, without the menu sound (Update adds it).
+    Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
+    // Where the cursor is, to hear when it moves (UiSound).
+    std::array<int, 4> CursorState() const;
     std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
 
     // Lists a folder; false (and a message) if it cannot be opened, and
