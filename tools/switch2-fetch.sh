@@ -71,7 +71,15 @@ EOF
 
 names=$(printf '%s,' "$@")
 names=${names%,}
-(cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$script")" -Names "$names" -Folder "$folder") | tr -d '\r'
+# Copies left from an earlier run must not pass for new ones.
+for n in "$@"; do
+    rm -f "$stage/$n"
+done
+out=$( (cd /mnt/c && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$script")" -Names "$names" -Folder "$folder") | tr -d '\r')
+printf '%s\n' "$out"
+case "$out" in
+    error:*) exit 1 ;;
+esac
 
 mkdir -p "$dest"
 for n in "$@"; do
