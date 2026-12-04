@@ -140,6 +140,8 @@ const Entry kItalian[] = {
     {"RS Up", "Lev. dx su"},
     {"RS Right", "Lev. dx destra"},
     {"RS Down", "Lev. dx giù"},
+    {"L Stick Click", "Pressione lev. sx"},
+    {"R Stick Click", "Pressione lev. dx"},
     {"Left SL", "SL sinistro"},
     {"Left SR", "SR sinistro"},
     {"Right SL", "SL destro"},

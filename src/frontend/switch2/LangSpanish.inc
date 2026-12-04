@@ -140,6 +140,8 @@ const Entry kSpanish[] = {
     {"RS Up", "Stick der. arriba"},
     {"RS Right", "Stick der. derecha"},
     {"RS Down", "Stick der. abajo"},
+    {"L Stick Click", "Pulsar stick izq."},
+    {"R Stick Click", "Pulsar stick der."},
     {"Left SL", "SL izq."},
     {"Left SR", "SR izq."},
     {"Right SL", "SL der."},

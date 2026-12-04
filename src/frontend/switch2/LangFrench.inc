@@ -140,6 +140,8 @@ const Entry kFrench[] = {
     {"RS Up", "Stick D haut"},
     {"RS Right", "Stick D droite"},
     {"RS Down", "Stick D bas"},
+    {"L Stick Click", "Clic stick G"},
+    {"R Stick Click", "Clic stick D"},
     {"Left SL", "SL gauche"},
     {"Left SR", "SR gauche"},
     {"Right SL", "SL droit"},

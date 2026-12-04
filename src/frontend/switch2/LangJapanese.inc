@@ -140,6 +140,8 @@ const Entry kJapanese[] = {
     {"RS Up", "Rスティック上"},
     {"RS Right", "Rスティック右"},
     {"RS Down", "Rスティック下"},
+    {"L Stick Click", "Lスティック押し込み"},
+    {"R Stick Click", "Rスティック押し込み"},
     {"Left SL", "左SL"},
     {"Left SR", "左SR"},
     {"Right SL", "右SL"},

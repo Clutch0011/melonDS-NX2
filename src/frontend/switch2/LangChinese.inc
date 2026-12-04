@@ -140,6 +140,8 @@ const Entry kChinese[] = {
     {"RS Up", "右摇杆上"},
     {"RS Right", "右摇杆右"},
     {"RS Down", "右摇杆下"},
+    {"L Stick Click", "按下左摇杆"},
+    {"R Stick Click", "按下右摇杆"},
     {"Left SL", "左SL"},
     {"Left SR", "左SR"},
     {"Right SL", "右SL"},

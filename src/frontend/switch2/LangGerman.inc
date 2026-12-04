@@ -140,6 +140,8 @@ const Entry kGerman[] = {
     {"RS Up", "R-Stick oben"},
     {"RS Right", "R-Stick rechts"},
     {"RS Down", "R-Stick unten"},
+    {"L Stick Click", "L-Stick drücken"},
+    {"R Stick Click", "R-Stick drücken"},
     {"Left SL", "SL links"},
     {"Left SR", "SR links"},
     {"Right SL", "SL rechts"},

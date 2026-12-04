@@ -27,7 +27,9 @@ namespace Switch2
 {
 
 // Icons that UiFont draws as characters of the text, in its colour: a
-// button label may hold one (Config.cpp, kButtonNames). Private-use
+// label may hold one. None does at present (the stick press is written
+// out, "L Stick Click", in Config.cpp's kButtonNames); kept for when one
+// is wanted. Private-use
 // codepoints, apart from those of the console's button font (U+E0xx).
 // Drawn from shapes at the size asked for, so they stay sharp at 1x and
 // 1.5x. No dependency on the console: tools/switch2-icons-preview.cpp

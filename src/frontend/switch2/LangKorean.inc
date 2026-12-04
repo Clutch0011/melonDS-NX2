@@ -140,6 +140,8 @@ const Entry kKorean[] = {
     {"RS Up", "R스틱 위"},
     {"RS Right", "R스틱 오른쪽"},
     {"RS Down", "R스틱 아래"},
+    {"L Stick Click", "L스틱 누르기"},
+    {"R Stick Click", "R스틱 누르기"},
     {"Left SL", "왼쪽 SL"},
     {"Left SR", "왼쪽 SR"},
     {"Right SL", "오른쪽 SL"},
