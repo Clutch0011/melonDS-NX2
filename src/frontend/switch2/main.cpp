@@ -245,7 +245,8 @@ void CloseStdio()
 
 void LogSystemInfo()
 {
-    LogPrint("melonDS NX2 %s (melonDS %s), built %s %s\n", MELONDS_NX2_VERSION, MELONDS_VERSION, __DATE__, __TIME__);
+    LogPrint("melonDS NX2 %s (melonDS master %s, version %s), built %s %s\n", MELONDS_NX2_VERSION, MELONDS_NX2_UPSTREAM,
+             MELONDS_VERSION, __DATE__, __TIME__);
 
     const u32 hos = hosversionGet();
     LogPrint("system: version %u.%u.%u, applet type %d\n",

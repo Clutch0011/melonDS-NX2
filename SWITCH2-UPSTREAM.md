@@ -4,7 +4,8 @@ This file lists everything that behaves differently from upstream melonDS, and e
 have. Use it as the reference when comparing results with melonDS on PC and when merging upstream. Update it whenever
 something is added or changed.
 
-- Base: upstream `master` 361ffa95 (2026-11-18).
+- Base: upstream `master` 361ffa95 (2026-11-18). The About page and the log name it (`MELONDS_NX2_UPSTREAM` in
+  `src/frontend/switch2/CMakeLists.txt`): update it with this line when merging upstream.
 - When comparing with a PC release: the latest release 1.1 (2025-11-18) and older versions **do not have the new OpenGL
   2D renderer** (upstream #2553, merged 2026-01-31). In those releases, choosing OpenGL still draws 2D (layers, blending,
   brightness effects, capture) in software and only 3D on the GPU. This build draws 2D with GPU shaders too, so its

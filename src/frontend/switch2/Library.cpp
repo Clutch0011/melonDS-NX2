@@ -1318,8 +1318,8 @@ void Library::DrawAbout(UiRender& ui)
     else
         ui.Rect(x, 52, 64, 64, c.Accent, 32);
     Font.Draw(ui, x + 88, 52, "melonDS NX2", 34, c.Ink, FontWeight::Medium);
-    // The port's version, then the melonDS it is built on.
-    const std::string version = MELONDS_NX2_VERSION " (melonDS " MELONDS_VERSION ")";
+    // The port's version, then the upstream commit its core is built on.
+    const std::string version = MELONDS_NX2_VERSION " (melonDS master " MELONDS_NX2_UPSTREAM ")";
     Font.Draw(ui, x + 88, 100, TF("Version %s, built %s %s", version.c_str(), __DATE__, __TIME__).c_str(), 16, c.Dim);
 
     float y = 168;

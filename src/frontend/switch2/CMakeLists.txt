@@ -123,7 +123,14 @@ endif()
 # melonDS NX2's own version (the port's releases), apart from melonDS's
 # (MELONDS_VERSION in version.h, the core it is built on).
 set(MELONDS_NX2_VERSION "1.1")
-target_compile_definitions(melonDS-NX2 PRIVATE "MELONDS_NX2_VERSION=\"${MELONDS_NX2_VERSION}\"")
+# The upstream master commit the core is based on (SWITCH2-UPSTREAM.md,
+# "Base"); update both when merging upstream. melonDS's own version number
+# (MELONDS_VERSION, 1.1) stays at its last release between releases, so the
+# About page and the log name this commit instead.
+set(MELONDS_NX2_UPSTREAM "361ffa95")
+target_compile_definitions(melonDS-NX2 PRIVATE
+    "MELONDS_NX2_VERSION=\"${MELONDS_NX2_VERSION}\""
+    "MELONDS_NX2_UPSTREAM=\"${MELONDS_NX2_UPSTREAM}\"")
 
 nx_generate_nacp(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/melonDS-NX2.nacp"
