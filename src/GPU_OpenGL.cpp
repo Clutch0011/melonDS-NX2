@@ -173,7 +173,10 @@ bool GLRenderer::Init()
     glGenTextures(1, &CaptureSyncTex);
     glBindTexture(GL_TEXTURE_2D, CaptureSyncTex);
     glTexParams(GL_TEXTURE_2D, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB5_A1, 256, 256, 0, GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, nullptr);
+    // Switch 2: GL_RGBA8, read back as bytes and packed to 1555 on the CPU
+    // (ReadCaptureRGBA8), in place of upstream's GL_RGB5_A1 read as
+    // GL_UNSIGNED_SHORT_1_5_5_5_REV. See SWITCH2-UPSTREAM.md.
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 
     glGenFramebuffers(1, &CaptureSyncFB);
     glBindFramebuffer(GL_FRAMEBUFFER, CaptureSyncFB);
@@ -864,6 +867,29 @@ void GLRenderer::DownscaleCapture(int width, int height, int layer)
     glDrawArrays(GL_TRIANGLES, 0, 2*3);
 }
 
+// Switch 2: reads rows rows of the given width, from row y of the bound read
+// framebuffer (CaptureSyncFB, GL_RGBA8), into VRAM at dst as 1555 colors.
+// Upstream reads a GL_RGB5_A1 target as GL_UNSIGNED_SHORT_1_5_5_5_REV. On
+// OunceVK's zink (2026-12), after a game that read captures back that way
+// (Metroid Prime Hunters), the app crashed in eglDestroyContext at exit,
+// every time; read as bytes, it did not. The values are the same: the
+// downscale shader writes 5-bit steps (c / 31), which go to 8 bits and back
+// exactly, whether the GPU rounds or truncates.
+static void ReadCaptureRGBA8(int y, int width, int rows, u8* dst)
+{
+    static u32 bytes[256 * 256];
+    glReadPixels(0, y, width, rows, GL_RGBA, GL_UNSIGNED_BYTE, bytes);
+    u16* out = (u16*)dst;
+    for (int i = 0; i < width * rows; i++)
+    {
+        const u32 p = bytes[i];
+        const u32 r = ((p & 0xFF) * 31 + 127) / 255;
+        const u32 g = (((p >> 8) & 0xFF) * 31 + 127) / 255;
+        const u32 b = (((p >> 16) & 0xFF) * 31 + 127) / 255;
+        out[i] = (u16)(r | (g << 5) | (b << 10) | ((p >> 31) ? 0x8000 : 0));
+    }
+}
+
 void GLRenderer::SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete)
 {
     if (!complete)
@@ -879,8 +905,7 @@ void GLRenderer::SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete)
 
         glBindFramebuffer(GL_READ_FRAMEBUFFER, CaptureSyncFB);
 
-        glReadPixels(0, 0, 128, 128,
-                     GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, &vram[start * 64 * 512]);
+        ReadCaptureRGBA8(0, 128, 128, &vram[start * 64 * 512]);
 
         for (u32 j = start * 64; j < (start+1) * 64; j++)
             GPU.VRAMDirty[bank][j] = true;
@@ -898,8 +923,7 @@ void GLRenderer::SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete)
             if (end > 4)
                 end = 4;
 
-            glReadPixels(0, pos * 64, 256, (end - pos) * 64,
-                         GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, &vram[pos * 64 * 512]);
+            ReadCaptureRGBA8(pos * 64, 256, (end - pos) * 64, &vram[pos * 64 * 512]);
 
             for (u32 j = pos * 64; j < end * 64; j++)
                 GPU.VRAMDirty[bank][j] = true;
