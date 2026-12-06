@@ -550,10 +550,13 @@ bool Video::CreateResources()
 
 void Video::Shutdown()
 {
+    // Each step logged: see the shutdown in main.cpp.
+    Log(LogLevel::Info, "exit: video: flip probe\n");
     Flips.Stop(); // before the layer goes with the window
 
     if (Context != EGL_NO_CONTEXT)
     {
+        Log(LogLevel::Info, "exit: video: GL objects\n");
         if (ScreenTexture) glDeleteTextures(1, &ScreenTexture);
         if (CanvasTexture) glDeleteTextures(1, &CanvasTexture);
         if (OverlayTexture) glDeleteTextures(1, &OverlayTexture);
@@ -577,12 +580,17 @@ void Video::Shutdown()
 
     if (Display != EGL_NO_DISPLAY)
     {
+        Log(LogLevel::Info, "exit: video: eglMakeCurrent\n");
         eglMakeCurrent(Display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        Log(LogLevel::Info, "exit: video: eglDestroyContext\n");
         if (Context != EGL_NO_CONTEXT)
             eglDestroyContext(Display, Context);
+        Log(LogLevel::Info, "exit: video: eglDestroySurface\n");
         if (Surface != EGL_NO_SURFACE)
             eglDestroySurface(Display, Surface);
+        Log(LogLevel::Info, "exit: video: eglTerminate\n");
         eglTerminate(Display);
+        Log(LogLevel::Info, "exit: video: EGL done\n");
     }
     Display = EGL_NO_DISPLAY;
     Context = EGL_NO_CONTEXT;

@@ -152,12 +152,16 @@ void Audio::Shutdown()
     if (!Started)
         return;
 
+    // Each step logged: see the shutdown in main.cpp.
+    Log(LogLevel::Info, "exit: audio: thread\n");
     Running = false;
     UnregisterThread(AudioThread.handle);
     threadWaitForExit(&AudioThread);
     threadClose(&AudioThread);
 
+    Log(LogLevel::Info, "exit: audio: audoutStopAudioOut\n");
     audoutStopAudioOut();
+    Log(LogLevel::Info, "exit: audio: audoutExit\n");
     audoutExit();
 
     for (int i = 0; i < kNumBuffers; i++)

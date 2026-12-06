@@ -172,8 +172,11 @@ Library::Library(RomInfoCache& roms, UiFont& font, Config& config, const std::st
 
 Library::~Library()
 {
+    // Each step logged: see the shutdown in main.cpp.
+    LogPrint("exit: library: icons\n");
     ClearItems(GameItems);
     ClearItems(RecentItems);
+    LogPrint("exit: library: psmExit\n");
     if (PsmReady)
         psmExit();
 }

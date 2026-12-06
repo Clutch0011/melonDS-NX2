@@ -228,6 +228,8 @@ std::string UiFont::SharedFontSummary() const
 
 void UiFont::Shutdown()
 {
+    // Each step logged: see the shutdown in main.cpp.
+    LogPrint("exit: fonts: atlas and glyphs\n");
     if (Atlas)
         glDeleteTextures(1, &Atlas);
     Atlas = 0;
@@ -235,6 +237,7 @@ void UiFont::Shutdown()
     FaceCache.clear();
     for (int i = kBuiltinFaces; i < kFaces; i++)
         Faces[i].Loaded = false;
+    LogPrint("exit: fonts: plExit\n");
     if (SharedFonts)
         plExit();
     SharedFonts = false;

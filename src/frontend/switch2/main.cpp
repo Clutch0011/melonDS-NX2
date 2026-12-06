@@ -314,6 +314,38 @@ void ShowFatalError(const char* message)
     consoleExit(nullptr);
 }
 
+// Logs each step of the shutdown before it runs, with the time the step
+// before took.
+class ExitTrace
+{
+public:
+    void Step(const char* name)
+    {
+        const u64 now = TimeUS();
+        if (Current)
+            LogPrint("exit: %s (%s took %.1f ms)\n", name, Current, (now - StepStart) / 1000.0);
+        else
+        {
+            LogPrint("exit: %s\n", name);
+            Start = now;
+        }
+        Current = name;
+        StepStart = now;
+    }
+
+    void Done()
+    {
+        const u64 now = TimeUS();
+        LogPrint("exit: all steps done (%s took %.1f ms; %.1f ms in all, log writes included)\n",
+                 Current ? Current : "-", (now - StepStart) / 1000.0, (now - Start) / 1000.0);
+    }
+
+private:
+    const char* Current = nullptr;
+    u64 Start = 0;
+    u64 StepStart = 0;
+};
+
 }
 
 int main(int argc, char* argv[])
@@ -1258,23 +1290,46 @@ int main(int argc, char* argv[])
         }
     }
 
+    // The shutdown is logged step by step and written at once, not by the
+    // writer thread every 250 ms, so that after a crash here the last line
+    // in the log names the step that did not finish (it found the crash in
+    // eglDestroyContext after capture read-backs, 2026-12-07, see
+    // GPU_OpenGL.cpp). The writes add about 60 ms.
+    LogSetImmediate(true);
     LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
+    ExitTrace trace;
+    trace.Step("stop the game");
     stopGame();
+    trace.Step("stop the probes");
     micProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
+    trace.Step("network");
     Network::Shutdown();
+    trace.Step("save the settings");
     config.Save();
+    trace.Step("JIT code memory");
     Emulator::ShutdownJIT(); // the code memory outlives each console; hbloader reuses the process
+    trace.Step("clocks");
     clock.Shutdown(); // back to the rates before, for the next program
+    trace.Step("power");
     power.Shutdown();
+    trace.Step("audio");
     audio.Shutdown();
+    trace.Step("ROM list");
     roms.Stop();
+    trace.Step("in-game menu");
     menu.Close();
+    trace.Step("library");
     library.reset();
+    trace.Step("fonts");
     font.Shutdown();
+    trace.Step("interface");
     ui.Shutdown();
+    trace.Step("video");
     video.Shutdown();
+    trace.Step("applet hook");
     appletUnhook(&appletHookCookie);
+    trace.Done();
     LogPrint("exiting\n");
     LogShutdown();
     CloseStdio();
