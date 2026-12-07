@@ -121,6 +121,16 @@ bool FileExists(const std::string& path)
     return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
+bool KeepPreviousFile(const std::string& name, const std::string& previous)
+{
+    const std::string from = DataPath(name);
+    const std::string to = DataPath(previous);
+    if (!FileExists(from))
+        return false;
+    remove(to.c_str());
+    return rename(from.c_str(), to.c_str()) == 0;
+}
+
 bool DirExists(const std::string& path)
 {
     struct stat st;

@@ -45,6 +45,10 @@ bool DirExists(const std::string& path);
 // Creates the directory and its parents. Returns true if it exists afterwards.
 bool MakeDirs(const std::string& path);
 
+// In the data directory: renames name to previous, in place of the old
+// previous (the logs of the run before). False when there was no name.
+bool KeepPreviousFile(const std::string& name, const std::string& previous);
+
 // Time since UtilInit().
 u64 TimeUS();
 u64 TimeMS();

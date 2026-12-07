@@ -85,7 +85,7 @@ PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives i
 | `usrcheat.dat` | Optional cheat database to import codes from (also found next to the ROM or in `sdmc:/`) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
 | `recent.txt`, `lastdir.txt`, `romcache.bin`, `rtc.bin` | Recent games, the last opened folder, the banner cache, the DS clock state |
-| `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run |
+| `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run; those of the run before are kept as `melonDS.prev.log`, `stderr.prev.log`, `stdout.prev.log`. If the app crashed or froze, `melonDS.log` says so near its top ("previous run: did NOT end normally", with the last line of the previous log): send both logs with a bug report |
 
 Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a bootable DS/DS Lite firmware dump.
 

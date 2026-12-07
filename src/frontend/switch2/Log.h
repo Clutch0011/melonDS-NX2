@@ -30,8 +30,14 @@ namespace Switch2
 // card, and it does not disturb the timings that it reports.
 //
 // With toStdout the text goes to stdout (the nxlink host), otherwise to
-// melonDS.log in the data directory.
+// melonDS.log in the data directory. The log of the run before is kept as
+// melonDS.prev.log.
 void LogInit(bool toStdout);
+
+// Logs how the run before ended, from melonDS.prev.log: normally when its
+// last line is "exiting", otherwise (a crash, a freeze, the system closing
+// it) with its build and last line. Once, after LogInit.
+void LogReportPrevious();
 
 // Writes what is left and stops the writer thread.
 void LogShutdown();
@@ -39,6 +45,22 @@ void LogShutdown();
 // written to the file at once, so that a crash during startup leaves the
 // log up to it (the writer thread waits up to 250 ms).
 void LogSetImmediate(bool on);
+
+// Messages are written at once while one of these lives, then as before:
+// around the moments when a crash would come with no warning (a console made
+// or freed, a state saved or loaded), so that the log goes up to it. Each
+// line then costs a write to the card (about 1-3 ms): not for every frame.
+class LogImmediateScope
+{
+public:
+    LogImmediateScope();
+    ~LogImmediateScope();
+    LogImmediateScope(const LogImmediateScope&) = delete;
+    LogImmediateScope& operator=(const LogImmediateScope&) = delete;
+
+private:
+    bool Was;
+};
 
 // Appends text. Each line starts with the time since startup in seconds.
 void LogPrint(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

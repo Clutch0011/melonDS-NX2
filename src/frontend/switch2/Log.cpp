@@ -18,6 +18,7 @@
 
 #include "Log.h"
 
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -45,7 +46,7 @@ constexpr int kWriterPriority = 0x3B; // below every emulation thread
 ::Mutex Lock;
 ::Mutex WriteLock; // held while text is taken and written, so that it stays in order
 ::CondVar Wake;
-bool Immediate = false;
+std::atomic<bool> Immediate {false};
 std::string Pending;    // guarded by Lock
 size_t DroppedBytes = 0; // guarded by Lock
 bool AtLineStart = true; // guarded by Lock
@@ -55,6 +56,10 @@ bool Started = false;
 ::Thread Writer;
 FILE* Out = nullptr;
 bool OwnsOut = false;
+bool KeptPrevious = false; // melonDS.prev.log is the run before's
+
+constexpr const char* kLogName = "melonDS.log";
+constexpr const char* kPreviousLogName = "melonDS.prev.log";
 
 void WriteOut(const std::string& text, size_t dropped)
 {
@@ -124,7 +129,8 @@ void LogInit(bool toStdout)
 
     if (!toStdout)
     {
-        Out = fopen(DataPath("melonDS.log").c_str(), "w");
+        KeptPrevious = KeepPreviousFile(kLogName, kPreviousLogName);
+        Out = fopen(DataPath(kLogName).c_str(), "w");
         OwnsOut = Out != nullptr;
     }
     if (!Out)
@@ -212,6 +218,77 @@ void LogPrintV(const char* fmt, va_list args)
 void LogSetImmediate(bool on)
 {
     Immediate = on;
+}
+
+LogImmediateScope::LogImmediateScope() : Was(Immediate.exchange(true))
+{
+}
+
+LogImmediateScope::~LogImmediateScope()
+{
+    Immediate = Was;
+}
+
+void LogReportPrevious()
+{
+    if (!KeptPrevious)
+        return;
+    FILE* f = fopen(DataPath(kPreviousLogName).c_str(), "rb");
+    if (!f)
+        return;
+
+    // Lines without their "[  time] " stamp, and without the line end.
+    auto strip = [](std::string line)
+    {
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+            line.pop_back();
+        if (line.size() > 13 && line[0] == '[' && line[11] == ']' && line[12] == ' ')
+            return line.substr(13);
+        return line;
+    };
+
+    char buffer[4096];
+    std::string first;
+    if (fgets(buffer, sizeof(buffer), f))
+        first = strip(buffer);
+
+    // The last line: from the file's last 4 KB.
+    std::string last;
+    std::string lastStamped;
+    if (fseek(f, 0, SEEK_END) == 0)
+    {
+        const long size = ftell(f);
+        const long from = size > (long)sizeof(buffer) - 1 ? size - ((long)sizeof(buffer) - 1) : 0;
+        fseek(f, from, SEEK_SET);
+        const size_t n = fread(buffer, 1, sizeof(buffer) - 1, f);
+        buffer[n] = 0;
+        std::string tail(buffer, n);
+        while (!tail.empty() && (tail.back() == '\n' || tail.back() == '\r'))
+            tail.pop_back();
+        const size_t nl = tail.rfind('\n');
+        lastStamped = nl == std::string::npos ? tail : tail.substr(nl + 1);
+        last = strip(lastStamped);
+    }
+    fclose(f);
+
+    if (first.empty() && last.empty())
+    {
+        LogPrint("previous run: its log is empty (it ended before writing anything)\n");
+        return;
+    }
+    if (last == "exiting")
+    {
+        LogPrint("previous run: ended normally\n");
+        return;
+    }
+    if (last.compare(0, 8, "exiting:") == 0)
+    {
+        LogPrint("previous run: ended by itself, %s\n", last.c_str());
+        return;
+    }
+    LogPrint("previous run: did NOT end normally (a crash, a freeze or the system closing it); "
+             "it was \"%s\"; its last line: \"%s\"; its log is %s\n",
+             first.c_str(), lastStamped.c_str(), kPreviousLogName);
 }
 
 void LogPrint(const char* fmt, ...)

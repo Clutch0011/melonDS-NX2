@@ -231,6 +231,10 @@ void OpenStdio()
         return;
     }
 
+    // Those of the run before are kept (stderr.prev.log: Mesa's last words
+    // before a crash), as melonDS.log is (Log.h).
+    KeepPreviousFile("stdout.log", "stdout.prev.log");
+    KeepPreviousFile("stderr.log", "stderr.prev.log");
     if (freopen(DataPath("stdout.log").c_str(), "w", stdout))
         setvbuf(stdout, nullptr, _IOFBF, kStdoutBuffer);
     if (freopen(DataPath("stderr.log").c_str(), "w", stderr))
@@ -355,6 +359,7 @@ int main(int argc, char* argv[])
     OpenStdio();
     LogInit(NxlinkActive);
     LogSystemInfo();
+    LogReportPrevious();
 
     // Before the video: the output resolution is chosen at startup.
     Config config;
@@ -365,6 +370,7 @@ int main(int argc, char* argv[])
     Video video;
     if (!video.Init(output720 ? 1280 : 1920, output720 ? 720 : 1080))
     {
+        LogPrint("exiting: OpenGL did not start\n"); // not a crash, for the next run's report
         LogShutdown();
         ShowFatalError("Could not start OpenGL (EGL + Zink).");
         CloseStdio();
@@ -377,6 +383,7 @@ int main(int argc, char* argv[])
     if (!ui.Init() || !font.Init())
     {
         video.Shutdown();
+        LogPrint("exiting: the interface did not start\n");
         LogShutdown();
         ShowFatalError("Could not start the interface (OpenGL shaders or fonts).");
         CloseStdio();

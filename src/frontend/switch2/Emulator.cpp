@@ -51,6 +51,7 @@
 
 #include "Archive.h"
 #include "Lang.h"
+#include "Log.h"
 #include "SaveManager.h"
 #include "Util.h"
 
@@ -783,6 +784,7 @@ static bool ReadZippedROM(const std::string& path, std::unique_ptr<u8[]>& data, 
 bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err,
                        const LoadProgress& progress)
 {
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     Unload();
 
     std::unique_ptr<u8[]> romData;
@@ -872,6 +874,7 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
 
 bool Emulator::BootFirmware(double audioSampleRate, const BootOptions& options, std::string& err)
 {
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     Unload();
 
     const BiosStatus st = CheckBios();
@@ -908,6 +911,8 @@ void Emulator::Unload()
 {
     if (!NDS)
         return;
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
+    const u64 start = TimeUS();
 
     NDS->Stop(); // closes the DS's microphone (Mic_Stop)
     HostMic.Shutdown();
@@ -932,6 +937,7 @@ void Emulator::Unload()
     TimedRenderer = nullptr;
     TimedGL = nullptr;
     NDS.reset();
+    Log(LogLevel::Info, "console: freed (its renderer too) in %.1f ms\n", (TimeUS() - start) / 1000.0);
     // After the console, so that nothing it reports while shutting down is
     // lost; SaveManager's destructor writes whatever is still pending.
     Save.reset();
@@ -1016,6 +1022,7 @@ bool Emulator::QuickSave()
 {
     if (!NDS)
         return false;
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
     auto state = std::make_unique<Savestate>();
     if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
@@ -1033,6 +1040,7 @@ bool Emulator::QuickLoad()
 {
     if (!NDS || !QuickState)
         return false;
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     return LoadStateBuffer(QuickState->Buffer(), QuickState->Length(), "quick load");
 }
 
@@ -1070,6 +1078,7 @@ bool Emulator::UndoLoad()
 {
     if (!NDS || !UndoState)
         return false;
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
     Savestate state(UndoState->Buffer(), UndoState->Length(), false);
     if (state.Error || !NDS->DoSavestate(&state) || state.Error)
@@ -1086,6 +1095,7 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
 {
     if (!NDS)
         return false;
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
     auto state = std::make_unique<Savestate>();
     if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
@@ -1133,6 +1143,7 @@ bool Emulator::LoadStateFile(const std::string& path, std::string& err)
 {
     if (!NDS)
         return false;
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
     FILE* f = fopen(path.c_str(), "rb");
     if (!f)
