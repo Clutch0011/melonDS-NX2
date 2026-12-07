@@ -40,7 +40,7 @@ vec4 FinalColor()
         if ((uDispCnt & (1<<1)) == 0)
         {
             // toon
-            vec3 tooncolor = uToonColors[int(vcol.r * 31)].rgb;
+            vec3 tooncolor = uToonColors[clamp(int(vcol.r * 31), 0, 31)].rgb;
             vcol.rgb = tooncolor;
         }
         else
@@ -83,7 +83,7 @@ vec4 FinalColor()
     {
         if ((uDispCnt & (1<<1)) != 0)
         {
-            vec3 tooncolor = uToonColors[int(vcol.r * 31)].rgb;
+            vec3 tooncolor = uToonColors[clamp(int(vcol.r * 31), 0, 31)].rgb;
             col.rgb = min(col.rgb + tooncolor, 1.0);
         }
     }
