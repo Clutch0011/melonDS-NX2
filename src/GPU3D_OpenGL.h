@@ -161,6 +161,14 @@ private:
     GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
 
     GLuint MainFramebuffer {};
+
+    // The DS 'equal' depth test (polygon attribute bit 14) passes within a margin,
+    // in front or behind: the fragment shader compares against a copy of the depth buffer.
+    GLuint EqualDepthTex {}, EqualDepthFramebuffer {};
+    bool DepthMaskOn = true;
+    mutable bool EqualDepthStale = true; // depth was written since the copy
+    void SetDepthMask(bool on);
+    void BeginEqualDepthTest();
 };
 }
 #endif

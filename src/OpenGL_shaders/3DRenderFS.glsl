@@ -17,6 +17,7 @@ layout(std140) uniform uConfig
 };
 
 uniform int uRenderMode; // 0=opaque 1=translucent 2=shadowmask
+uniform sampler2D EqualDepthTexture; // copy of the depth buffer for the 'equal' depth test
 
 smooth in vec4 fColor;
 smooth in vec2 fTexcoord;
@@ -93,6 +94,18 @@ vec4 FinalColor()
 
 void main()
 {
+    if (uRenderMode != 2 && (fPolygonAttr.x & (1<<14)) != 0)
+    {
+        // DS 'equal' depth test: within 0xFF (W-buffer) or 0x200 (Z-buffer) of the
+        // buffer's depth, in front or behind (see GLRenderer3D::BeginEqualDepthTest)
+        float dstz = texelFetch(EqualDepthTexture, ivec2(gl_FragCoord.xy), 0).r;
+#ifdef WBuffer
+        if (abs(fZ - dstz) > (255.0 / 16777216.0)) discard;
+#else
+        if (abs(gl_FragCoord.z - dstz) > (512.0 / 16777216.0)) discard;
+#endif
+    }
+
     if (uRenderMode == 2)
     {
         oColor = vec4(0,0,0,1);

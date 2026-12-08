@@ -78,6 +78,8 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
     glUniform1i(uni_id, 1);
     uni_id = glGetUniformLocation(prog, "Capture256Texture");
     glUniform1i(uni_id, 2);
+    uni_id = glGetUniformLocation(prog, "EqualDepthTexture");
+    glUniform1i(uni_id, 3);
 
     RenderShader[(int)wbuffer] = prog;
 
@@ -278,6 +280,11 @@ bool GLRenderer3D::Init()
     glGenTextures(1, &AttrBufferTex);
     SetupDefaultTexParams(AttrBufferTex);
 
+    // copy of the depth buffer for the 'equal' depth test
+    glGenTextures(1, &EqualDepthTex);
+    SetupDefaultTexParams(EqualDepthTex);
+    glGenFramebuffers(1, &EqualDepthFramebuffer);
+
     Parent.OutputTex3D = ColorBufferTex;
 
     glEnable(GL_BLEND);
@@ -298,6 +305,8 @@ GLRenderer3D::~GLRenderer3D()
     glDeleteTextures(1, &ColorBufferTex);
     glDeleteTextures(1, &DepthBufferTex);
     glDeleteTextures(1, &AttrBufferTex);
+    glDeleteFramebuffers(1, &EqualDepthFramebuffer);
+    glDeleteTextures(1, &EqualDepthTex);
 
     glDeleteVertexArrays(1, &VertexArrayID);
     glDeleteBuffers(1, &VertexBufferID);
@@ -353,6 +362,8 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons) noexcept
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, ScreenW, ScreenH, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
     glBindTexture(GL_TEXTURE_2D, AttrBufferTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
+    glBindTexture(GL_TEXTURE_2D, EqualDepthTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, ScreenW, ScreenH, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
 
     GLenum fbassign[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
 
@@ -361,6 +372,11 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons) noexcept
     glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, DepthBufferTex, 0);
     glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, AttrBufferTex, 0);
     glDrawBuffers(2, fbassign);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, EqualDepthFramebuffer);
+    glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, EqualDepthTex, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -813,6 +829,7 @@ int GLRenderer3D::RenderSinglePolygon(int i) const
 
     SetupPolygonTexture(rp);
     glDrawElements(rp->PrimType, rp->NumIndices, GL_UNSIGNED_SHORT, (void*)(uintptr_t)(rp->IndicesOffset * 2));
+    if (DepthMaskOn) EqualDepthStale = true;
 
     return 1;
 }
@@ -841,6 +858,7 @@ int GLRenderer3D::RenderPolygonBatch(int i) const
 
     SetupPolygonTexture(rp);
     glDrawElements(primtype, numindices, GL_UNSIGNED_SHORT, (void*)(uintptr_t)(rp->IndicesOffset * 2));
+    if (DepthMaskOn) EqualDepthStale = true;
     return numpolys;
 }
 
@@ -869,6 +887,37 @@ int GLRenderer3D::RenderPolygonEdgeBatch(int i) const
     return numpolys;
 }
 
+void GLRenderer3D::SetDepthMask(bool on)
+{
+    glDepthMask(on ? GL_TRUE : GL_FALSE);
+    DepthMaskOn = on;
+}
+
+void GLRenderer3D::BeginEqualDepthTest()
+{
+    // The DS 'equal' depth test passes when the depth is within a margin of the
+    // buffer's (0x200 with Z-buffering, 0xFF with W-buffering), in front or behind.
+    // GL_LEQUAL alone fails decals that sit a hair behind the surface under them
+    // (Zelda: Phantom Hourglass's flickering blob shadows) and passes any that are
+    // in front. The fragment shader tests both ways against a copy of the depth
+    // buffer, taken again only when depth was written since the last copy.
+    if (EqualDepthStale)
+    {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFramebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, EqualDepthFramebuffer);
+        glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, ScreenW, ScreenH, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
+        EqualDepthStale = false;
+    }
+
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, EqualDepthTex);
+    glActiveTexture(GL_TEXTURE0);
+
+    glDepthFunc(GL_ALWAYS);
+}
+
 void GLRenderer3D::RenderSceneChunk(int y, int h)
 {
     bool flags = GPU3D.RenderPolygonRAM[0]->WBuffer;
@@ -878,9 +927,9 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
 
     GLboolean fogenable = (GPU3D.RenderDispCnt & (1<<7)) ? GL_TRUE : GL_FALSE;
 
-    // TODO: proper 'equal' depth test!
-    // (has margin of +-0x200 in Z-buffer mode, +-0xFF in W-buffer mode)
-    // for now we're using GL_LEQUAL to make it work to some extent
+    // 'equal' depth test: see BeginEqualDepthTest
+    // (margin of +-0x200 in Z-buffer mode, +-0xFF in W-buffer mode)
+    EqualDepthStale = true; // the buffers were just cleared
 
     // STENCIL BUFFER VALUES
     // 1111'1111 : background (clear plane)
@@ -904,7 +953,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
     glColorMaski(1, GL_TRUE, GL_TRUE, fogenable, GL_FALSE);
 
     glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
+    SetDepthMask(true);
 
     glBindVertexArray(VertexArrayID);
 
@@ -923,7 +972,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
         if (rp->PolyData->Translucent) { i++; continue; }
 
         if (rp->PolyData->Attr & (1<<14))
-            glDepthFunc(GL_LEQUAL);
+            BeginEqualDepthTest();
         else
             glDepthFunc(GL_LESS);
 
@@ -998,7 +1047,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                     glDisable(GL_BLEND);
                     glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
                     glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-                    glDepthMask(GL_FALSE);
+                    SetDepthMask(false);
 
                     // render where stencil is 0xFF
                     // set to 0xFE where this polygon z-fails
@@ -1017,7 +1066,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                     u32 polyid = (polyattr >> 24) & 0x3F;
 
                     if (polyattr & (1<<14))
-                        glDepthFunc(GL_LEQUAL);
+                        BeginEqualDepthTest();
                     else
                         glDepthFunc(GL_LESS);
 
@@ -1034,7 +1083,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
                         glStencilMask(0xFF);
 
-                        glDepthMask(GL_TRUE);
+                        SetDepthMask(true);
 
                         RenderSinglePolygon(i);
                     }
@@ -1062,8 +1111,8 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                         glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
                         glStencilMask(~(0x40|polyid)); // heheh
 
-                        if (polyattr & (1<<11)) glDepthMask(GL_TRUE);
-                        else                    glDepthMask(GL_FALSE);
+                        if (polyattr & (1<<11)) SetDepthMask(true);
+                        else                    SetDepthMask(false);
 
                         i += needopaque ? RenderSinglePolygon(i) : RenderPolygonBatch(i);
                     }
@@ -1078,8 +1127,8 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                         glStencilOp(GL_KEEP, GL_KEEP, GL_INVERT);
                         glStencilMask(~(0x40|polyid)); // heheh
 
-                        if (polyattr & (1<<11)) glDepthMask(GL_TRUE);
-                        else                    glDepthMask(GL_FALSE);
+                        if (polyattr & (1<<11)) SetDepthMask(true);
+                        else                    SetDepthMask(false);
 
                         i += needopaque ? RenderSinglePolygon(i) : RenderPolygonBatch(i);
                     }
@@ -1112,7 +1161,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                 glDisable(GL_BLEND);
                 glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
                 glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-                glDepthMask(GL_FALSE);
+                SetDepthMask(false);
 
                 // set stencil bit7 where the shadowmask z-fails
                 glDepthFunc(GL_LESS);
@@ -1129,7 +1178,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                 u32 polyid = (polyattr >> 24) & 0x3F;
 
                 if (polyattr & (1<<14))
-                    glDepthFunc(GL_LEQUAL);
+                    BeginEqualDepthTest();
                 else
                     glDepthFunc(GL_LESS);
 
@@ -1146,7 +1195,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
                     glStencilMask(0xFF);
 
-                    glDepthMask(GL_TRUE);
+                    SetDepthMask(true);
 
                     RenderSinglePolygon(i);
                 }
@@ -1162,7 +1211,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                     glDisable(GL_BLEND);
                     glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
                     glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-                    glDepthMask(GL_FALSE);
+                    SetDepthMask(false);
 
                     // render where polyID matches (ignoring other bits)
                     // clear bit7 where it passes
@@ -1182,8 +1231,8 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
                     glStencilMask(0x7F);
 
-                    if (polyattr & (1<<11)) glDepthMask(GL_TRUE);
-                    else                    glDepthMask(GL_FALSE);
+                    if (polyattr & (1<<11)) SetDepthMask(true);
+                    else                    SetDepthMask(false);
 
                     i += RenderSinglePolygon(i);
                 }
@@ -1199,8 +1248,8 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
                     glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
                     glStencilMask(0x7F);
 
-                    if (polyattr & (1<<11)) glDepthMask(GL_TRUE);
-                    else                    glDepthMask(GL_FALSE);
+                    if (polyattr & (1<<11)) SetDepthMask(true);
+                    else                    SetDepthMask(false);
 
                     i += needopaque ? RenderSinglePolygon(i) : RenderPolygonBatch(i);
                 }
@@ -1219,7 +1268,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
         glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
 
         glDepthFunc(GL_ALWAYS);
-        glDepthMask(GL_FALSE);
+        SetDepthMask(false);
         glStencilFunc(GL_ALWAYS, 0, 0);
         glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
         glStencilMask(0);
