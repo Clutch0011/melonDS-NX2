@@ -171,6 +171,10 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
                       Context.Bios.Missing(dsi).c_str(), kDataDir);
         break;
     }
+    case SettingId::GbaSlot:
+        if (Value(SettingId::Console) == kConsoleDSi)
+            return T("The DSi has no GBA slot: set Console to DS first.");
+        break;
     case SettingId::RenderScale:
         if (Value(SettingId::Renderer) == kRendererSoftware)
             return T("The software renderer draws at the DS's own resolution: choose OpenGL first.");

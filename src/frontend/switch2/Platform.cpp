@@ -459,7 +459,8 @@ void WriteNDSSave(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen
 
 void WriteGBASave(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen, void* userdata)
 {
-    // No GBA slot support yet.
+    if (userdata)
+        EmulatorFor(userdata)->OnGbaSaveWrite(savedata, savelen, writeoffset, writelen);
 }
 
 void WriteFirmware(const Firmware& firmware, u32 writeoffset, u32 writelen, void* userdata)
@@ -581,10 +582,29 @@ void AAC_DeInit(AACDecoder* dec) {}
 bool AAC_Configure(AACDecoder* dec, int frequency, int channels) { return false; }
 bool AAC_DecodeFrame(AACDecoder* dec, const void* input, int inputlen, void* output, int outputlen) { return false; }
 
-bool Addon_KeyDown(KeyType type, void* userdata) { return false; }
-void Addon_RumbleStart(u32 len, void* userdata) {}
-void Addon_RumbleStop(void* userdata) {}
-float Addon_MotionQuery(MotionQueryType type, void* userdata) { return 0.0f; }
+// The GBA slot's add-ons (Emulator::InsertGba). No Motion Pak: a still DS.
+bool Addon_KeyDown(KeyType type, void* userdata)
+{
+    return userdata && EmulatorFor(userdata)->OnAddonKey((int)type);
+}
+
+void Addon_RumbleStart(u32 len, void* userdata)
+{
+    if (userdata)
+        EmulatorFor(userdata)->OnRumbleStart(len);
+}
+
+void Addon_RumbleStop(void* userdata)
+{
+    if (userdata)
+        EmulatorFor(userdata)->OnRumbleStop();
+}
+
+float Addon_MotionQuery(MotionQueryType type, void* userdata)
+{
+    // At rest, flat: gravity only (as the Qt frontend without a sensor).
+    return type == MotionAccelerationZ ? 9.80665f : 0.0f;
+}
 
 // ---------------------------------------------------------------------------
 // Dynamic libraries: Horizon homebrew has none.

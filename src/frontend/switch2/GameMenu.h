@@ -37,10 +37,11 @@ namespace Switch2
 class UiFont;
 
 // The menu over the paused game (the Menu hotkey): a list on the left
-// (Continue, Save states, Cheats, Close lid, Reset, Display, Settings, Close
-// game) and, on the right, the page of the selected entry: the eight save
-// state slots with their pictures, the cheat codes, a few display settings
-// (seen at once on the game behind), or a line about the entry. Controller
+// (Continue, Save states, Cheats, Close lid, Reset, Display, GBA slot,
+// Settings, Close game) and, on the right, the page of the selected entry:
+// the eight save state slots with their pictures, the cheat codes, a few
+// display settings (seen at once on the game behind), the GBA slot, or a
+// line about the entry. Controller
 // and touch. It does nothing to the console itself: Update returns what to
 // do, and the caller reports back (SetSlot, SetMessage...).
 class GameMenu
@@ -61,6 +62,18 @@ public:
         SettingsChanged, // a display setting or the cheats switch changed: apply
         CheatsChanged,   // a code was switched: apply the codes, save the file
         ImportCheats,    // read this game's codes from usrcheat.dat (Emulator::ImportCheats)
+        GbaChanged,      // the GBA slot's setting changed: put its cartridge in (SetGba after)
+        PickGbaRom,      // choose the GBA game's ROM (GbaPicker), then GbaChanged's work
+        SolarChanged,    // the solar sensor's light changed: SolarLevel()
+    };
+
+    // The GBA slot as the console has it.
+    struct GbaView
+    {
+        bool Available = false; // the console has one (a DS, not a DSi)
+        std::string Inserted;   // what is in it, as shown; empty when nothing is
+        std::string Error;      // why the chosen cartridge is not in it
+        int Solar = -1;         // the light on a solar sensor (0 to 10), -1 without one
     };
 
     struct GameInfo
@@ -95,6 +108,9 @@ public:
     void SetBusy(const std::string& text) { Busy = text; }
     // The game's cheat file after an import (it may be a new one).
     void SetCheats(melonDS::ARCodeFile* cheats);
+    void SetGba(const GbaView& view);
+    // The light chosen after SolarChanged.
+    int SolarLevel() const { return Gba.Solar; }
 
     // One frame of input: buttons pressed and held, the touch in logical
     // pixels (UiRender).
@@ -105,7 +121,7 @@ public:
     void Render(UiRender& ui);
 
 private:
-    enum class Entry { Continue, SaveStates, Cheats, Lid, Reset, Display, Settings, CloseGame, Count };
+    enum class Entry { Continue, SaveStates, Cheats, Lid, Reset, Display, GbaSlot, Settings, CloseGame, Count };
     enum class Focus { Entries, Page };
 
     struct SlotView
@@ -128,6 +144,7 @@ private:
     {
         bool Open = false;
         std::string Title, Text, Confirm;
+        std::string Cancel; // empty: "Cancel"
         Action OnConfirm = Action::None;
         int SlotNum = 0;
         int Choice = 0; // 0: Cancel (the default), 1: the action
@@ -149,11 +166,21 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 7> MenuState() const;
+    std::array<int, 8> MenuState() const;
     Action Activate(Entry entry);
     Action UpdateStates(u64 down, u64 nav);
     Action UpdateCheats(u64 down, u64 nav);
     Action UpdateDisplay(u64 down, u64 nav);
+    Action UpdateGba(u64 down, u64 nav);
+    // The GBA page's rows: the cartridge, then its ROM (a GBA game) or the
+    // sunlight (a solar sensor) when there is one.
+    enum class GbaRow { Cart, Rom, Sun, None };
+    GbaRow GbaRowAt(int row) const;
+    int GbaRowCount() const;
+    int GbaChoice() const;
+    Action ChangeGba(int row, int direction, bool wrap);
+    // Leaving the GBA page after the slot changed: offer a reset.
+    Action LeaveGba();
     Action UpdateDialog(u64 down, u64 nav);
     void Ask(const std::string& title, const std::string& text, const std::string& confirm, Action action, int slot);
     Action ToggleCheat(int row);
@@ -175,6 +202,11 @@ private:
     void DrawStates(UiRender& ui, bool focused);
     void DrawCheats(UiRender& ui, bool focused);
     void DrawDisplay(UiRender& ui, bool focused);
+    void DrawGba(UiRender& ui, bool focused);
+    // A row of a setting: its name, and its value with chevrons when
+    // selected (or a single one for a row that opens something).
+    void DrawValueRow(UiRender& ui, float x, float y, float w, const char* name, const std::string& value,
+                      bool selected, bool chevrons, u32 valueInk);
     void DrawNote(UiRender& ui, const char* title, const std::string& text);
     void DrawFooter(UiRender& ui);
     void DrawDialog(UiRender& ui);
@@ -194,6 +226,9 @@ private:
     int SlotSel = 0;
     int CheatSel = 0;
     int DisplaySel = 0;
+    int GbaSel = 0;
+    GbaView Gba;
+    std::string GbaAtEntry; // Gba.Inserted when the page took the focus
     std::vector<CheatRow> CheatRows;
     float CheatScroll = 0, CheatScrollTarget = 0;
 

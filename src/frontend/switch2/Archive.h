@@ -44,6 +44,9 @@ constexpr char kSeparator = '|';
 bool IsZipName(const std::string& name);
 // A file name or path that ends in .nds, .dsi, .srl or .ids (any case).
 bool IsRomName(const std::string& name);
+// A file name or path that ends in .gba or .agb (any case): GBA ROMs, for
+// the GBA slot.
+bool IsGbaName(const std::string& name);
 // A path to a file in a zip ("pack.zip|Game.nds").
 bool IsMember(const std::string& path);
 // Splits a member's path; false (and both empty) when path is not one.
@@ -100,7 +103,9 @@ public:
     Error LastError() const { return Last; }
 
     // The DS ROMs in it (by their names' extensions), in the zip's order.
-    std::vector<Member> Roms();
+    std::vector<Member> Roms() { return Members(IsRomName); }
+    // The files whose names pass the test, in the zip's order.
+    std::vector<Member> Members(bool (*accept)(const std::string& name));
     // A member's details; false if there is no file of that name.
     bool Find(const std::string& inner, Member& out);
 

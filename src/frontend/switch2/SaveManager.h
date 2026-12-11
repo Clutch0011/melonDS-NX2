@@ -44,10 +44,14 @@ namespace Switch2
 // - The destructor writes whatever is still pending.
 //
 // Create and destroy it on the emulation (main) thread.
+//
+// With a backup path, the writer first copies the file as it was to that
+// path, once, before its first write (the GBA slot's saves, which other
+// games and emulators share).
 class SaveManager
 {
 public:
-    explicit SaveManager(const std::string& path);
+    explicit SaveManager(const std::string& path, const std::string& backupPath = "");
     ~SaveManager();
 
     SaveManager(const SaveManager&) = delete;
@@ -64,8 +68,12 @@ private:
     void Run();
     // Writes SecondaryBuffer if it holds changes the file does not have.
     void FlushSecondaryBuffer(bool retryOnFailure);
+    // Copies the file at Path to BackupPath (writer side).
+    void CopyBackup();
 
     std::string Path;
+    std::string BackupPath;
+    bool BackupDone = false; // writer side (under SecondaryBufferLock)
 
     // Emulation thread only.
     std::unique_ptr<u8[]> Buffer;

@@ -111,6 +111,11 @@ bool IsRomName(const std::string& name)
     return EndsWith(name, ".nds") || EndsWith(name, ".dsi") || EndsWith(name, ".srl") || EndsWith(name, ".ids");
 }
 
+bool IsGbaName(const std::string& name)
+{
+    return EndsWith(name, ".gba") || EndsWith(name, ".agb");
+}
+
 bool IsMember(const std::string& path)
 {
     return path.find(kSeparator) != std::string::npos;
@@ -278,7 +283,7 @@ void Zip::Close()
     S.reset();
 }
 
-std::vector<Member> Zip::Roms()
+std::vector<Member> Zip::Members(bool (*accept)(const std::string& name))
 {
     std::vector<Member> out;
     if (!IsOpen())
@@ -295,7 +300,7 @@ std::vector<Member> Zip::Roms()
         char name[MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE];
         if (!mz_zip_reader_get_filename(&S->Archive, i, name, sizeof(name)))
             continue;
-        if (!IsRomName(name))
+        if (!accept(name))
             continue;
         Member m;
         m.Name = name;

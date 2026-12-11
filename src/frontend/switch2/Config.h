@@ -42,6 +42,7 @@ enum class SettingId
     JITBranch,
     JITLiteral,
     Cheats,
+    GbaSlot,
     // Display
     ScreenLayout,
     ScreenSizing,
@@ -63,6 +64,7 @@ enum class SettingId
     // Input (the buttons themselves are Bind values)
     FastForwardMode,
     FastForwardSpeed,
+    Rumble,
     // Performance
     CpuClock,
     GpuClock,
@@ -137,6 +139,22 @@ enum LanguageChoice
     kLanguageKorean,
 };
 enum OutputResolutionChoice { kOutput1080p, kOutput720p };
+// What is in the DS's GBA slot (GbaSlot). Game: the GBA ROM of
+// Config::GbaRom. The others are the core's add-ons (GBACart::LoadAddon).
+enum GbaSlotChoice
+{
+    kGbaNone,
+    kGbaGame,
+    kGbaRumble,
+    kGbaExpansion,
+    kGbaSolar1,
+    kGbaSolar2,
+    kGbaSolar3,
+    kGbaGuitar,
+    kGbaChoices,
+};
+// Rumble: the Switch's vibration for the Rumble Pak.
+enum RumbleChoice { kRumbleOff, kRumbleWeak, kRumbleStrong };
 enum RendererChoice { kRendererSoftware, kRendererOpenGL };
 // RenderScale: the index is the scale factor less one (1x to 4x).
 constexpr int kMaxRenderScale = 4;
@@ -171,6 +189,10 @@ enum class Bind
 {
     DSA, DSB, DSSelect, DSStart, DSRight, DSLeft, DSUp, DSDown, DSR, DSL, DSX, DSY,
     Menu, QuickSave, QuickLoad, FastForward, SwapScreens, Mic,
+    // The GBA slot's add-ons: the solar sensor's light (fire once per
+    // press), and the Guitar Grip's four buttons (while held, and only with
+    // the grip in the slot).
+    SunUp, SunDown, GuitarGreen, GuitarRed, GuitarYellow, GuitarBlue,
     Count,
 };
 constexpr int kDSKeyCount = 12;
@@ -234,6 +256,13 @@ public:
     void SetBind(Bind id, u64 buttons);
     void ResetBind(Bind id) { SetBind(id, Binding(id).Default); }
 
+    // The GBA ROM of the GBA slot (kGbaGame) for a game: kept beside the
+    // GbaSlot value that applies to it, in the game's section when the game
+    // has its own GbaSlot, otherwise in [global] (gba.rom). Empty when none
+    // was chosen. SetGbaRom writes it at the same place.
+    std::string GbaRom(const std::string& game) const;
+    void SetGbaRom(const std::string& game, const std::string& path);
+
     // A line of [global] that is no setting of the table, kept as text:
     // values such as wifi.mac and the debug.* switches written by hand. ""
     // when there is none. SetExtra adds or replaces one.
@@ -256,6 +285,10 @@ private:
     };
 
     void ParseLine(Section& section, const std::string& key, const std::string& value, int line);
+    // A non-setting line of a section; "" when there is none. Set adds or
+    // replaces it (an empty value removes it).
+    static std::string SectionExtra(const Section& section, const std::string& key);
+    bool SetSectionExtra(Section& section, const std::string& key, const std::string& value);
     void WriteSection(FILE* f, const Section& section, bool all) const;
 
     SettingValues Global = Defaults();

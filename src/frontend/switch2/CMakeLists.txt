@@ -29,6 +29,7 @@ set(SOURCES_SWITCH2
     UiImages.c
     UiRender.cpp
     GameMenu.cpp
+    GbaPicker.cpp
     SaveStates.cpp
     Lang.cpp
     Clock.cpp
@@ -40,6 +41,7 @@ set(SOURCES_SWITCH2
     NetProbe.cpp
     Network.cpp
     Perf.cpp
+    Rumble.cpp
     SaveManager.cpp
     Util.cpp
 

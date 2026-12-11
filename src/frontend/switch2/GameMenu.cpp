@@ -90,7 +90,7 @@ u32 WithAlpha(u32 color, u32 alpha)
 const char* EntryName(int entry, bool lidClosed)
 {
     static const char* kNames[] = {"Continue", "Save states", "Cheats", "Close lid", "Reset", "Display",
-                                   "Settings", "Close game"};
+                                   "GBA slot", "Settings", "Close game"};
     if (entry == 3 && lidClosed)
         return T("Open lid");
     return T(kNames[entry]);
@@ -115,6 +115,9 @@ void GameMenu::Open(const GameInfo& info)
     SlotSel = 0;
     CheatSel = 0;
     DisplaySel = 0;
+    GbaSel = 0;
+    Gba = GbaView();
+    GbaAtEntry.clear();
     CheatScroll = CheatScrollTarget = 0;
     Prompt = Dialog();
     Busy.clear();
@@ -181,8 +184,91 @@ bool GameMenu::PageFocusable(Entry entry) const
     case Entry::SaveStates: return Game.HasROM;
     case Entry::Cheats: return Game.HasROM;
     case Entry::Display: return true;
+    case Entry::GbaSlot: return Gba.Available;
     default: return false;
     }
+}
+
+// ---------------------------------------------------------------- GBA slot
+
+void GameMenu::SetGba(const GbaView& view)
+{
+    Gba = view;
+    GbaSel = std::clamp(GbaSel, 0, GbaRowCount() - 1);
+}
+
+int GameMenu::GbaChoice() const
+{
+    return DisplayValue(SettingId::GbaSlot);
+}
+
+GameMenu::GbaRow GameMenu::GbaRowAt(int row) const
+{
+    if (row == 0)
+        return GbaRow::Cart;
+    int next = 1;
+    if (GbaChoice() == kGbaGame && row == next++)
+        return GbaRow::Rom;
+    if (Gba.Solar >= 0 && row == next)
+        return GbaRow::Sun;
+    return GbaRow::None;
+}
+
+int GameMenu::GbaRowCount() const
+{
+    return 1 + (GbaChoice() == kGbaGame ? 1 : 0) + (Gba.Solar >= 0 ? 1 : 0);
+}
+
+GameMenu::Action GameMenu::ChangeGba(int row, int direction, bool wrap)
+{
+    switch (GbaRowAt(row))
+    {
+    case GbaRow::Cart:
+    {
+        const SettingDef& d = Setting(SettingId::GbaSlot);
+        const int n = (int)d.Values.size(), v = GbaChoice();
+        int nv = v + direction;
+        nv = wrap ? (nv % n + n) % n : std::clamp(nv, 0, n - 1);
+        if (nv == v)
+            return Action::None;
+        if (Game.GameKey.empty())
+            Cfg.Set(SettingId::GbaSlot, nv);
+        else
+            Cfg.SetGame(SettingId::GbaSlot, Game.GameKey, nv);
+        return Action::GbaChanged;
+    }
+    case GbaRow::Rom:
+        return Action::PickGbaRom;
+    case GbaRow::Sun:
+    {
+        int nv = Gba.Solar + direction;
+        nv = wrap ? (nv % 11 + 11) % 11 : std::clamp(nv, 0, 10);
+        if (nv == Gba.Solar)
+            return Action::None;
+        Gba.Solar = nv;
+        return Action::SolarChanged;
+    }
+    default:
+        return Action::None;
+    }
+}
+
+GameMenu::Action GameMenu::LeaveGba()
+{
+    FocusOn = Focus::Entries;
+    if (Gba.Inserted == GbaAtEntry)
+        return Action::None;
+    GbaAtEntry = Gba.Inserted;
+    // Asked as Reset is (Settings > Interface); never reset unasked.
+    if (!Cfg.Get(SettingId::ConfirmActions))
+    {
+        SetMessage(T("Most games see a new GBA cartridge only after a reset"));
+        return Action::None;
+    }
+    Ask(T("Reset the game?"), T("Most games look at the GBA slot only when they start: reset so that the game sees "
+        "the new cartridge. What you did since you last saved is lost."), T("Reset"), Action::Reset, 0);
+    Prompt.Cancel = T("Later");
+    return Action::None;
 }
 
 // ---------------------------------------------------------------- cheats
@@ -407,6 +493,15 @@ GameMenu::Action GameMenu::Activate(Entry entry)
     case Entry::Display:
         FocusOn = Focus::Page;
         return Action::None;
+    case Entry::GbaSlot:
+        if (!Gba.Available)
+            SetMessage(T("The DSi has no GBA slot."), true);
+        else
+        {
+            FocusOn = Focus::Page;
+            GbaAtEntry = Gba.Inserted;
+        }
+        return Action::None;
     case Entry::Settings:
         return Action::OpenSettings;
     case Entry::CloseGame:
@@ -426,21 +521,23 @@ GameMenu::Action GameMenu::Update(u64 down, u64 held, bool touching, float touch
     // Display page, or another button does something (an action, or a change
     // on screen); a tapped hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 7> before = MenuState();
+    const std::array<int, 8> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
                         HidNpadButton_Minus;
     const bool changed = MenuState() != before;
+    const bool valueChanged = action == Action::SettingsChanged || action == Action::GbaChanged ||
+                              action == Action::SolarChanged;
     if (pressed & buttons ? action != Action::None || changed
-                          : ((pressed | held) & moves) && (changed || action == Action::SettingsChanged))
+                          : ((pressed | held) & moves) && (changed || valueChanged))
         UiSound::Click();
     return action;
 }
 
-std::array<int, 7> GameMenu::MenuState() const
+std::array<int, 8> GameMenu::MenuState() const
 {
-    return {(int)Prompt.Open, Prompt.Choice, (int)FocusOn, (int)Selected, SlotSel, CheatSel, DisplaySel};
+    return {(int)Prompt.Open, Prompt.Choice, (int)FocusOn, (int)Selected, SlotSel, CheatSel, DisplaySel, GbaSel};
 }
 
 GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -489,6 +586,7 @@ GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float 
         case Entry::SaveStates: return UpdateStates(down, nav);
         case Entry::Cheats: return UpdateCheats(down, nav);
         case Entry::Display: return UpdateDisplay(down, nav);
+        case Entry::GbaSlot: return UpdateGba(down, nav);
         default: FocusOn = Focus::Entries; break;
         }
     }
@@ -502,7 +600,11 @@ GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float 
     if (down & HidNpadButton_A)
         return Activate(Selected);
     if ((down & kRight) && PageFocusable(Selected))
+    {
         FocusOn = Focus::Page;
+        if (Selected == Entry::GbaSlot)
+            GbaAtEntry = Gba.Inserted;
+    }
     else if (down & HidNpadButton_B)
         return Action::Continue;
     return Action::None;
@@ -630,6 +732,33 @@ GameMenu::Action GameMenu::UpdateDisplay(u64 down, u64 nav)
     return changed ? Action::SettingsChanged : Action::None;
 }
 
+GameMenu::Action GameMenu::UpdateGba(u64 down, u64 nav)
+{
+    if (down & HidNpadButton_B)
+        return LeaveGba();
+    const int rows = GbaRowCount();
+    if (nav & kUp)
+        GbaSel = std::max(0, GbaSel - 1);
+    else if (nav & kDown)
+        GbaSel = std::min(rows - 1, GbaSel + 1);
+    GbaSel = std::clamp(GbaSel, 0, rows - 1);
+
+    const GbaRow row = GbaRowAt(GbaSel);
+    if (nav & kLeft)
+        return row == GbaRow::Rom ? LeaveGba() : ChangeGba(GbaSel, -1, false);
+    if (nav & kRight)
+        return row == GbaRow::Rom ? Action::None : ChangeGba(GbaSel, 1, false);
+    if (down & HidNpadButton_A)
+        return ChangeGba(GbaSel, 1, true);
+    if ((down & HidNpadButton_Y) && row == GbaRow::Cart && !Game.GameKey.empty() &&
+        Cfg.Overrides(SettingId::GbaSlot, Game.GameKey))
+    {
+        Cfg.ClearGame(SettingId::GbaSlot, Game.GameKey);
+        return Action::GbaChanged;
+    }
+    return Action::None;
+}
+
 GameMenu::Action GameMenu::UpdateDialog(u64 down, u64 nav)
 {
     if (nav & kLeft)
@@ -719,6 +848,12 @@ void GameMenu::Tap(float x, float y, Action& action)
         const int index = (int)floorf((y - kEntryTop) / kEntryStep);
         if (index >= 0 && index < (int)Entry::Count && y - kEntryTop - index * kEntryStep < kEntryH)
         {
+            // Leaving the GBA page after a change asks about a reset first.
+            if (Selected == Entry::GbaSlot && FocusOn == Focus::Page && Gba.Inserted != GbaAtEntry)
+            {
+                action = LeaveGba();
+                return;
+            }
             Selected = (Entry)index;
             FocusOn = Focus::Entries;
             action = Activate(Selected);
@@ -790,6 +925,24 @@ void GameMenu::Tap(float x, float y, Action& action)
         }
         return;
     }
+    case Entry::GbaSlot:
+    {
+        const float top = kCardY + 92;
+        if (!Gba.Available || x < kCardX || x >= kCardX + kCardW || y < top)
+            return;
+        const int index = (int)floorf((y - top) / kRowStep);
+        if (index < 0 || index >= GbaRowCount() || y - top - index * kRowStep >= kRowH)
+            return;
+        if (FocusOn != Focus::Page)
+            GbaAtEntry = Gba.Inserted;
+        const bool again = FocusOn == Focus::Page && index == GbaSel;
+        FocusOn = Focus::Page;
+        GbaSel = index;
+        // The ROM row opens the list at once; the others change on a second tap.
+        if (again || GbaRowAt(index) == GbaRow::Rom)
+            action = ChangeGba(index, 1, true);
+        return;
+    }
     default:
         return;
     }
@@ -819,6 +972,9 @@ void GameMenu::Render(UiRender& ui)
         break;
     case Entry::Display:
         DrawDisplay(ui, FocusOn == Focus::Page);
+        break;
+    case Entry::GbaSlot:
+        DrawGba(ui, FocusOn == Focus::Page);
         break;
     case Entry::Continue:
         DrawNote(ui, T("Continue"), T("Back to the game. B and the Menu hotkey also continue."));
@@ -902,6 +1058,10 @@ void GameMenu::DrawEntries(UiRender& ui)
         case Entry::Display:
             value = Setting(SettingId::ScreenLayout).Label(DisplayValue(SettingId::ScreenLayout));
             break;
+        case Entry::GbaSlot:
+            if (Gba.Available)
+                value = Setting(SettingId::GbaSlot).Label(GbaChoice());
+            break;
         default:
             break;
         }
@@ -913,7 +1073,8 @@ void GameMenu::DrawEntries(UiRender& ui)
             Font.Draw(ui, right, y + 14, value.c_str(), 15, c.Dim);
             right -= 12;
         }
-        const bool dim = ((Entry)i == Entry::SaveStates || (Entry)i == Entry::Cheats) && !Game.HasROM;
+        const bool dim = (((Entry)i == Entry::SaveStates || (Entry)i == Entry::Cheats) && !Game.HasROM) ||
+                         ((Entry)i == Entry::GbaSlot && !Gba.Available);
         const u32 ink = (Entry)i == Entry::CloseGame ? c.Warn : (dim ? c.Faint : c.Ink);
         Font.Draw(ui, x + 22, y + 12, EntryName(i, LidClosed), 18, current ? c.Accent : ink,
                   current ? FontWeight::Medium : FontWeight::Regular, std::max(40.f, right - x - 22));
@@ -1172,6 +1333,141 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
     Font.DrawWrapped(ui, x + 24, ty, w - 48, text, 14, c.Dim);
 }
 
+void GameMenu::DrawValueRow(UiRender& ui, float x, float y, float w, const char* name, const std::string& value,
+                            bool selected, bool chevrons, u32 valueInk)
+{
+    const Palette& c = Theme::Colors();
+    if (selected)
+    {
+        ui.Rect(x, y, w, kRowH, c.Selection, 12);
+        ui.Outline(x - 3, y - 3, w + 6, kRowH + 6, c.Accent, 15, 3);
+    }
+    float vx = x + w - 16;
+    // Selected: chevrons on both sides of a value that changes; a single
+    // one for a row that opens something (always shown).
+    const bool single = !chevrons;
+    if (selected || single)
+    {
+        vx -= Font.Measure(kChevronRight, 22, FontWeight::Medium);
+        Font.Draw(ui, vx, y + 13, kChevronRight, 22, c.Accent, FontWeight::Medium);
+        vx -= 10;
+    }
+    const float nameW = Font.Measure(name, 17);
+    // The value gets what the name leaves (a long ROM name is cut).
+    const float valueMax = std::max(60.f, vx - (x + 20 + nameW + 24) - (selected && !single ? 32 : 0));
+    const float vw = std::min(valueMax, Font.Measure(value.c_str(), 16, FontWeight::Medium));
+    vx -= vw;
+    Font.Draw(ui, vx, y + 18, value.c_str(), 16, valueInk, FontWeight::Medium, vw);
+    if (selected && !single)
+    {
+        vx -= 10 + Font.Measure(kChevronLeft, 22, FontWeight::Medium);
+        Font.Draw(ui, vx, y + 13, kChevronLeft, 22, c.Accent, FontWeight::Medium);
+    }
+    Font.Draw(ui, x + 20, y + 17, name, 17, c.Ink, FontWeight::Regular, std::max(40.f, vx - x - 20 - 10));
+}
+
+void GameMenu::DrawGba(UiRender& ui, bool focused)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(kCardX, kCardY, kCardW, kCardH, WithAlpha(c.Panel, 0xF4), 18);
+    Font.Draw(ui, kCardX + 28, kCardY + 24, T("GBA slot"), 22, c.Ink, FontWeight::Medium);
+    if (!Gba.Available)
+    {
+        Font.DrawWrapped(ui, kCardX + 28, kCardY + 66, kCardW - 56,
+                         T("The DSi has no GBA slot. Set Console to DS in Settings > Emulation to use one."), 16,
+                         c.Dim);
+        return;
+    }
+    const bool perGame = !Game.GameKey.empty();
+    Font.Draw(ui, kCardX + 28, kCardY + 56, T(perGame ? "For this game" : "For all games"), 14,
+              perGame ? c.Accent : c.Dim);
+
+    const float rowX = kCardX + 16, rowW = kCardW - 32;
+    const int choice = GbaChoice();
+    const bool own = perGame && Cfg.Overrides(SettingId::GbaSlot, Game.GameKey);
+    const int rows = GbaRowCount();
+    for (int i = 0; i < rows; i++)
+    {
+        const float y = kCardY + 92 + i * kRowStep;
+        const bool selected = focused && i == GbaSel && !Prompt.Open;
+        switch (GbaRowAt(i))
+        {
+        case GbaRow::Cart:
+            if (own)
+                ui.Rect(rowX + 8, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
+            DrawValueRow(ui, rowX, y, rowW, T("Cartridge"), Setting(SettingId::GbaSlot).Label(choice), selected, true,
+                         (perGame && !own) ? c.Dim : c.Accent);
+            break;
+        case GbaRow::Rom:
+        {
+            const std::string rom = Cfg.GbaRom(Game.GameKey);
+            DrawValueRow(ui, rowX, y, rowW, T("GBA game"), rom.empty() ? T("Choose a ROM") : FileNameOf(rom),
+                         selected, false, rom.empty() ? c.Warn : c.Accent);
+            break;
+        }
+        case GbaRow::Sun:
+            DrawValueRow(ui, rowX, y, rowW, T("Sunlight"), TF("%d / 10", Gba.Solar), selected, true, c.Accent);
+            break;
+        default:
+            break;
+        }
+    }
+
+    // What the slot holds now, or why not.
+    float ty = kCardY + 92 + rows * kRowStep + 10;
+    ui.Rect(kCardX + 28, ty, kCardW - 56, 1, c.Line);
+    ty += 16;
+    std::string state;
+    u32 ink = c.Ink;
+    if (!Gba.Error.empty())
+    {
+        state = Gba.Error;
+        ink = c.Warn;
+    }
+    else if (Gba.Inserted.empty())
+        state = T("In the slot: nothing");
+    else
+        state = TF("In the slot: %s", Gba.Inserted.c_str());
+    ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, state.c_str(), 17, ink) + 12;
+
+    const char* help = "";
+    switch (choice)
+    {
+    case kGbaNone:
+        help = "Nothing in the slot, as a DS without a GBA cartridge.";
+        break;
+    case kGbaGame:
+        help = "Some DS games read the GBA game in the slot, such as Pok\xC3\xA9mon Diamond, Pearl and Platinum "
+               "(Pal Park, and other Pok\xC3\xA9mon in the wild) and HeartGold and SoulSilver (Pal Park). Its save "
+               "is the .sav file next to its ROM, of the same name, as mGBA keeps it; without one the GBA game has "
+               "no save. A copy of the save is kept as .sav.bak before the first write of each session.";
+        break;
+    case kGbaRumble:
+        help = "The controller vibrates when the game moves the Rumble Pak's motor. Its strength is in Settings > "
+               "Input.";
+        break;
+    case kGbaExpansion:
+        help = "Extra memory that the DS Browser needs.";
+        break;
+    case kGbaSolar1:
+    case kGbaSolar2:
+    case kGbaSolar3:
+        help = "Boktai's solar sensor, which Lunar Knights (Boktai DS) reads: set the sunlight above, or with the "
+               "sunlight hotkeys of Settings > Input. Lunar Knights treats the three Boktai cartridges a little "
+               "differently.";
+        break;
+    case kGbaGuitar:
+        help = "The Guitar Grip of Guitar Hero: On Tour. Its four buttons are in Settings > Input (the D-pad unless "
+               "you change them); while it is in the slot, they do nothing else.";
+        break;
+    default:
+        break;
+    }
+    ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, T(help), 15, c.Dim) + 10;
+    Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56,
+                     T("Most games look at the GBA slot only when they start: reset after a change."), 15, c.Dim);
+}
+
 void GameMenu::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
@@ -1212,6 +1508,14 @@ void GameMenu::DrawFooter(UiRender& ui)
         const bool onImport = CheatSel >= 0 && CheatSel < (int)CheatRows.size() &&
                               CheatRows[CheatSel].Type == CheatRow::Import;
         add("A", onImport ? "Import" : "Switch", HidNpadButton_A);
+        add("B", "Back", HidNpadButton_B);
+    }
+    else if (FocusOn == Focus::Page && Selected == Entry::GbaSlot)
+    {
+        const GbaRow row = GbaRowAt(GbaSel);
+        add("A", row == GbaRow::Rom ? "Choose" : "Change", HidNpadButton_A);
+        if (row == GbaRow::Cart && !Game.GameKey.empty() && Cfg.Overrides(SettingId::GbaSlot, Game.GameKey))
+            add("Y", "Use all games", HidNpadButton_Y);
         add("B", "Back", HidNpadButton_B);
     }
     else if (FocusOn == Focus::Page && Selected == Entry::Display)
@@ -1264,7 +1568,7 @@ void GameMenu::DrawDialog(UiRender& ui)
     Font.Draw(ui, x + 32, y + 28, Prompt.Title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
     Font.DrawWrapped(ui, x + 32, y + 70, w - 64, Prompt.Text.c_str(), 16, c.Dim);
 
-    const char* labels[2] = {T("Cancel"), Prompt.Confirm.c_str()};
+    const char* labels[2] = {Prompt.Cancel.empty() ? T("Cancel") : Prompt.Cancel.c_str(), Prompt.Confirm.c_str()};
     // As wide as the longer label needs (translations run longer).
     const float bw = std::max({160.f, Font.Measure(labels[0], 17, FontWeight::Medium) + 40,
                                Font.Measure(labels[1], 17, FontWeight::Medium) + 40}),

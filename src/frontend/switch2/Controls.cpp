@@ -69,16 +69,26 @@ ControlsFrame Controls::Update(u64 held)
     for (int h = 0; h < kHotkeyCount; h++)
     {
         mask[h] = Binds[kDSKeyCount + h];
-        active[h] = mask[h] && (held & mask[h]) == mask[h];
+        // The Guitar Grip's buttons: any of their buttons, and only with
+        // the grip in the slot.
+        if (IsGuitar(h))
+        {
+            if (!GuitarGrip)
+                mask[h] = 0;
+            active[h] = (held & mask[h]) != 0;
+        }
+        else
+            active[h] = mask[h] && (held & mask[h]) == mask[h];
     }
 
-    // A larger active hotkey hides the ones it contains.
+    // A larger active hotkey hides the ones it contains (the grip's buttons
+    // are no combinations: they neither hide nor are hidden).
     bool effective[kHotkeyCount];
     for (int h = 0; h < kHotkeyCount; h++)
     {
         effective[h] = active[h];
-        for (int g = 0; g < kHotkeyCount && effective[h]; g++)
-            if (g != h && active[g] && mask[g] != mask[h] && (mask[h] & mask[g]) == mask[h])
+        for (int g = 0; g < kHotkeyCount && effective[h] && !IsGuitar(h); g++)
+            if (g != h && !IsGuitar(g) && active[g] && mask[g] != mask[h] && (mask[h] & mask[g]) == mask[h])
                 effective[h] = false;
     }
 
@@ -104,16 +114,21 @@ ControlsFrame Controls::Update(u64 held)
         // Buttons still held from a hotkey that fired (or from the menu)
         // start no lasting one: after ZL + ZR, letting go of ZL first does
         // not fast-forward on ZR.
-        const bool continuous = b == Bind::Mic || (b == Bind::FastForward && ffHold);
-        if (continuous && (mask[h] & Consumed))
+        const bool guitar = IsGuitar(h);
+        const bool continuous = guitar || b == Bind::Mic || (b == Bind::FastForward && ffHold);
+        // A grip button counts the buttons held, not all of its own.
+        const u64 own = guitar ? (held & mask[h]) : mask[h];
+        if (continuous && (own & Consumed))
             effective[h] = false;
         if (continuous ? effective[h] : fired[h])
         {
             if (continuous)
-                withheld |= mask[h];
+                withheld |= own;
             else
-                Consumed |= mask[h];
+                Consumed |= own;
         }
+        if (guitar && effective[h])
+            out.GuitarKeys |= 1u << ((int)b - (int)Bind::GuitarGreen);
     }
     withheld |= Consumed;
 
@@ -121,6 +136,8 @@ ControlsFrame Controls::Update(u64 held)
     out.QuickSave = fired[Hotkey(Bind::QuickSave)];
     out.QuickLoad = fired[Hotkey(Bind::QuickLoad)];
     out.SwapScreens = fired[Hotkey(Bind::SwapScreens)];
+    out.SunUp = fired[Hotkey(Bind::SunUp)];
+    out.SunDown = fired[Hotkey(Bind::SunDown)];
     out.Mic = effective[Hotkey(Bind::Mic)];
     if (ffHold)
         out.FastForward = effective[Hotkey(Bind::FastForward)];

@@ -19,7 +19,9 @@
 #include "SaveManager.h"
 
 #include <algorithm>
+#include <stdio.h>
 #include <string.h>
+#include <vector>
 
 #include "Platform.h"
 #include "Util.h"
@@ -48,8 +50,8 @@ static u64 Timestamp()
     return std::max<u64>(TimeMS(), 1);
 }
 
-SaveManager::SaveManager(const std::string& path)
-    : Path(path)
+SaveManager::SaveManager(const std::string& path, const std::string& backupPath)
+    : Path(path), BackupPath(backupPath)
 {
     mutexInit(&SecondaryBufferLock);
 
@@ -176,6 +178,32 @@ void SaveManager::Run()
     }
 }
 
+void SaveManager::CopyBackup()
+{
+    // Whole: a GBA save is at most 128 KB (and 16 bytes).
+    FILE* in = fopen(Path.c_str(), "rb");
+    if (!in)
+        return; // nothing to keep yet
+    std::vector<u8> data;
+    u8 chunk[16384];
+    size_t n;
+    while ((n = fread(chunk, 1, sizeof(chunk), in)) > 0)
+        data.insert(data.end(), chunk, chunk + n);
+    const bool readOK = !ferror(in);
+    fclose(in);
+    if (!readOK)
+    {
+        Log(LogLevel::Error, "save: cannot read %s for its backup\n", Path.c_str());
+        return;
+    }
+    FILE* out = fopen(BackupPath.c_str(), "wb");
+    bool ok = out && fwrite(data.data(), 1, data.size(), out) == data.size();
+    if (out)
+        ok = fclose(out) == 0 && ok;
+    Log(ok ? LogLevel::Info : LogLevel::Error, "save: %s %s (%zu bytes) before the first write\n",
+        ok ? "kept a copy of" : "could not copy", Path.c_str(), data.size());
+}
+
 void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
 {
     mutexLock(&SecondaryBufferLock);
@@ -185,6 +213,12 @@ void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
     {
         mutexUnlock(&SecondaryBufferLock);
         return;
+    }
+
+    if (!BackupPath.empty() && !BackupDone)
+    {
+        BackupDone = true;
+        CopyBackup();
     }
 
     const u64 start = TimeUS();

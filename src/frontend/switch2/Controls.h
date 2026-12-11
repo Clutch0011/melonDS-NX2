@@ -35,9 +35,12 @@ struct ControlsFrame
     bool QuickSave = false;
     bool QuickLoad = false;
     bool SwapScreens = false;
+    bool SunUp = false;   // the solar sensor's light, a step up or down
+    bool SunDown = false;
     // States.
     bool FastForward = false; // while held, or toggled on
     bool Mic = false;         // while held
+    u32 GuitarKeys = 0;       // the Guitar Grip's buttons held: bit 0 green ... 3 blue
 };
 
 // Turns the buttons into DS keys and hotkeys (Config's Bind values).
@@ -57,6 +60,10 @@ public:
     Controls() { Reset(); }
 
     void SetBindings(const BindValues& binds, bool fastForwardToggle);
+    // With the Guitar Grip in the GBA slot, its buttons work (each while any
+    // of its Switch buttons is held, as a DS key) and those buttons then do
+    // nothing else; without it they are not bound.
+    void SetGuitarGrip(bool inserted) { GuitarGrip = inserted; }
 
     // At the start of a game: forgets held hotkeys and fast-forward.
     void Reset();
@@ -71,9 +78,15 @@ public:
 private:
     static constexpr int kRefireFrames = 6; // 0.1 s
     static int Hotkey(Bind b) { return (int)b - kDSKeyCount; }
+    static bool IsGuitar(int hotkey)
+    {
+        const Bind b = (Bind)(kDSKeyCount + hotkey);
+        return b >= Bind::GuitarGreen && b <= Bind::GuitarBlue;
+    }
 
     BindValues Binds {};
     bool FastForwardToggle = false;
+    bool GuitarGrip = false;
     bool WasActive[kHotkeyCount] = {};
     // Frames since each hotkey was last active (saturating).
     u8 InactiveFrames[kHotkeyCount];

@@ -57,6 +57,14 @@ enum class RendererKind
 };
 const char* RendererKindName(RendererKind kind);
 
+// What goes into the DS's GBA slot: Config's GbaSlot and GbaRom.
+struct GbaSlotOptions
+{
+    int Kind = 0;        // a GbaSlotChoice (Config.h); 0 is an empty slot
+    std::string RomPath; // the GBA ROM, for kGbaGame (a zip member too)
+    bool operator==(const GbaSlotOptions& o) const { return Kind == o.Kind && RomPath == o.RomPath; }
+};
+
 // How the next console is made (the Emulation settings and the renderer).
 struct BootOptions
 {
@@ -74,6 +82,8 @@ struct BootOptions
     // (config wifi.mac_override = on); otherwise a dump keeps its own.
     std::array<u8, 6> Mac = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33};
     bool MacOverride = false;
+    // The GBA slot (a DS only: the DSi has none).
+    GbaSlotOptions Gba;
 };
 
 // Where the OpenGL renderer's time on the emulation thread went since the
@@ -290,10 +300,47 @@ public:
     // True once after the Switch's microphone did not open.
     bool TakeMicFailure() { return HostMic.TakeFailure(); }
 
+    // The GBA slot, as the Qt frontend's Cart menu (a DS only: the DSi has
+    // none). InsertGba takes out what is there and puts the cartridge of
+    // gba in: a GBA game (its save, the .sav next to its ROM, kept up to date
+    // with a copy of the file as it was, .sav.bak, made before the first
+    // write of each game session), or an add-on. The game sees it at once;
+    // most games look at the slot only when they start (Reset). On failure
+    // it returns false, sets err, and the slot is empty.
+    bool InsertGba(const GbaSlotOptions& gba, std::string& err);
+    void EjectGba();
+    bool HasGbaSlot() const { return NDS && !ConsoleDSi; }
+    // What is in the slot (Kind 0 when empty), and the GBA game's title and
+    // game code ("POKEMON FIRE (BPRE)"; empty for the add-ons).
+    const GbaSlotOptions& InsertedGba() const { return GbaInserted; }
+    const std::string& GbaTitle() const { return GbaGameTitle; }
+    // A note for the player about the GBA slot when the console started
+    // (its cartridge could not be put in), once.
+    std::string TakeGbaNote() { return std::move(GbaNote); }
+    // The light on a solar sensor in the slot (Boktai and its add-on), 0 to
+    // 10; -1 without one.
+    int SolarLevel() const;
+    void SetSolarLevel(int level);
+    // The Guitar Grip's buttons held this frame: bit 0 green, 1 red,
+    // 2 yellow, 3 blue.
+    void SetGuitarKeys(u32 keys) { GuitarKeys = keys; }
+    bool GuitarGripInserted() const;
+    // The Rumble Pak: whether its motor moved since the last call (each
+    // move is a pulse of about a frame, see OnRumbleStart).
+    bool TakeRumble();
+
     // True once the console asked to stop (power off, error).
     bool StopRequested() const { return Stopped; }
+    // Why, when it was the game choosing the GBA mode in the DS menu (which
+    // melonDS does not emulate).
+    bool StoppedForGbaMode() const { return StopReasonGba; }
 
     void OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength);
+    // The GBA slot's add-ons and save (Platform::WriteGBASave, Addon_*).
+    void OnGbaSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength);
+    void OnRumbleStart(u32 ms);
+    void OnRumbleStop();
+    bool OnAddonKey(int key) const;
     // The game wrote the firmware (Platform::WriteFirmware): kept as the
     // Qt frontend keeps it, a dump whole in its file, the built-in
     // firmware's Wi-Fi settings in wfcsettings.bin.
@@ -328,6 +375,10 @@ private:
     // behind it (after a pause) or more than a second ahead. force: always.
     void SyncRTC(bool force);
 
+    // Puts the GBA slot's cartridge of the options in, at the start (a note
+    // for the player when it cannot).
+    void InsertBootGba(const BootOptions& options);
+
     // Puts the renderer of the options into the console (software when an
     // OpenGL one cannot start).
     void CreateRenderer(const BootOptions& options);
@@ -340,6 +391,14 @@ private:
     std::string RendererMessage;
 
     std::unique_ptr<SaveManager> Save;
+    // The GBA slot: what is in it, and the GBA game's save.
+    GbaSlotOptions GbaInserted;
+    std::string GbaGameTitle;
+    std::string GbaNote;
+    std::unique_ptr<SaveManager> GbaSave;
+    u32 GuitarKeys = 0;
+    bool RumbleMoved = false;
+    bool StopReasonGba = false;
     // Made at the first firmware write of a console (few games write).
     std::unique_ptr<SaveManager> FirmwareSave;
     std::string FirmwarePath; // where the console's firmware is kept

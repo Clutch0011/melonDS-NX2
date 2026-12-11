@@ -39,6 +39,7 @@ namespace
 
 constexpr const char* kFileName = "config.ini";
 constexpr const char* kTempName = "config.ini.tmp";
+constexpr const char* kGbaRomKey = "gba.rom"; // Config::GbaRom
 
 const int kGapPixels[] = {0, 1, 8, 16, 32, 64, 90, 128};
 
@@ -80,6 +81,15 @@ std::vector<SettingDef> MakeSettings()
                  "Runs the enabled Action Replay codes of the game's cheat file: the .mch file next to the "
                  "ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.",
                  true, 0});
+    s.push_back({S::GbaSlot, C::Emulation, T::Choice, "gba.slot", "GBA slot",
+                 "What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pok\xC3\xA9mon "
+                 "Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the in-game menu under "
+                 "GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch "
+                 "vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip "
+                 "(Guitar Hero: On Tour). The DSi has no GBA slot.",
+                 true, kGbaNone, {"none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar"},
+                 {"Empty", "GBA game", "Rumble Pak", "Memory Expansion Pak", "Solar sensor (Boktai 1)",
+                  "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip"}});
 
     // -------------------------------------------------------------- Display
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
@@ -164,6 +174,10 @@ std::vector<SettingDef> MakeSettings()
                  "How many frames run for each one shown. Max runs as many as fit in the time of one "
                  "frame, which depends on the game.",
                  false, kFastForwardMax, {"2", "3", "4", "max"}, {"2\xC3\x97", "3\xC3\x97", "4\xC3\x97", "Max"}});
+    s.push_back({S::Rumble, C::Input, T::Choice, "rumble", "Rumble Pak vibration",
+                 "How strongly the controller vibrates for a game that uses the Rumble Pak (GBA slot in the "
+                 "in-game menu).",
+                 false, kRumbleStrong, {"off", "weak", "strong"}, {"Off", "Weak", "Strong"}});
 
     // ---------------------------------------------------------- Performance
     s.push_back({S::CpuClock, C::Performance, T::Choice, "cpu_clock", "CPU clock",
@@ -259,6 +273,20 @@ const BindDef kBinds[] = {
      "Sends the sound of blowing to the DS's microphone while held, for games that ask you to blow or "
      "shout.",
      Button::StickL, true},
+    {Bind::SunUp, "hotkey.sun_up", "More sunlight",
+     "With a solar sensor in the GBA slot (Boktai): one step more light on the sensor. The in-game menu "
+     "sets it too.",
+     0, true},
+    {Bind::SunDown, "hotkey.sun_down", "Less sunlight",
+     "With a solar sensor in the GBA slot: one step less light on the sensor.",
+     0, true},
+    {Bind::GuitarGreen, "bind.guitar_green", "Guitar Grip green",
+     "The Guitar Grip's buttons, while it is in the GBA slot (Guitar Hero: On Tour). Its buttons then do "
+     "nothing else in the game.",
+     Button::Left, false},
+    {Bind::GuitarRed, "bind.guitar_red", "Guitar Grip red", "", Button::Up, false},
+    {Bind::GuitarYellow, "bind.guitar_yellow", "Guitar Grip yellow", "", Button::Right, false},
+    {Bind::GuitarBlue, "bind.guitar_blue", "Guitar Grip blue", "", Button::Down, false},
 };
 static_assert(sizeof(kBinds) / sizeof(kBinds[0]) == (size_t)Bind::Count, "a BindDef per Bind");
 
@@ -443,6 +471,7 @@ const std::vector<Bind>& BindingRows()
         Bind::Menu, Bind::QuickSave, Bind::QuickLoad, Bind::FastForward, Bind::SwapScreens, Bind::Mic,
         Bind::DSA, Bind::DSB, Bind::DSX, Bind::DSY, Bind::DSL, Bind::DSR, Bind::DSStart, Bind::DSSelect,
         Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight,
+        Bind::SunUp, Bind::SunDown, Bind::GuitarGreen, Bind::GuitarRed, Bind::GuitarYellow, Bind::GuitarBlue,
     };
     return rows;
 }
@@ -654,16 +683,44 @@ void Config::WriteSection(FILE* f, const Section& section, bool all) const
         fprintf(f, "%s = %s\n", key.c_str(), value.c_str());
 }
 
-std::string Config::Extra(const std::string& key) const
+std::string Config::SectionExtra(const Section& section, const std::string& key)
 {
-    for (const auto& [k, value] : GlobalSection.Extra)
+    for (const auto& [k, value] : section.Extra)
         if (k == key)
             return value;
     return "";
 }
 
+bool Config::SetSectionExtra(Section& section, const std::string& key, const std::string& value)
+{
+    for (auto it = section.Extra.begin(); it != section.Extra.end(); ++it)
+    {
+        if (it->first != key)
+            continue;
+        if (value.empty())
+        {
+            section.Extra.erase(it);
+            return true;
+        }
+        if (it->second == value)
+            return false;
+        it->second = value;
+        return true;
+    }
+    if (value.empty())
+        return false;
+    section.Extra.push_back({key, value});
+    return true;
+}
+
+std::string Config::Extra(const std::string& key) const
+{
+    return SectionExtra(GlobalSection, key);
+}
+
 void Config::SetExtra(const std::string& key, const std::string& value)
 {
+    // An empty value is kept as a line here (wifi.mac_override = ...).
     for (auto& [k, v] : GlobalSection.Extra)
         if (k == key)
         {
@@ -676,6 +733,20 @@ void Config::SetExtra(const std::string& key, const std::string& value)
         }
     GlobalSection.Extra.push_back({key, value});
     Changed = true;
+}
+
+std::string Config::GbaRom(const std::string& game) const
+{
+    if (Overrides(SettingId::GbaSlot, game))
+        return SectionExtra(Games.at(game), kGbaRomKey);
+    return SectionExtra(GlobalSection, kGbaRomKey);
+}
+
+void Config::SetGbaRom(const std::string& game, const std::string& path)
+{
+    Section& section = Overrides(SettingId::GbaSlot, game) ? Games[game] : GlobalSection;
+    if (SetSectionExtra(section, kGbaRomKey, path))
+        Changed = true;
 }
 
 bool Config::Save()
@@ -777,6 +848,10 @@ void Config::SetGame(SettingId id, const std::string& game, int value)
         return;
     }
     value = Setting(id).Clamp(value);
+    // A game that gets its own GbaSlot starts from the GBA ROM of all games.
+    if (id == SettingId::GbaSlot && !Overrides(id, game) &&
+        SetSectionExtra(Games[game], kGbaRomKey, SectionExtra(GlobalSection, kGbaRomKey)))
+        Changed = true;
     auto& values = Games[game].Values;
     auto it = values.find(id);
     if (it == values.end() || it->second != value)
@@ -791,6 +866,9 @@ void Config::ClearGame(SettingId id, const std::string& game)
     auto it = Games.find(game);
     if (it != Games.end() && it->second.Values.erase(id))
         Changed = true;
+    // The game's GBA ROM goes with its own GbaSlot.
+    if (it != Games.end() && id == SettingId::GbaSlot && SetSectionExtra(it->second, kGbaRomKey, ""))
+        Changed = true;
 }
 
 void Config::ClearGame(const std::string& game)
@@ -801,6 +879,8 @@ void Config::ClearGame(const std::string& game)
         it->second.Values.clear();
         Changed = true;
     }
+    if (it != Games.end() && SetSectionExtra(it->second, kGbaRomKey, ""))
+        Changed = true;
 }
 
 bool Config::HasGame(const std::string& game) const

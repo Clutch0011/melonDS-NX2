@@ -43,6 +43,12 @@ and play at full speed. DSi mode is experimental.
   (Settings > Audio > Microphone; works docked too). The Switch takes steady noise out of its microphone, so a long
   blow fades at once: holding L Stick Click sends the sound of blowing instead. "Blowing sound only" uses just that,
   as before
+- **GBA slot**, as on PC: a GBA game (`.gba`, also in zips, with its `.sav` next to it) for DS games that read one,
+  such as Pokémon Diamond/Pearl/Platinum's Pal Park, or an add-on: Rumble Pak (the Switch's vibration), Memory
+  Expansion Pak, the Boktai solar sensor (sunlight level in the menu or two hotkeys) and Guitar Grip (the D-pad by
+  default). Chosen in the in-game menu > GBA slot or Settings > Emulation, for one game or all games, and put in again
+  at every start. Before the GBA save is first written in a session it is copied to `.sav.bak`. The DSi has no GBA
+  slot
 - **Firmware settings are saved** as on PC: changes a game or the DS menu makes (user settings, WFC connections) are
   written back into `firmware.bin` (keep a copy of your dump) or, with the built-in firmware, into `wfcsettings.bin`
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in

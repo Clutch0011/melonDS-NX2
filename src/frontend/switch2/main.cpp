@@ -41,6 +41,7 @@
 #include "Emulator.h"
 #include "FrameDelay.h"
 #include "GameMenu.h"
+#include "GbaPicker.h"
 #include "Input.h"
 #include "Lang.h"
 #include "Library.h"
@@ -51,6 +52,7 @@
 #include "Perf.h"
 #include "Power.h"
 #include "RomInfo.h"
+#include "Rumble.h"
 #include "SaveStates.h"
 #include "SettingsUi.h"
 #include "Theme.h"
@@ -135,6 +137,16 @@ BootOptions BootFrom(const SettingValues& v)
     return o;
 }
 
+// What goes into the GBA slot for a game (empty key: all games).
+GbaSlotOptions GbaFor(const Config& config, const std::string& game)
+{
+    GbaSlotOptions gba;
+    gba.Kind = config.Get(SettingId::GbaSlot, game);
+    if (gba.Kind == kGbaGame)
+        gba.RomPath = config.GbaRom(game);
+    return gba;
+}
+
 // The Wi-Fi part of BootOptions, from [global] (ensured by EnsureWifiMac).
 BootOptions WithWifi(BootOptions o, const Config& config)
 {
@@ -180,12 +192,16 @@ u32 RotateDSKeys(u32 keys, int rotation)
 // menu, operation mode, exit request). With the default focus handling
 // mode the system suspends the process at once on HOME, before any of
 // them can be handled (Log 18).
-void LogAppletHook(AppletHookType hook, void*)
+void LogAppletHook(AppletHookType hook, void* rumble)
 {
     switch (hook)
     {
     case AppletHookType_OnFocusState:
         LogPrint("applet: focus state %d\n", (int)appletGetFocusState());
+        // The Rumble Pak's vibration stops with the game (the next frame
+        // starts it again).
+        if (rumble && appletGetFocusState() != AppletFocusState_InFocus)
+            static_cast<Rumble*>(rumble)->Stop();
         break;
     case AppletHookType_OnOperationMode:
         LogPrint("applet: operation mode %d\n", (int)appletGetOperationMode());
@@ -410,6 +426,13 @@ int main(int argc, char* argv[])
     // The in-game menu (holds GL textures too: closed before the GL context).
     GameMenu menu(font, config);
     bool inMenu = false;
+    // The GBA slot's ROM list, over the menu; the controller's vibration
+    // for the Rumble Pak (Settings > Input > Rumble Pak vibration).
+    GbaPicker gbaPicker(font);
+    bool inGbaPicker = false;
+    std::string gbaError; // why the GBA slot's cartridge is not in, for the menu
+    Rumble rumble;
+    float rumbleAmplitude = 0.f;
 
     Clocks clock;
     clock.Init(); // the CPU and GPU stay at the system's rates if this fails
@@ -605,6 +628,9 @@ int main(int argc, char* argv[])
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
         emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
         emu.SetMicMode((Emulator::MicMode)std::clamp(get(SettingId::MicInput), 0, 2));
+        static const float kRumbleAmplitude[] = {0.f, 0.45f, 0.9f};
+        rumbleAmplitude = kRumbleAmplitude[std::clamp(get(SettingId::Rumble), 0, 2)];
+        controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
         perf.DrawOverlay(overlay);
         overlayChanged = true;
@@ -634,8 +660,36 @@ int main(int argc, char* argv[])
         overlayChanged = true;
         lastFrameEnd = TimeUS();
         lastSwapUS = 0;
+        gbaError = emu.TakeGbaNote();
+        if (!gbaError.empty())
+            showToast(TF("GBA slot: %s", gbaError.c_str()));
         if (!emu.RendererNote().empty())
             showToast(emu.RendererNote());
+    };
+
+    // The GBA slot as the menu shows it.
+    auto gbaView = [&]()
+    {
+        GameMenu::GbaView view;
+        view.Available = emu.HasGbaSlot();
+        const GbaSlotOptions& in = emu.InsertedGba();
+        if (in.Kind == kGbaGame)
+            view.Inserted = emu.GbaTitle();
+        else if (in.Kind != kGbaNone)
+            view.Inserted = Setting(SettingId::GbaSlot).Label(in.Kind);
+        view.Error = gbaError;
+        view.Solar = emu.SolarLevel();
+        return view;
+    };
+    // Puts the cartridge the settings now name into the slot (from the menu).
+    auto applyGba = [&]()
+    {
+        const GbaSlotOptions want = GbaFor(config, currentGame);
+        gbaError.clear();
+        if (!(want == emu.InsertedGba()) && !emu.InsertGba(want, gbaError))
+            LogPrint("gba: %s\n", gbaError.c_str());
+        controls.SetGuitarGrip(emu.GuitarGripInserted());
+        menu.SetGba(gbaView());
     };
 
     // A box over the library for a frame while a game starts, with a bar
@@ -675,7 +729,8 @@ int main(int argc, char* argv[])
         config.Save();
         const std::string key = Config::GameKeyForROM(path);
         std::string err;
-        const BootOptions options = WithWifi(BootFrom(config.Effective(key)), config);
+        BootOptions options = WithWifi(BootFrom(config.Effective(key)), config);
+        options.Gba = GbaFor(config, key);
         // A ROM in a zip is unzipped first: a box with its progress, at most
         // every 150 ms, then the renderer's.
         Emulator::LoadProgress progress;
@@ -721,7 +776,8 @@ int main(int argc, char* argv[])
     {
         config.Save();
         std::string err;
-        const BootOptions options = WithWifi(BootFrom(config.Effective("")), config);
+        BootOptions options = WithWifi(BootFrom(config.Effective("")), config);
+        options.Gba = GbaFor(config, "");
         noteRendererStart(options);
         if (!emu.BootFirmware(audio.SampleRate(), options, err))
         {
@@ -741,9 +797,11 @@ int main(int argc, char* argv[])
         {
             inMenu = false;
             inSettings = false;
+            inGbaPicker = false;
             menu.Close();
             LogPrint("menu: closed with the game\n");
         }
+        rumble.Stop();
         if (fastForward)
             endFastForward();
         LatencySummary latency[LatencyStats::kKeys];
@@ -758,6 +816,7 @@ int main(int argc, char* argv[])
         Network::StopInternet();
         inGame = false;
         currentGame.clear();
+        gbaError.clear();
         applySettings(); // back to those of all games, the clock to the system's
     };
 
@@ -777,6 +836,7 @@ int main(int argc, char* argv[])
         video.SetLatencyActive(false, true);
         audio.Attach(nullptr);
         emu.SetMicBlow(false);
+        rumble.Stop();
 
         GameMenu::GameInfo info;
         info.GameKey = currentGame;
@@ -799,6 +859,7 @@ int main(int argc, char* argv[])
             info.Detail = T("Paused");
         }
         menu.Open(info);
+        menu.SetGba(gbaView());
         menu.SetLid(emu.LidClosed());
         menu.SetUndo(emu.CanUndoLoad());
         const u64 t0 = TimeUS();
@@ -814,6 +875,7 @@ int main(int argc, char* argv[])
     {
         inMenu = false;
         inSettings = false;
+        inGbaPicker = false;
         menu.Close();
         config.Save();
         audio.Attach(emu.GetNDS());
@@ -856,7 +918,7 @@ int main(int argc, char* argv[])
     const bool exitLocked = R_SUCCEEDED(appletLockExit());
     bool quitFromMenu = false;
     AppletHookCookie appletHookCookie;
-    appletHook(&appletHookCookie, LogAppletHook, nullptr);
+    appletHook(&appletHookCookie, LogAppletHook, &rumble);
 
     // Phase 0 of the wireless plan, by hand in config.ini: measurements
     // only, on a thread of its own (NetProbe.h).
@@ -973,9 +1035,34 @@ int main(int argc, char* argv[])
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
             auto present = [&]()
             {
-                video.PresentPaused(*emu.GetNDS(), ui, [&](UiRender& r) { inSettings ? settings.Render(r) : menu.Render(r); });
+                video.PresentPaused(*emu.GetNDS(), ui, [&](UiRender& r)
+                {
+                    if (inSettings)
+                        settings.Render(r);
+                    else if (inGbaPicker)
+                        gbaPicker.Render(r);
+                    else
+                        menu.Render(r);
+                });
                 emu.CheckSaveFlush();
             };
+
+            if (inGbaPicker)
+            {
+                const GbaPicker::Result result = gbaPicker.Update(down, held, touching, (float)touchX, (float)touchY);
+                if (result != GbaPicker::Result::None)
+                {
+                    inGbaPicker = false;
+                    config.SetExtra("gba.lastdir", gbaPicker.CurrentDir());
+                    if (result == GbaPicker::Result::Chosen)
+                    {
+                        config.SetGbaRom(currentGame, gbaPicker.ChosenPath());
+                        applyGba();
+                    }
+                }
+                present();
+                continue;
+            }
 
             if (inSettings)
             {
@@ -1130,6 +1217,27 @@ int main(int argc, char* argv[])
                 menuWork = MenuWork::ImportCheats;
                 menu.SetBusy(T("Reading usrcheat.dat\xE2\x80\xA6"));
                 break;
+            case GameMenu::Action::GbaChanged:
+                applyGba();
+                break;
+            case GameMenu::Action::PickGbaRom:
+            {
+                // From the chosen ROM's folder (or zip), the folder of the
+                // last choice, or the game's.
+                const std::string rom = config.GbaRom(currentGame);
+                std::string zip, inner;
+                std::string dir = rom.empty() ? config.Extra("gba.lastdir")
+                                              : (Archive::Split(rom, zip, inner) ? zip : FolderOfROM(rom));
+                if (dir.empty() && !emu.ROMPath().empty())
+                    dir = FolderOfROM(emu.ROMPath());
+                gbaPicker.Open(dir.empty() ? std::string("sdmc:/") : dir, rom);
+                inGbaPicker = true;
+                break;
+            }
+            case GameMenu::Action::SolarChanged:
+                emu.SetSolarLevel(menu.SolarLevel());
+                LogPrint("gba: sunlight %d / 10\n", emu.SolarLevel());
+                break;
             default:
                 break;
             }
@@ -1141,7 +1249,10 @@ int main(int argc, char* argv[])
         const ControlsFrame ctl = controls.Update(held);
         if (emu.StopRequested())
         {
+            const bool gbaMode = emu.StoppedForGbaMode();
             stopGame();
+            if (gbaMode)
+                library->SetMessage(T("The GBA game cannot start: melonDS runs DS games only"));
             continue;
         }
         if (ctl.Menu)
@@ -1184,6 +1295,12 @@ int main(int argc, char* argv[])
             showToast(T(top ? "Top screen large" : "Bottom screen large"));
         }
         emu.SetMicBlow(ctl.Mic);
+        emu.SetGuitarKeys(ctl.GuitarKeys);
+        if ((ctl.SunUp || ctl.SunDown) && emu.SolarLevel() >= 0)
+        {
+            emu.SetSolarLevel(emu.SolarLevel() + (ctl.SunUp ? 1 : -1));
+            showToast(TF("Sunlight %d / 10", emu.SolarLevel()));
+        }
         if (ctl.FastForward != fastForward)
         {
             fastForward = ctl.FastForward;
@@ -1227,6 +1344,8 @@ int main(int argc, char* argv[])
             ffShown++;
         }
         const u64 t1 = TimeUS();
+        // The Rumble Pak's motor moved this frame: a frame of vibration.
+        rumble.Set(emu.TakeRumble() ? rumbleAmplitude : 0.f);
         const u64 waitTicks = MainThreadWaitTicks() - waitBefore;
         const u64 render2DTicks = emu.TakeRender2DTicks();
         if (fastForward)
@@ -1307,6 +1426,7 @@ int main(int argc, char* argv[])
     ExitTrace trace;
     trace.Step("stop the game");
     stopGame();
+    rumble.Stop();
     trace.Step("stop the probes");
     micProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process

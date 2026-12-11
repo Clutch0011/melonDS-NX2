@@ -50,6 +50,7 @@
 #endif
 
 #include "Archive.h"
+#include "Config.h"
 #include "Lang.h"
 #include "Log.h"
 #include "SaveManager.h"
@@ -240,7 +241,8 @@ const char* RendererKindName(RendererKind kind)
 // Larger files are not DS ROMs (the biggest retail cartridge is 512 MiB).
 constexpr long kMaxROMSize = 512 * 1024 * 1024;
 
-static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, u32& length)
+static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, u32& length,
+                          long maxSize = kMaxROMSize)
 {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f)
@@ -250,7 +252,7 @@ static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, 
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    if (size <= 0 || size > kMaxROMSize)
+    if (size <= 0 || size > maxSize)
     {
         fclose(f);
         return false;
@@ -858,6 +860,7 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     Log(LogLevel::Info, "Boot: %s\n", direct ? "directly" : "through the firmware");
     RomPath = path;
     DirectBooted = direct;
+    InsertBootGba(o);
     LoadCheatFile();
     InitHostClock();
     SyncRTC(true);
@@ -867,6 +870,7 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     // save write the core reports during setup only repeats the loaded file.
     Save = std::make_unique<SaveManager>(savePath);
     Stopped = false;
+    StopReasonGba = false;
 
     Log(LogLevel::Info, "Started %s\n", path.c_str());
     return true;
@@ -899,10 +903,12 @@ bool Emulator::BootFirmware(double audioSampleRate, const BootOptions& options, 
 
     RomPath.clear();
     DirectBooted = false;
+    InsertBootGba(o);
     InitHostClock();
     SyncRTC(true);
     NDS->Start();
     Stopped = false;
+    StopReasonGba = false;
     Log(LogLevel::Info, "Started the %s firmware\n", options.DSi ? "DSi" : "DS");
     return true;
 }
@@ -941,6 +947,12 @@ void Emulator::Unload()
     // After the console, so that nothing it reports while shutting down is
     // lost; SaveManager's destructor writes whatever is still pending.
     Save.reset();
+    GbaSave.reset();
+    GbaInserted = GbaSlotOptions();
+    GbaGameTitle.clear();
+    GbaNote.clear();
+    GuitarKeys = 0;
+    RumbleMoved = false;
     FirmwareSave.reset();
     FirmwarePath.clear();
 }
@@ -981,6 +993,8 @@ void Emulator::CheckSaveFlush()
     // waiting while it writes the file) is "save" in the frame statistics.
     if (Save)
         Save->CheckFlush();
+    if (GbaSave)
+        GbaSave->CheckFlush();
     if (FirmwareSave)
         FirmwareSave->CheckFlush();
 }
@@ -1212,6 +1226,7 @@ void Emulator::Reset()
     SyncRTC(true);
     NDS->Start();
     Stopped = false;
+    StopReasonGba = false;
     ApplyCheats();
     Log(LogLevel::Info, "reset\n");
 }
@@ -1452,7 +1467,259 @@ int Emulator::OnMicRead(s16* data, int maxLength)
 void Emulator::OnStop(Platform::StopReason reason)
 {
     Log(LogLevel::Info, "Console stopped (reason %d)\n", (int)reason);
+    StopReasonGba = reason == Platform::StopReason::GBAModeNotSupported;
     Stopped = true;
+}
+
+// ---------------------------------------------------------------------------
+// The GBA slot
+
+namespace
+{
+
+// GBA ROMs are at most 32 MB; GBA saves at most 128 KB (and the 16 bytes of
+// the clock that mGBA adds to its .sav files).
+constexpr long kMaxGbaROMSize = 32 * 1024 * 1024;
+constexpr long kMaxGbaSaveSize = 1024 * 1024;
+
+const char* GbaSaveKind(u32 length)
+{
+    // As GBACart::CartGame::SetupSave decides it: by the file's size.
+    switch (length)
+    {
+    case 512: return "EEPROM 4 Kbit";
+    case 8192: return "EEPROM 64 Kbit";
+    case 32768: return "SRAM 32 KB";
+    case 65536: return "Flash 64 KB";
+    case 128 * 1024: return "Flash 128 KB";
+    case 128 * 1024 + 0x10: return "Flash 128 KB, with mGBA's clock data";
+    default: return "a size the core does not know: the game sees no save";
+    }
+}
+
+int AddonType(int kind)
+{
+    switch (kind)
+    {
+    case kGbaRumble: return GBAAddon_RumblePak;
+    case kGbaExpansion: return GBAAddon_RAMExpansion;
+    case kGbaSolar1: return GBAAddon_SolarSensorBoktai1;
+    case kGbaSolar2: return GBAAddon_SolarSensorBoktai2;
+    case kGbaSolar3: return GBAAddon_SolarSensorBoktai3;
+    case kGbaGuitar: return GBAAddon_GuitarGrip;
+    default: return 0;
+    }
+}
+
+const char* AddonName(int kind)
+{
+    switch (kind)
+    {
+    case kGbaRumble: return "Rumble Pak";
+    case kGbaExpansion: return "Memory Expansion Pak";
+    case kGbaSolar1: return "solar sensor (Boktai 1)";
+    case kGbaSolar2: return "solar sensor (Boktai 2)";
+    case kGbaSolar3: return "solar sensor (Boktai 3)";
+    case kGbaGuitar: return "Guitar Grip";
+    default: return "?";
+    }
+}
+
+}
+
+void Emulator::InsertBootGba(const BootOptions& options)
+{
+    GbaNote.clear();
+    if (options.Gba.Kind == kGbaNone)
+        return;
+    if (options.DSi)
+    {
+        Log(LogLevel::Info, "gba: the DSi has no GBA slot; it stays empty\n");
+        return;
+    }
+    std::string err;
+    if (!InsertGba(options.Gba, err))
+        GbaNote = err;
+}
+
+bool Emulator::InsertGba(const GbaSlotOptions& gba, std::string& err)
+{
+    if (!NDS)
+        return false;
+    if (ConsoleDSi)
+    {
+        err = T("The DSi has no GBA slot");
+        return false;
+    }
+    LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
+    EjectGba();
+    if (gba.Kind == kGbaNone)
+        return true;
+
+    if (gba.Kind != kGbaGame)
+    {
+        auto cart = GBACart::LoadAddon(AddonType(gba.Kind), this);
+        if (!cart)
+        {
+            err = T("The add-on could not be put in the GBA slot");
+            return false;
+        }
+        NDS->SetGBACart(std::move(cart));
+        GbaInserted = gba;
+        Log(LogLevel::Info, "gba: inserted the %s\n", AddonName(gba.Kind));
+        return true;
+    }
+
+    if (gba.RomPath.empty())
+    {
+        err = T("No GBA game chosen: choose its ROM in the menu under GBA slot");
+        return false;
+    }
+    const std::string name = FileNameOf(gba.RomPath);
+    const u64 start = TimeUS();
+    std::unique_ptr<u8[]> rom;
+    u32 romLength = 0;
+    if (Archive::IsMember(gba.RomPath))
+    {
+        std::string zipPath, inner;
+        Archive::Split(gba.RomPath, zipPath, inner);
+        Archive::Zip zip;
+        u64 size = 0;
+        if (!zip.Open(zipPath) || !zip.ReadAll(inner, rom, size, kMaxGbaROMSize, {}))
+        {
+            Log(LogLevel::Error, "gba: cannot unzip \"%s\" from %s: %s\n", inner.c_str(), zipPath.c_str(),
+                Archive::ErrorName(zip.LastError()));
+            err = TF("Could not read the GBA game %s", name.c_str());
+            return false;
+        }
+        romLength = (u32)size;
+    }
+    else if (!ReadWholeFile(gba.RomPath, rom, romLength, kMaxGbaROMSize))
+    {
+        Log(LogLevel::Error, "gba: cannot read %s (missing, empty or over 32 MB)\n", gba.RomPath.c_str());
+        err = TF("Could not read the GBA game %s", name.c_str());
+        return false;
+    }
+    // The header's fixed byte (0x96): what GBA ROMs have, and nothing else.
+    if (romLength < 0xC0 || rom[0xB2] != 0x96)
+    {
+        Log(LogLevel::Error, "gba: %s is not a GBA ROM (%u bytes)\n", gba.RomPath.c_str(), romLength);
+        err = TF("%s is not a GBA ROM", name.c_str());
+        return false;
+    }
+    char title[13] = {}, code[5] = {};
+    memcpy(title, &rom[0xA0], 12);
+    memcpy(code, &rom[0xAC], 4);
+    for (char* c = title; *c; c++)
+        if ((unsigned char)*c < 0x20 || (unsigned char)*c >= 0x7F)
+            *c = ' ';
+    std::string titleText = title;
+    while (!titleText.empty() && titleText.back() == ' ')
+        titleText.pop_back();
+
+    const std::string savePath = SavePathForROM(gba.RomPath);
+    std::unique_ptr<u8[]> save;
+    u32 saveLength = 0;
+    if (!ReadWholeFile(savePath, save, saveLength, kMaxGbaSaveSize))
+    {
+        save.reset();
+        saveLength = 0;
+    }
+
+    auto cart = GBACart::ParseROM(std::move(rom), romLength, std::move(save), saveLength, this);
+    if (!cart)
+    {
+        err = TF("%s is not a GBA ROM", name.c_str());
+        return false;
+    }
+    NDS->SetGBACart(std::move(cart));
+    // Without a save the cartridge has none (the core decides its kind by
+    // the file's size), so there is nothing to write.
+    if (saveLength)
+        GbaSave = std::make_unique<SaveManager>(savePath, savePath + ".bak");
+    GbaInserted = gba;
+    GbaGameTitle = titleText + " (" + code + ")";
+    char saveText[96];
+    if (saveLength)
+        snprintf(saveText, sizeof(saveText), "%u bytes, %s", saveLength, GbaSaveKind(saveLength));
+    else
+        snprintf(saveText, sizeof(saveText), "none (the game has no save)");
+    Log(LogLevel::Info, "gba: inserted %s: \"%s\" (%s), %u bytes, in %.0f ms; save %s: %s\n", gba.RomPath.c_str(),
+        titleText.c_str(), code, romLength, (TimeUS() - start) / 1000.0, savePath.c_str(), saveText);
+    return true;
+}
+
+void Emulator::EjectGba()
+{
+    if (NDS && !ConsoleDSi && NDS->GetGBACart())
+    {
+        NDS->EjectGBACart();
+        Log(LogLevel::Info, "gba: slot emptied\n");
+    }
+    // After the cartridge: its save may still have changes to write.
+    GbaSave.reset();
+    GbaInserted = GbaSlotOptions();
+    GbaGameTitle.clear();
+    GuitarKeys = 0;
+    RumbleMoved = false;
+}
+
+int Emulator::SolarLevel() const
+{
+    if (!NDS || ConsoleDSi)
+        return -1;
+    const GBACart::CartCommon* cart = NDS->GetGBACart();
+    if (!cart || cart->Type() != GBACart::GameSolarSensor)
+        return -1;
+    return static_cast<const GBACart::CartGameSolarSensor*>(cart)->GetLightLevel();
+}
+
+void Emulator::SetSolarLevel(int level)
+{
+    if (!NDS || ConsoleDSi)
+        return;
+    GBACart::CartCommon* cart = NDS->GetGBACart();
+    if (!cart || cart->Type() != GBACart::GameSolarSensor)
+        return;
+    static_cast<GBACart::CartGameSolarSensor*>(cart)->SetLightLevel((u8)std::clamp(level, 0, 10));
+}
+
+bool Emulator::GuitarGripInserted() const
+{
+    if (!NDS || ConsoleDSi)
+        return false;
+    const GBACart::CartCommon* cart = NDS->GetGBACart();
+    return cart && cart->Type() == GBACart::GuitarGrip;
+}
+
+bool Emulator::TakeRumble()
+{
+    const bool moved = RumbleMoved;
+    RumbleMoved = false;
+    return moved;
+}
+
+void Emulator::OnGbaSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength)
+{
+    if (GbaSave)
+        GbaSave->RequestFlush(data, length, writeOffset, writeLength);
+}
+
+void Emulator::OnRumbleStart(u32 ms)
+{
+    // The Rumble Pak's motor moves each time the game flips its bit; the
+    // core then asks for a pulse of 16 ms. A game flips it many times a
+    // frame while it rumbles: one "moved" for the frame is enough.
+    RumbleMoved = true;
+}
+
+void Emulator::OnRumbleStop()
+{
+}
+
+bool Emulator::OnAddonKey(int key) const
+{
+    return key >= 0 && key < 4 && (GuitarKeys & (1u << key));
 }
 
 void Emulator::LoadRTC()
