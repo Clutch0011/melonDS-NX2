@@ -199,6 +199,13 @@ private:
 
     bool LayerConfigDirty {};
 
+    // Switch 2 (NX2): BG VRAM blocks (512 bytes, as bgDirty in UpdateAndRender)
+    // changed but not uploaded yet, and this frame's redraws for VRAM writes
+    // (see UpdateAndRender).
+    u64 PendingBGDirty[1024 / 64] {};
+    int VRAMRedraws {};
+    int LastVRAMRedrawLine {};
+
     int LastSpriteLine {};
     u16 OAM[512] {};
 

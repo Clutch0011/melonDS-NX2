@@ -430,6 +430,9 @@ void GLRenderer2D::Reset()
     memset(BGVRAMRange, 0xFF, sizeof(BGVRAMRange));
 
     LayerConfigDirty = true;
+    memset(PendingBGDirty, 0, sizeof(PendingBGDirty));
+    VRAMRedraws = 0;
+    LastVRAMRedrawLine = 0;
 
     LastSpriteLine = 0;
     memset(OAM, 0, sizeof(OAM));
@@ -514,6 +517,33 @@ bool GLRenderer2D::IsScreenOn()
 }
 
 
+// Switch 2 (NX2): redraws for VRAM writes during the frame. Each one costs an
+// upload, a prerender of every layer whose VRAM range the write touched, a
+// composite of the lines so far and the sprites: about 160 us of GL calls on
+// the Switch 2 (zink takes about 47 us per texture upload, whatever its size),
+// and the full-layer prerenders load the GPU. A game that writes VRAM all
+// through the frame (Iron Master: about 1 KiB per scanline on lines 0-59)
+// redrew 30 lines per frame on each engine: 10 ms of the frame, 52 fps at the
+// default clocks.
+// After kExactVRAMRedraws such redraws in a frame, a redraw that only VRAM
+// asks for is put off until kVRAMRedrawLines lines after the last one (or an
+// earlier redraw for another reason, or line 0 of the next frame), so such a
+// write shows up to kVRAMRedrawLines - 1 lines later than on hardware. VRAM
+// mapping changes, registers and palettes still redraw at their line.
+constexpr int kExactVRAMRedraws = 4;
+constexpr int kVRAMRedrawLines = 8;
+
+// Whether a VRAM tracking set's mappings differ from the current ones (read
+// before DeriveState, which takes the current ones).
+template <typename Set>
+static bool Remapped(const Set& set, const u32* current)
+{
+    for (size_t i = 0; i < sizeof(set.Mapping) / sizeof(set.Mapping[0]); i++)
+        if (current[i] != set.Mapping[i])
+            return true;
+    return false;
+}
+
 void GLRenderer2D::UpdateAndRender(int line)
 {
     u32 palmask = 1 << (GPU2D.Num * 2);
@@ -572,10 +602,12 @@ void GLRenderer2D::UpdateAndRender(int line)
     NonStupidBitField<64> bgExtPalDirty;
     NonStupidBitField<16> objExtPalDirty;
 
+    bool remapped = false;
     if (screenon)
     {
         if (GPU2D.Num == 0)
         {
+            remapped = Remapped(GPU.VRAMDirty_ABG, GPU.VRAMMap_ABG);
             bgDirty = GPU.VRAMDirty_ABG.DeriveState(GPU.VRAMMap_ABG, GPU);
             GPU.MakeVRAMFlat_ABGCoherent(bgDirty);
 
@@ -586,6 +618,7 @@ void GLRenderer2D::UpdateAndRender(int line)
         }
         else
         {
+            remapped = Remapped(GPU.VRAMDirty_BBG, GPU.VRAMMap_BBG);
             auto _bgDirty = GPU.VRAMDirty_BBG.DeriveState(GPU.VRAMMap_BBG, GPU);
             GPU.MakeVRAMFlat_BBGCoherent(_bgDirty);
             for (int i = 0; i < 1024; i += 256)
@@ -596,7 +629,18 @@ void GLRenderer2D::UpdateAndRender(int line)
             objExtPalDirty = GPU.VRAMDirty_BOBJExtPal.DeriveState(&GPU.VRAMMap_BOBJExtPal, GPU);
             GPU.MakeVRAMFlat_BOBJExtPalCoherent(objExtPalDirty);
         }
+
+        // Switch 2 (NX2): the blocks left from earlier lines
+        for (int i = 0; i < 1024 / 64; i++)
+            bgDirty.Data[i] |= PendingBGDirty[i];
+        memset(PendingBGDirty, 0, sizeof(PendingBGDirty));
     }
+
+    // Switch 2 (NX2): why layers need a prerender (see kExactVRAMRedraws)
+    const u8 reg_layers = layer_pre_dirty;
+    const bool reg_comp = comp_dirty;
+    u8 vram_layers = 0;
+    u8 pal_layers = 0;
 
     // for each layer, check if the VRAM and palettes involved are dirty
 
@@ -623,7 +667,7 @@ void GLRenderer2D::UpdateAndRender(int line)
                 dirty = bgDirty.CheckRange(rstart, rcount);
 
             if (dirty)
-                layer_pre_dirty |= (1 << layer);
+                vram_layers |= (1 << layer);
         }
 
         auto& cfg = LayerConfig.uBGConfig[layer];
@@ -631,13 +675,37 @@ void GLRenderer2D::UpdateAndRender(int line)
         {
             u32 pal = cfg.PalOffset - 1;
             if (bgExtPalDirty.CheckRange(pal, pal + 16))
-                layer_pre_dirty |= (1 << layer);
+                pal_layers |= (1 << layer);
         }
         else if (cfg.Type <= 4)
         {
             if (GPU.PaletteDirty & palmask)
-                layer_pre_dirty |= (1 << layer);
+                pal_layers |= (1 << layer);
         }
+    }
+
+    // Switch 2 (NX2): put off a redraw that only VRAM asks for (see
+    // kExactVRAMRedraws); its blocks wait in PendingBGDirty.
+    if (vram_layers && !pal_layers && !reg_layers && !reg_comp &&
+        !Parent.NeedPartialRender && !LayerConfigDirty && !remapped && (line > 0) &&
+        (VRAMRedraws >= kExactVRAMRedraws) && ((line - LastVRAMRedrawLine) < kVRAMRedrawLines))
+    {
+        vram_layers = 0;
+    }
+    else if (vram_layers)
+    {
+        VRAMRedraws++;
+        LastVRAMRedrawLine = line;
+    }
+    layer_pre_dirty |= vram_layers | pal_layers;
+
+    // Switch 2 (NX2): only the layer prerender reads the BG VRAM texture, so
+    // without one the upload waits for the next.
+    if (!layer_pre_dirty && bgDirty.CheckRange(0, 1024))
+    {
+        for (int i = 0; i < 1024 / 64; i++)
+            PendingBGDirty[i] |= bgDirty.Data[i];
+        memset(bgDirty.Data, 0, sizeof(bgDirty.Data));
     }
 
     if (layer_pre_dirty)
@@ -807,6 +875,9 @@ void GLRenderer2D::DrawScanline(u32 line)
 
 void GLRenderer2D::VBlank()
 {
+    VRAMRedraws = 0;
+    LastVRAMRedrawLine = 0;
+
     DoRenderSprites(192);
     RenderScreen(LastLine, 192);
 
