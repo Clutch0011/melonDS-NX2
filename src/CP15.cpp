@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include "NDS.h"
 #include "DSi.h"
 #include "ARM.h"
@@ -295,35 +296,73 @@ void ARMv5::UpdatePURegions(bool update_all)
     // TODO: throw exception if the region we're running in has become non-executable, I guess
 }
 
-void ARMv5::UpdateRegionTimings(u32 addrstart, u32 addrend)
+// NX2: copies row 0 of a table over rows 1 to count-1, doubling each time.
+static void FillFromFirstRow(u8* base, u32 rowSize, u32 count)
 {
-    for (u32 i = addrstart; i < addrend; i++)
+    u32 done = 1;
+    while (done < count)
+    {
+        const u32 n = std::min(done, count - done);
+        memcpy(base + done * rowSize, base, n * rowSize);
+        done += n;
+    }
+}
+
+void ARMv5::UpdateRegionTimings(u32 addrstart, u32 addrend, bool busUniform)
+{
+    auto pageTimings = [this](u32 i, u8* out)
     {
         u8 pu = PU_Map[i];
         u8* bustimings = NDS.ARM9MemTimings[i >> 2];
 
         if (pu & 0x40)
         {
-            MemTimings[i][0] = 0xFF;//kCodeCacheTiming;
+            out[0] = 0xFF;//kCodeCacheTiming;
         }
         else
         {
-            MemTimings[i][0] = bustimings[2] << NDS.ARM9ClockShift;
+            out[0] = bustimings[2] << NDS.ARM9ClockShift;
         }
 
         if (pu & 0x10)
         {
-            MemTimings[i][1] = kDataCacheTiming;
-            MemTimings[i][2] = kDataCacheTiming;
-            MemTimings[i][3] = 1;
+            out[1] = kDataCacheTiming;
+            out[2] = kDataCacheTiming;
+            out[3] = 1;
         }
         else
         {
-            MemTimings[i][1] = bustimings[0] << NDS.ARM9ClockShift;
-            MemTimings[i][2] = bustimings[2] << NDS.ARM9ClockShift;
-            MemTimings[i][3] = bustimings[3] << NDS.ARM9ClockShift;
+            out[1] = bustimings[0] << NDS.ARM9ClockShift;
+            out[2] = bustimings[2] << NDS.ARM9ClockShift;
+            out[3] = bustimings[3] << NDS.ARM9ClockShift;
         }
+    };
+
+    if (addrend <= addrstart)
+        return;
+
+    // NX2: when every page of the range has the same protection setting and
+    // the same bus timings, every page gets the same values: work out the
+    // first one and copy it. This is the GBA slot (12288 pages), rebuilt on
+    // each EXMEMCNT write; NitroSDK's GBA flash code writes EXMEMCNT up to
+    // four times per byte it programs.
+    const u32 pages = addrend - addrstart;
+    const u32 firstRow = addrstart >> 2;
+    const u32 lastRow = (addrend - 1) >> 2;
+    const bool uniform = pages > 1
+        && memcmp(&PU_Map[addrstart], &PU_Map[addrstart + 1], pages - 1) == 0
+        && (busUniform
+            || memcmp(NDS.ARM9MemTimings[firstRow], NDS.ARM9MemTimings[firstRow] + 8, (lastRow - firstRow) * 8) == 0);
+
+    if (!uniform)
+    {
+        for (u32 i = addrstart; i < addrend; i++)
+            pageTimings(i, MemTimings[i]);
+        return;
     }
+
+    pageTimings(addrstart, MemTimings[addrstart]);
+    FillFromFirstRow(MemTimings[addrstart], 4, pages);
 }
 
 

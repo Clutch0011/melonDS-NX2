@@ -345,7 +345,8 @@ public: // TODO: Encapsulate the rest of these members
 
     bool DoSavestate(Savestate* file);
 
-    void SetARM9RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswidth, int nonseq, int seq);
+    // NX2: keepRegions leaves ARM9Regions alone (the caller knows they stay).
+    void SetARM9RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswidth, int nonseq, int seq, bool keepRegions = false);
     void SetARM7RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswidth, int nonseq, int seq);
 
     void LoadBIOS();
@@ -553,6 +554,10 @@ protected:
     void SetWifiWaitCnt(u16 val);
     void SetExMemCnt(u32 cpu, u16 val, u16 mask);
     void SetGBASlotTimings();
+    // NX2: the GBA slot timings last written, to rebuild only what changes.
+    bool GBASlotTimingsKnown = false;
+    u16 LastGBASlotCPU = 0;
+    int LastGBASlotRamN = 0, LastGBASlotRomN = 0, LastGBASlotRomS = 0;
     void EnterSleepMode();
     template <CPUExecuteMode cpuMode>
     u32 RunFrame();

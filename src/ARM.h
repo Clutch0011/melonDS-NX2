@@ -239,7 +239,8 @@ public:
 
     void DoSavestate(Savestate* file) override;
 
-    void UpdateRegionTimings(u32 addrstart, u32 addrend);
+    // NX2: busUniform: the caller knows NDS::ARM9MemTimings is the same over the range.
+    void UpdateRegionTimings(u32 addrstart, u32 addrend, bool busUniform = false);
 
     void FillPipeline() override;
 

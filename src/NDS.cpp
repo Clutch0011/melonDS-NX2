@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
+#include <algorithm>
 #include "NDS.h"
 #include "ARM.h"
 #include "NDSCart.h"
@@ -142,7 +143,19 @@ NDS::~NDS() noexcept
 }
 
 
-void NDS::SetARM9RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswidth, int nonseq, int seq)
+// NX2: copies row 0 of a table over rows 1 to count-1, doubling each time.
+static void FillFromFirstRow(u8* base, u32 rowSize, u32 count)
+{
+    u32 done = 1;
+    while (done < count)
+    {
+        const u32 n = std::min(done, count - done);
+        memcpy(base + done * rowSize, base, n * rowSize);
+        done += n;
+    }
+}
+
+void NDS::SetARM9RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswidth, int nonseq, int seq, bool keepRegions)
 {
     addrstart >>= 2;
     addrend   >>= 2;
@@ -164,8 +177,12 @@ void NDS::SetARM9RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswi
     // nonseq accesses on the CPU get a 3-cycle penalty for all regions except main RAM
     cpuN = (region == Mem9_MainRAM) ? 0 : 3;
 
-    for (u32 i = addrstart; i < addrend; i++)
+    // NX2: every row is the same: write the first one and copy it (the GBA
+    // slot's rows are rewritten on each EXMEMCNT write).
+    if (addrend > addrstart)
     {
+        const u32 i = addrstart;
+
         // CPU timings
         ARM9MemTimings[i][0] = N16 + cpuN;
         ARM9MemTimings[i][1] = S16;
@@ -178,10 +195,13 @@ void NDS::SetARM9RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswi
         ARM9MemTimings[i][6] = N32;
         ARM9MemTimings[i][7] = S32;
 
-        ARM9Regions[i] = region;
+        FillFromFirstRow(ARM9MemTimings[i], 8, addrend - addrstart);
+        if (!keepRegions)
+            std::fill(&ARM9Regions[addrstart], &ARM9Regions[addrend], region);
     }
 
-    ARM9.UpdateRegionTimings(addrstart<<2, addrend<<2);
+    // NX2: the rows for these pages were all just set to the same values.
+    ARM9.UpdateRegionTimings(addrstart<<2, addrend<<2, true);
 }
 
 void NDS::SetARM7RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswidth, int nonseq, int seq)
@@ -203,15 +223,19 @@ void NDS::SetARM7RegionTimings(u32 addrstart, u32 addrend, u32 region, int buswi
         S32 = S16;
     }
 
-    for (u32 i = addrstart; i < addrend; i++)
+    // NX2: as for the ARM9, write the first row and copy it.
+    if (addrend > addrstart)
     {
+        const u32 i = addrstart;
+
         // CPU and DMA timings are the same
         ARM7MemTimings[i][0] = N16;
         ARM7MemTimings[i][1] = S16;
         ARM7MemTimings[i][2] = N32;
         ARM7MemTimings[i][3] = S32;
 
-        ARM7Regions[i] = region;
+        FillFromFirstRow(ARM7MemTimings[i], 4, addrend - addrstart);
+        std::fill(&ARM7Regions[addrstart], &ARM7Regions[addrend], region);
     }
 }
 
@@ -255,6 +279,7 @@ void NDS::InitTimings()
     // TODO: DSi-specific timings!!
 
     SetARM9RegionTimings(0x00000, 0x100000, 0, 32, 1, 1); // void
+    GBASlotTimingsKnown = false; // NX2: the GBA slot's are rewritten too
 
     SetARM9RegionTimings(0xFFFF0, 0x100000, Mem9_BIOS,    32, 1, 1); // BIOS
     SetARM9RegionTimings(0x02000, 0x03000,  Mem9_MainRAM, 16, 8, 1);     // main RAM
@@ -1371,22 +1396,42 @@ void NDS::SetGBASlotTimings()
 
     // GBA slot timings only apply on the selected side
 
+    // NX2: rebuild only the parts whose timings change. NitroSDK's GBA flash
+    // code sets the ROM wait states and back for every byte it programs; the
+    // RAM part and the other CPU's side stay as they are.
+    const bool all = !GBASlotTimingsKnown || curcpu != LastGBASlotCPU;
+    const bool rom = all || romN != LastGBASlotRomN || romS != LastGBASlotRomS;
+    const bool ram = all || ramN != LastGBASlotRamN;
+
     if (curcpu == 0)
     {
-        SetARM9RegionTimings(0x08000, 0x0A000, Mem9_GBAROM, 16, romN, romS);
-        SetARM9RegionTimings(0x0A000, 0x0B000, Mem9_GBARAM, 8, ramN, ramN);
+        // Same CPU as before: the regions stay Mem9_GBAROM/Mem9_GBARAM.
+        if (rom) SetARM9RegionTimings(0x08000, 0x0A000, Mem9_GBAROM, 16, romN, romS, !all);
+        if (ram) SetARM9RegionTimings(0x0A000, 0x0B000, Mem9_GBARAM, 8, ramN, ramN, !all);
 
-        SetARM7RegionTimings(0x08000, 0x0A000, 0, 32, 1, 1);
-        SetARM7RegionTimings(0x0A000, 0x0B000, 0, 32, 1, 1);
+        if (all)
+        {
+            SetARM7RegionTimings(0x08000, 0x0A000, 0, 32, 1, 1);
+            SetARM7RegionTimings(0x0A000, 0x0B000, 0, 32, 1, 1);
+        }
     }
     else
     {
-        SetARM9RegionTimings(0x08000, 0x0A000, 0, 32, 1, 1);
-        SetARM9RegionTimings(0x0A000, 0x0B000, 0, 32, 1, 1);
+        if (all)
+        {
+            SetARM9RegionTimings(0x08000, 0x0A000, 0, 32, 1, 1);
+            SetARM9RegionTimings(0x0A000, 0x0B000, 0, 32, 1, 1);
+        }
 
-        SetARM7RegionTimings(0x08000, 0x0A000, Mem7_GBAROM, 16, romN, romS);
-        SetARM7RegionTimings(0x0A000, 0x0B000, Mem7_GBARAM, 8, ramN, ramN);
+        if (rom) SetARM7RegionTimings(0x08000, 0x0A000, Mem7_GBAROM, 16, romN, romS);
+        if (ram) SetARM7RegionTimings(0x0A000, 0x0B000, Mem7_GBARAM, 8, ramN, ramN);
     }
+
+    GBASlotTimingsKnown = true;
+    LastGBASlotCPU = curcpu;
+    LastGBASlotRamN = ramN;
+    LastGBASlotRomN = romN;
+    LastGBASlotRomS = romS;
 
     // this open-bus implementation is a rough way of simulating the way values
     // lingering on the bus decay after a while, which is visible at higher waitstates
