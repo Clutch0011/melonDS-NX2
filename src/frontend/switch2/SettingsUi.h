@@ -56,7 +56,9 @@ struct SettingsContext
 class SettingsScreen
 {
 public:
-    enum class Action { None, Changed, Close };
+    // PickGbaRom: A on the GBA game row; the caller shows the list of GBA
+    // ROMs (GbaPicker) and gives the choice to SetGbaRom.
+    enum class Action { None, Changed, Close, PickGbaRom };
 
     SettingsScreen(UiFont& font, Config& config) : Font(font), Cfg(config) {}
 
@@ -67,6 +69,13 @@ public:
     void Render(UiRender& ui);
 
     const std::string& Game() const { return GameKeyName; }
+
+    // The GBA ROM that applies to these settings (Config::GbaRom), where
+    // the list opens.
+    std::string GbaRom() const { return Cfg.GbaRom(GameKeyName); }
+    // The ROM chosen after PickGbaRom: for all games, or for this game,
+    // which then gets its own GBA slot (a GBA game) if it had none.
+    void SetGbaRom(const std::string& path);
 
 private:
     enum class Level { Home, Category }; // the category list, or one category's settings
@@ -85,6 +94,9 @@ private:
         // A button binding (IsSetting is false).
         bool IsBind = false;
         Bind BindId = Bind::Count;
+        // The GBA game's ROM, under GBA slot when that is a GBA game: A
+        // asks the caller for the list (Action::PickGbaRom).
+        bool IsGbaRom = false;
         // Rows that only show something (not settings).
         std::string Name, Value, Help, Disabled;
     };

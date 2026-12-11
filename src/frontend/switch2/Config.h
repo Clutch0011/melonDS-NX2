@@ -153,6 +153,14 @@ enum GbaSlotChoice
     kGbaGuitar,
     kGbaChoices,
 };
+// What a GBA game in the slot is for, and where its save is: the help of
+// the in-game menu's GBA slot page and of Settings' GBA game row (English,
+// for T()).
+inline constexpr const char* kGbaGameHelp =
+    "Some DS games read the GBA game in the slot, such as Pok\xC3\xA9mon Diamond, Pearl and Platinum "
+    "(Pal Park, and other Pok\xC3\xA9mon in the wild) and HeartGold and SoulSilver (Pal Park). Its save "
+    "is the .sav file next to its ROM, of the same name, as mGBA keeps it; without one the GBA game has "
+    "no save. A copy of the save is kept as .sav.bak before the first write of each session.";
 // Rumble: the Switch's vibration for the Rumble Pak.
 enum RumbleChoice { kRumbleOff, kRumbleWeak, kRumbleStrong };
 enum RendererChoice { kRendererSoftware, kRendererOpenGL };

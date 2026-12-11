@@ -413,7 +413,7 @@ const Entry kKorean[] = {
     {"Blowing sound only", "바람 소리만"},
     {"The microphone did not open", "마이크를 열지 못했습니다"},
     {"GBA slot", "GBA 슬롯"},
-    {"What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pokémon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). The DSi has no GBA slot.", "DS의 GBA 슬롯에 꽂을 것입니다. GBA 게임을 꽂으면 일부 DS 게임(포켓몬스터 디아루가·펄기아·기라티나, 하트골드·소울실버 등)에서 추가 요소가 열립니다. GBA 게임의 롬은 게임 중 메뉴의 GBA 슬롯에서 고르며, 거기서 게임 도중에 바꿀 수도 있습니다. 주변기기: 진동 팩(Switch가 진동), 메모리 확장 팩(DS 브라우저), 보쿠타이의 태양 센서, 기타 그립(기타 히어로: 온 투어). DSi에는 GBA 슬롯이 없습니다."},
+    {"What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pokémon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the GBA game row below, or in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). The DSi has no GBA slot.", "DS의 GBA 슬롯에 꽂을 것입니다. GBA 게임을 꽂으면 일부 DS 게임(포켓몬스터 디아루가·펄기아·기라티나, 하트골드·소울실버 등)에서 추가 요소가 열립니다. GBA 게임의 롬은 아래의 GBA 게임 항목이나 게임 중 메뉴의 GBA 슬롯에서 고르며, 게임 중 메뉴에서는 게임 도중에 바꿀 수도 있습니다. 주변기기: 진동 팩(Switch가 진동), 메모리 확장 팩(DS 브라우저), 보쿠타이의 태양 센서, 기타 그립(기타 히어로: 온 투어). DSi에는 GBA 슬롯이 없습니다."},
     {"GBA game", "GBA 게임"},
     {"Rumble Pak", "진동 팩"},
     {"Memory Expansion Pak", "메모리 확장 팩"},

@@ -212,6 +212,20 @@ void SettingsScreen::BuildRows()
         Row r;
         r.Id = d.Id;
         Rows.push_back(r);
+        // The GBA game's ROM under GBA slot, as on the in-game menu's GBA
+        // slot page.
+        if (d.Id == SettingId::GbaSlot && Value(SettingId::GbaSlot) == kGbaGame)
+        {
+            const std::string rom = Cfg.GbaRom(GameKeyName);
+            Row g;
+            g.IsSetting = false;
+            g.IsGbaRom = true;
+            g.Name = T("GBA game");
+            g.Value = rom.empty() ? T("Choose a ROM") : FileNameOf(rom);
+            g.Help = (rom.empty() ? std::string() : rom + "\n\n") + T(kGbaGameHelp);
+            g.Disabled = DisabledReason(SettingId::GbaSlot);
+            Rows.push_back(g);
+        }
         // No "Fast memory" row: kaiHEN delivers no memory faults (SW2PS2's
         // probe), so the JIT always runs without it (removed 2026-11-27).
     }
@@ -247,6 +261,16 @@ void SettingsScreen::BuildRows()
                       "start games directly.");
         Rows.push_back(bios);
     }
+}
+
+void SettingsScreen::SetGbaRom(const std::string& path)
+{
+    // The row shows only with a GBA game in the slot, so this game's own
+    // value is the one it already had from all games.
+    if (!GameKeyName.empty() && !Overridden(SettingId::GbaSlot))
+        Cfg.SetGame(SettingId::GbaSlot, GameKeyName, kGbaGame);
+    Cfg.SetGbaRom(GameKeyName, path);
+    BuildRows();
 }
 
 void SettingsScreen::EnterCategory(int index)
@@ -534,6 +558,13 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
         return action;
     }
 
+    if (!Rows.empty() && Rows[Selected].IsGbaRom)
+    {
+        if ((down & HidNpadButton_A) && Rows[Selected].Disabled.empty())
+            action = Action::PickGbaRom;
+        return action;
+    }
+
     // A changes a setting (a toggle at once, a choice or a number in its
     // popup); Left and Right do not step through values (2026-11-27).
     bool changed = false;
@@ -676,6 +707,11 @@ void SettingsScreen::Tap(float x, float y, Action& action)
         {
             if (GameKeyName.empty())
                 StartCapture(Rows[index].BindId);
+        }
+        else if (Rows[index].IsGbaRom)
+        {
+            if (Rows[index].Disabled.empty())
+                action = Action::PickGbaRom;
         }
         else if (Activate())
             action = Action::Changed;
@@ -998,16 +1034,21 @@ void SettingsScreen::DrawRows(UiRender& ui)
             name = r.Name;
             value = r.Value;
             disabled = !r.Disabled.empty();
+            // The GBA ROM is this game's own with its own GBA slot.
+            own = r.IsGbaRom && Overridden(SettingId::GbaSlot);
         }
 
         // This game's own values have a dot; values it takes from all
         // games are dimmer.
         if (own)
             ui.Rect(kRowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
-        const bool inherited = !GameKeyName.empty() && r.IsSetting && !own;
+        const bool choosable = r.IsSetting || r.IsGbaRom; // a value the row changes
+        const bool inherited = !GameKeyName.empty() && choosable && !own;
         const u32 ink = disabled ? c.Faint : c.Ink;
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
-        if (!r.IsSetting && !r.IsBind && !disabled)
+        if (r.IsGbaRom && !disabled && Cfg.GbaRom(GameKeyName).empty())
+            valueInk = c.Warn;
+        else if (!choosable && !r.IsBind && !disabled)
             valueInk = c.Dim;
 
         float valueLeft;
@@ -1023,13 +1064,13 @@ void SettingsScreen::DrawRows(UiRender& ui)
         {
             // A choice shows a caret (A opens its list); a choice or a
             // number that can change sits in a box when selected.
-            const bool caret = r.IsSetting && type == SettingType::Choice && !disabled;
+            const bool caret = ((r.IsSetting && type == SettingType::Choice) || r.IsGbaRom) && !disabled;
             // At most half the row, so that a long value (a translation)
             // leaves the name room.
             const float maxW = (kValueRight - kRowX) * 0.5f;
             const float vw = std::min(maxW, Font.Measure(value.c_str(), 17, FontWeight::Medium));
             float x = kValueRight - (caret ? 18 : 0) - vw;
-            if (selected && r.IsSetting && !disabled)
+            if (selected && choosable && !disabled)
                 ui.Outline(x - 12, y + 10, kValueRight - x + 24, kRowH - 20, c.Accent, 10, 1.5f);
             Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium, maxW);
             if (caret)
@@ -1128,7 +1169,7 @@ void SettingsScreen::DrawHelp(UiRender& ui)
     float y = Font.DrawWrapped(ui, x, 84, w, help.c_str(), 16, c.Dim);
     if (!disabled.empty())
         y = Font.DrawWrapped(ui, x, y + 12, w, disabled.c_str(), 16, c.Warn);
-    else if (Context.InGame && r.IsSetting && AppliesAtNextStart(r.Id))
+    else if (Context.InGame && (r.IsSetting ? AppliesAtNextStart(r.Id) : r.IsGbaRom))
         y = Font.DrawWrapped(ui, x, y + 12, w,
                              T("The game is running: this takes effect the next time it starts."), 16, c.Warn);
 
@@ -1285,6 +1326,8 @@ void SettingsScreen::DrawFooter(UiRender& ui)
             if (!GameKeyName.empty() ? Overridden(id) : Cfg.Get(id) != Setting(id).Default)
                 add("Y", GameKeyName.empty() ? "Default" : "Use all games", HidNpadButton_Y);
         }
+        else if (!Rows.empty() && Rows[Selected].IsGbaRom && Rows[Selected].Disabled.empty())
+            add("A", "Choose", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
     }
     if (!left && Shown == Level::Category)

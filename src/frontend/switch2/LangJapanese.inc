@@ -413,7 +413,7 @@ const Entry kJapanese[] = {
     {"Blowing sound only", "息の音のみ"},
     {"The microphone did not open", "マイクを開けませんでした"},
     {"GBA slot", "GBAスロット"},
-    {"What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pokémon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). The DSi has no GBA slot.", "DSのGBAスロットに挿すもの。GBAのゲームを挿すと、一部のDSのゲーム（ポケットモンスター ダイヤモンド・パール・プラチナ、ハートゴールド・ソウルシルバーなど）で追加要素が使えます。ROMはゲーム中のメニューの「GBAスロット」で選び、そこでゲーム中に変えることもできます。周辺機器：振動カートリッジ（Switchが振動）、メモリー拡張パック（DSブラウザー）、ボクらの太陽の太陽センサー、ギターグリップ（ギターヒーロー オンツアー）。DSiにはGBAスロットがありません。"},
+    {"What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pokémon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the GBA game row below, or in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). The DSi has no GBA slot.", "DSのGBAスロットに挿すもの。GBAのゲームを挿すと、一部のDSのゲーム（ポケットモンスター ダイヤモンド・パール・プラチナ、ハートゴールド・ソウルシルバーなど）で追加要素が使えます。ROMは下の「GBAのゲーム」か、ゲーム中のメニューの「GBAスロット」で選びます。ゲーム中のメニューでは、ゲーム中に変えることもできます。周辺機器：振動カートリッジ（Switchが振動）、メモリー拡張パック（DSブラウザー）、ボクらの太陽の太陽センサー、ギターグリップ（ギターヒーロー オンツアー）。DSiにはGBAスロットがありません。"},
     {"GBA game", "GBAのゲーム"},
     {"Rumble Pak", "振動カートリッジ"},
     {"Memory Expansion Pak", "メモリー拡張パック"},

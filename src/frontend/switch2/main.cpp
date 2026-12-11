@@ -691,6 +691,19 @@ int main(int argc, char* argv[])
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         menu.SetGba(gbaView());
     };
+    // The list of GBA ROMs, from the chosen ROM's folder (or zip), the
+    // folder of the last choice, or fallbackDir. Its choice goes to the
+    // settings screen when that is open, otherwise to the game's GBA slot.
+    auto openGbaPicker = [&](const std::string& rom, const std::string& fallbackDir)
+    {
+        std::string zip, inner;
+        std::string dir = rom.empty() ? config.Extra("gba.lastdir")
+                                      : (Archive::Split(rom, zip, inner) ? zip : FolderOfROM(rom));
+        if (dir.empty())
+            dir = fallbackDir;
+        gbaPicker.Open(dir.empty() ? std::string("sdmc:/") : dir, rom);
+        inGbaPicker = true;
+    };
 
     // A box over the library for a frame while a game starts, with a bar
     // when progress (0 to 1) is given.
@@ -982,17 +995,41 @@ int main(int argc, char* argv[])
             int touchX = 0, touchY = 0;
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
 
+            auto drawLibrary = [&](UiRender& r)
+            {
+                inSettings ? settings.Render(r) : library->Render(r);
+                if (inGbaPicker)
+                    gbaPicker.Render(r);
+            };
+
+            // The GBA ROM list, over the settings' GBA game row.
+            if (inGbaPicker)
+            {
+                const GbaPicker::Result result = gbaPicker.Update(down, held, touching, (float)touchX, (float)touchY);
+                if (result != GbaPicker::Result::None)
+                {
+                    inGbaPicker = false;
+                    config.SetExtra("gba.lastdir", gbaPicker.CurrentDir());
+                    if (result == GbaPicker::Result::Chosen)
+                        settings.SetGbaRom(gbaPicker.ChosenPath());
+                }
+                video.PresentUi(ui, drawLibrary);
+                continue;
+            }
+
             if (inSettings)
             {
                 const SettingsScreen::Action action = settings.Update(down, held, touching, (float)touchX, (float)touchY);
                 if (action == SettingsScreen::Action::Changed)
                     applySettings();
+                if (action == SettingsScreen::Action::PickGbaRom)
+                    openGbaPicker(settings.GbaRom(), library->CurrentDir());
                 if (action == SettingsScreen::Action::Close)
                 {
                     inSettings = false;
                     config.Save();
                 }
-                video.PresentUi(ui, [&](UiRender& r) { inSettings ? settings.Render(r) : library->Render(r); });
+                video.PresentUi(ui, drawLibrary);
                 continue;
             }
 
@@ -1025,7 +1062,7 @@ int main(int argc, char* argv[])
             }
 
             if (!inGame)
-                video.PresentUi(ui, [&](UiRender& r) { inSettings ? settings.Render(r) : library->Render(r); });
+                video.PresentUi(ui, drawLibrary);
             continue;
         }
 
@@ -1039,10 +1076,10 @@ int main(int argc, char* argv[])
                 {
                     if (inSettings)
                         settings.Render(r);
-                    else if (inGbaPicker)
-                        gbaPicker.Render(r);
-                    else
+                    else if (!inGbaPicker)
                         menu.Render(r);
+                    if (inGbaPicker)
+                        gbaPicker.Render(r);
                 });
                 emu.CheckSaveFlush();
             };
@@ -1054,7 +1091,11 @@ int main(int argc, char* argv[])
                 {
                     inGbaPicker = false;
                     config.SetExtra("gba.lastdir", gbaPicker.CurrentDir());
-                    if (result == GbaPicker::Result::Chosen)
+                    // From Settings: for the next start, as the other
+                    // Emulation settings during a game.
+                    if (result == GbaPicker::Result::Chosen && inSettings)
+                        settings.SetGbaRom(gbaPicker.ChosenPath());
+                    else if (result == GbaPicker::Result::Chosen)
                     {
                         config.SetGbaRom(currentGame, gbaPicker.ChosenPath());
                         applyGba();
@@ -1069,6 +1110,8 @@ int main(int argc, char* argv[])
                 const SettingsScreen::Action action = settings.Update(down, held, touching, (float)touchX, (float)touchY);
                 if (action == SettingsScreen::Action::Changed)
                     applySettings();
+                if (action == SettingsScreen::Action::PickGbaRom)
+                    openGbaPicker(settings.GbaRom(), emu.ROMPath().empty() ? std::string() : FolderOfROM(emu.ROMPath()));
                 if (action == SettingsScreen::Action::Close)
                 {
                     inSettings = false;
@@ -1221,19 +1264,9 @@ int main(int argc, char* argv[])
                 applyGba();
                 break;
             case GameMenu::Action::PickGbaRom:
-            {
-                // From the chosen ROM's folder (or zip), the folder of the
-                // last choice, or the game's.
-                const std::string rom = config.GbaRom(currentGame);
-                std::string zip, inner;
-                std::string dir = rom.empty() ? config.Extra("gba.lastdir")
-                                              : (Archive::Split(rom, zip, inner) ? zip : FolderOfROM(rom));
-                if (dir.empty() && !emu.ROMPath().empty())
-                    dir = FolderOfROM(emu.ROMPath());
-                gbaPicker.Open(dir.empty() ? std::string("sdmc:/") : dir, rom);
-                inGbaPicker = true;
+                openGbaPicker(config.GbaRom(currentGame),
+                              emu.ROMPath().empty() ? std::string() : FolderOfROM(emu.ROMPath()));
                 break;
-            }
             case GameMenu::Action::SolarChanged:
                 emu.SetSolarLevel(menu.SolarLevel());
                 LogPrint("gba: sunlight %d / 10\n", emu.SolarLevel());

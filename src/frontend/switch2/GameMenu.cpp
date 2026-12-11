@@ -1437,10 +1437,7 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
         help = "Nothing in the slot, as a DS without a GBA cartridge.";
         break;
     case kGbaGame:
-        help = "Some DS games read the GBA game in the slot, such as Pok\xC3\xA9mon Diamond, Pearl and Platinum "
-               "(Pal Park, and other Pok\xC3\xA9mon in the wild) and HeartGold and SoulSilver (Pal Park). Its save "
-               "is the .sav file next to its ROM, of the same name, as mGBA keeps it; without one the GBA game has "
-               "no save. A copy of the save is kept as .sav.bak before the first write of each session.";
+        help = kGbaGameHelp;
         break;
     case kGbaRumble:
         help = "The controller vibrates when the game moves the Rumble Pak's motor. Its strength is in Settings > "

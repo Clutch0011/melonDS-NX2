@@ -83,8 +83,8 @@ std::vector<SettingDef> MakeSettings()
                  true, 0});
     s.push_back({S::GbaSlot, C::Emulation, T::Choice, "gba.slot", "GBA slot",
                  "What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pok\xC3\xA9mon "
-                 "Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the in-game menu under "
-                 "GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch "
+                 "Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the GBA game row below, "
+                 "or in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch "
                  "vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip "
                  "(Guitar Hero: On Tour). The DSi has no GBA slot.",
                  true, kGbaNone, {"none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar"},

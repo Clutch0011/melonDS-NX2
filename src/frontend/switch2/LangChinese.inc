@@ -413,7 +413,7 @@ const Entry kChinese[] = {
     {"Blowing sound only", "仅吹气声"},
     {"The microphone did not open", "无法打开麦克风"},
     {"GBA slot", "GBA卡槽"},
-    {"What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pokémon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). The DSi has no GBA slot.", "DS的GBA卡槽中插入的东西。插入GBA游戏后，部分DS游戏（宝可梦 钻石・珍珠・白金、心金・魂银等）会开放额外内容；GBA游戏的ROM在游戏中菜单的“GBA卡槽”里选择，也可以在游戏中途更换。周边：震动卡（Switch会震动）、内存扩展卡（DS浏览器）、Boktai的太阳传感器、吉他手柄（Guitar Hero: On Tour）。DSi没有GBA卡槽。"},
+    {"What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pokémon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the GBA game row below, or in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). The DSi has no GBA slot.", "DS的GBA卡槽中插入的东西。插入GBA游戏后，部分DS游戏（宝可梦 钻石・珍珠・白金、心金・魂银等）会开放额外内容；GBA游戏的ROM在下方的“GBA游戏”一项或游戏中菜单的“GBA卡槽”里选择，在游戏中菜单里也可以在游戏中途更换。周边：震动卡（Switch会震动）、内存扩展卡（DS浏览器）、Boktai的太阳传感器、吉他手柄（Guitar Hero: On Tour）。DSi没有GBA卡槽。"},
     {"GBA game", "GBA游戏"},
     {"Rumble Pak", "震动卡"},
     {"Memory Expansion Pak", "内存扩展卡"},
