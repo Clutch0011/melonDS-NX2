@@ -82,13 +82,12 @@ std::vector<SettingDef> MakeSettings()
                  "ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.",
                  true, 0});
     s.push_back({S::GbaSlot, C::Emulation, T::Choice, "gba.slot", "GBA slot",
-                 "What is in the DS's GBA slot. Auto puts in the Rumble Pak, the Memory Expansion Pak or the "
+                 "Sets the pak in the DS's GBA slot. Auto puts in the Rumble Pak, the Memory Expansion Pak or the "
                  "Guitar Grip for a game known to use it, and nothing for the others. A GBA game unlocks extras "
-                 "in some DS games (Pok\xC3\xA9mon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose "
-                 "its ROM in the GBA game row below, or in the in-game menu under GBA slot, where you can also "
-                 "change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory "
-                 "Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). "
-                 "The DSi has no GBA slot.",
+                 "in some DS games (Pok\xC3\xA9mon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); its ROM "
+                 "can be chosen in the GBA game row below or in the in-game menu under GBA slot. The add-ons: the "
+                 "Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor "
+                 "and the Guitar Grip (Guitar Hero: On Tour). Not available in DSi mode.",
                  true, kGbaAuto,
                  {"auto", "none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar"},
                  {"Auto", "Empty", "GBA game", "Rumble Pak", "Memory Expansion Pak", "Solar sensor (Boktai 1)",
@@ -660,7 +659,8 @@ void Config::Load()
     fclose(f);
 
     for (const auto& [id, value] : GlobalSection.Values)
-        Global[(size_t)id] = value;
+        if (AllowedForAllGames(id, value))
+            Global[(size_t)id] = value;
     GlobalSection.Values.clear();
     // Overrides of settings that are not per game are dropped.
     for (auto& [name, section] : Games)
@@ -740,15 +740,13 @@ void Config::SetExtra(const std::string& key, const std::string& value)
 
 std::string Config::GbaRom(const std::string& game) const
 {
-    if (Overrides(SettingId::GbaSlot, game))
-        return SectionExtra(Games.at(game), kGbaRomKey);
-    return SectionExtra(GlobalSection, kGbaRomKey);
+    auto it = Games.find(game);
+    return it != Games.end() ? SectionExtra(it->second, kGbaRomKey) : "";
 }
 
 void Config::SetGbaRom(const std::string& game, const std::string& path)
 {
-    Section& section = Overrides(SettingId::GbaSlot, game) ? Games[game] : GlobalSection;
-    if (SetSectionExtra(section, kGbaRomKey, path))
+    if (!game.empty() && SetSectionExtra(Games[game], kGbaRomKey, path))
         Changed = true;
 }
 
@@ -808,6 +806,8 @@ bool Config::Save()
 void Config::Set(SettingId id, int value)
 {
     value = Setting(id).Clamp(value);
+    if (!AllowedForAllGames(id, value))
+        return;
     if (Global[(size_t)id] != value)
     {
         Global[(size_t)id] = value;
@@ -851,10 +851,6 @@ void Config::SetGame(SettingId id, const std::string& game, int value)
         return;
     }
     value = Setting(id).Clamp(value);
-    // A game that gets its own GbaSlot starts from the GBA ROM of all games.
-    if (id == SettingId::GbaSlot && !Overrides(id, game) &&
-        SetSectionExtra(Games[game], kGbaRomKey, SectionExtra(GlobalSection, kGbaRomKey)))
-        Changed = true;
     auto& values = Games[game].Values;
     auto it = values.find(id);
     if (it == values.end() || it->second != value)

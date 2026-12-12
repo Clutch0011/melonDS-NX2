@@ -30,7 +30,8 @@ namespace Switch2
 int AutoGbaAddon(const std::string& gameKey);
 
 // The name of a GbaSlot value (translated). For a game, Auto also says what
-// it puts in: "Auto (Rumble Pak)", "Auto (Empty)".
+// it puts in: "Auto (Rumble Pak)", "Auto (Empty)". For all games (an empty
+// key) it is Auto or Off.
 std::string GbaSlotLabel(int value, const std::string& gameKey);
 
 }

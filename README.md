@@ -47,9 +47,9 @@ and play at full speed. DSi mode is experimental.
   such as Pokémon Diamond/Pearl/Platinum's Pal Park, or an add-on: Rumble Pak (the Switch's vibration), Memory
   Expansion Pak, the Boktai solar sensor (sunlight level in the menu or two hotkeys) and Guitar Grip (the D-pad by
   default). Auto, the default, puts in the Rumble Pak, Memory Expansion Pak or Guitar Grip for the games known to use
-  it (about 70, by game code); the rest is chosen in the in-game menu > GBA slot or Settings > Emulation, for one game
-  or all games, and put in again at every start. The game's details in the list show what the slot will hold. Before
-  the GBA save is first written in a session it is copied to `.sav.bak`. The DSi has no GBA slot
+  it (about 70, by game code), and can be turned off for all games; the rest is chosen for one game, in the in-game
+  menu > GBA slot or the game's settings, and put in again at every start. The game's details in the list show what the
+  slot will hold. Before the GBA save is first written in a session it is copied to `.sav.bak`. The DSi has no GBA slot
 - **Firmware settings are saved** as on PC: changes a game or the DS menu makes (user settings, WFC connections) are
   written back into `firmware.bin` (keep a copy of your dump) or, with the built-in firmware, into `wfcsettings.bin`
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in

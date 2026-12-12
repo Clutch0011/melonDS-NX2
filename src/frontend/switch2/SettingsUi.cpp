@@ -266,10 +266,6 @@ void SettingsScreen::BuildRows()
 
 void SettingsScreen::SetGbaRom(const std::string& path)
 {
-    // The row shows only with a GBA game in the slot, so this game's own
-    // value is the one it already had from all games.
-    if (!GameKeyName.empty() && !Overridden(SettingId::GbaSlot))
-        Cfg.SetGame(SettingId::GbaSlot, GameKeyName, kGbaGame);
     Cfg.SetGbaRom(GameKeyName, path);
     BuildRows();
 }
@@ -318,6 +314,20 @@ bool SettingsScreen::Changeable() const
     return !Rows.empty() && Rows[Selected].IsSetting && DisabledReason(Rows[Selected].Id).empty();
 }
 
+int SettingsScreen::ChoiceCount(const SettingDef& d) const
+{
+    // Values only one game can have come last.
+    int n = 0;
+    while (n < (int)d.Values.size() && (!GameKeyName.empty() || Config::AllowedForAllGames(d.Id, n)))
+        n++;
+    return n;
+}
+
+std::string SettingsScreen::LabelOf(const SettingDef& d, int value, const std::string& game) const
+{
+    return d.Id == SettingId::GbaSlot ? GbaSlotLabel(value, game) : d.Label(value);
+}
+
 bool SettingsScreen::Change(int direction, bool wrap)
 {
     if (Rows.empty() || !Rows[Selected].IsSetting)
@@ -336,7 +346,7 @@ bool SettingsScreen::Change(int direction, bool wrap)
         break;
     case SettingType::Choice:
     {
-        const int n = (int)d.Values.size();
+        const int n = ChoiceCount(d);
         nv = v + direction;
         nv = wrap ? (nv % n + n) % n : std::clamp(nv, 0, n - 1);
         break;
@@ -589,7 +599,7 @@ SettingsScreen::Action SettingsScreen::UpdatePopup(u64 down, u64 nav)
     const SettingDef& d = Setting(Rows[Selected].Id);
     if (PopupKind == Popup::Choice)
     {
-        const int n = (int)d.Values.size();
+        const int n = ChoiceCount(d);
         if (nav & kUp)
             PopupValue = std::max(0, PopupValue - 1);
         else if (nav & kDown)
@@ -726,7 +736,7 @@ void SettingsScreen::TapPopup(float x, float y, Action& action)
         if (PopupBox.Contains(x, y))
         {
             const int index = (int)floorf((y - PopupItemsTop) / kItemH);
-            if (index >= 0 && Changeable() && index < (int)Setting(Rows[Selected].Id).Values.size())
+            if (index >= 0 && Changeable() && index < ChoiceCount(Setting(Rows[Selected].Id)))
             {
                 PopupValue = index;
                 ClosePopup(true, action);
@@ -1018,7 +1028,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
             const SettingDef& d = Setting(r.Id);
             name = T(d.Name);
             raw = Value(r.Id);
-            value = r.Id == SettingId::GbaSlot ? GbaSlotLabel(raw, GameKeyName) : d.Label(raw);
+            value = LabelOf(d, raw, GameKeyName);
             disabled = !DisabledReason(r.Id).empty();
             own = Overridden(r.Id);
             type = d.Type;
@@ -1168,6 +1178,10 @@ void SettingsScreen::DrawHelp(UiRender& ui)
 
     Font.Draw(ui, x, 40, title.c_str(), 22, c.Ink, FontWeight::Medium, w);
     float y = Font.DrawWrapped(ui, x, 84, w, help.c_str(), 16, c.Dim);
+    if (r.IsSetting && r.Id == SettingId::GbaSlot && GameKeyName.empty())
+        y = Font.DrawWrapped(ui, x, y + 12, w,
+                             T("The kind of pak cannot be set for all games. Choose it in a game's own settings, or "
+                               "in the in-game menu under GBA slot."), 16, c.Ink);
     if (!disabled.empty())
         y = Font.DrawWrapped(ui, x, y + 12, w, disabled.c_str(), 16, c.Warn);
     else if (Context.InGame && (r.IsSetting ? AppliesAtNextStart(r.Id) : r.IsGbaRom))
@@ -1180,12 +1194,11 @@ void SettingsScreen::DrawHelp(UiRender& ui)
         y += 20;
         const float column = Font.ColumnAfter({T("All games"), T("This game")}, 16, 120);
         Font.Draw(ui, x, y, T("All games"), 16, c.Dim);
-        Font.Draw(ui, x + column, y, d.Label(Cfg.Get(r.Id)).c_str(), 16, c.Ink, FontWeight::Regular, w - column);
+        Font.Draw(ui, x + column, y, LabelOf(d, Cfg.Get(r.Id), "").c_str(), 16, c.Ink, FontWeight::Regular, w - column);
         y += 30;
         Font.Draw(ui, x, y, T("This game"), 16, c.Dim);
-        const std::string own = !Overridden(r.Id)              ? std::string(T("Same as all games"))
-                                : r.Id == SettingId::GbaSlot ? GbaSlotLabel(Value(r.Id), GameKeyName)
-                                                             : d.Label(Value(r.Id));
+        const std::string own =
+            Overridden(r.Id) ? LabelOf(d, Value(r.Id), GameKeyName) : std::string(T("Same as all games"));
         Font.Draw(ui, x + column, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular,
                   w - column);
     }
@@ -1205,10 +1218,11 @@ void SettingsScreen::DrawPopup(UiRender& ui)
     if (PopupKind == Popup::Choice)
     {
         w = 240;
-        for (int i = 0; i < (int)d.Values.size(); i++)
-            w = std::max(w, Font.Measure(d.Label(i).c_str(), 17, FontWeight::Medium) + 80);
+        const int n = ChoiceCount(d);
+        for (int i = 0; i < n; i++)
+            w = std::max(w, Font.Measure(LabelOf(d, i, GameKeyName).c_str(), 17, FontWeight::Medium) + 80);
         w = std::min(w, kRowW - 40);
-        h = d.Values.size() * kItemH + 2 * kPopupPad;
+        h = n * kItemH + 2 * kPopupPad;
     }
     else
     {
@@ -1235,7 +1249,7 @@ void SettingsScreen::DrawPopup(UiRender& ui)
     {
         PopupItemsTop = y + kPopupPad;
         const int current = Value(d.Id);
-        for (int i = 0; i < (int)d.Values.size(); i++)
+        for (int i = 0; i < ChoiceCount(d); i++)
         {
             const float iy = PopupItemsTop + i * kItemH;
             if (i == PopupValue)
@@ -1246,7 +1260,7 @@ void SettingsScreen::DrawPopup(UiRender& ui)
             // The value now has a dot.
             if (i == current)
                 ui.Rect(x + 22, iy + kItemH / 2 - 4, 8, 8, c.Accent, 4);
-            Font.Draw(ui, x + 42, iy + 12, d.Label(i).c_str(), 17, i == current ? c.Accent : c.Ink,
+            Font.Draw(ui, x + 42, iy + 12, LabelOf(d, i, GameKeyName).c_str(), 17, i == current ? c.Accent : c.Ink,
                       i == current ? FontWeight::Medium : FontWeight::Regular, w - 42 - 16);
         }
         return;

@@ -178,6 +178,9 @@ private:
     GbaRow GbaRowAt(int row) const;
     int GbaRowCount() const;
     int GbaChoice() const;
+    // A DS, and a game (cartridges are chosen for one game, see
+    // Config::AllowedForAllGames).
+    bool GbaUsable() const { return Gba.Available && !Game.GameKey.empty(); }
     Action ChangeGba(int row, int direction, bool wrap);
     // Leaving the GBA page after the slot changed: offer a reset.
     Action LeaveGba();

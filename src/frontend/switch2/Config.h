@@ -155,14 +155,13 @@ enum GbaSlotChoice
     kGbaGuitar,
     kGbaChoices,
 };
-// What a GBA game in the slot is for, and where its save is: the help of
-// the in-game menu's GBA slot page and of Settings' GBA game row (English,
-// for T()).
+// What a GBA game in the slot is for, and where its save is (without the
+// file the GBA game has no save): the help of the in-game menu's GBA slot
+// page and of Settings' GBA game row (English, for T()).
 inline constexpr const char* kGbaGameHelp =
-    "Some DS games read the GBA game in the slot, such as Pok\xC3\xA9mon Diamond, Pearl and Platinum "
-    "(Pal Park, and other Pok\xC3\xA9mon in the wild) and HeartGold and SoulSilver (Pal Park). Its save "
-    "is the .sav file next to its ROM, of the same name, as mGBA keeps it; without one the GBA game has "
-    "no save. A copy of the save is kept as .sav.bak before the first write of each session.";
+    "Some DS games read the GBA game in the slot, such as Pok\xC3\xA9mon Diamond, Pearl, Platinum, "
+    "HeartGold and SoulSilver (Pal Park). The save file (.sav) of the same name next to the ROM is read. A "
+    "copy of the save is kept as .sav.bak before the first write of each session.";
 // Rumble: the Switch's vibration for the Rumble Pak.
 enum RumbleChoice { kRumbleOff, kRumbleWeak, kRumbleStrong };
 enum RendererChoice { kRendererSoftware, kRendererOpenGL };
@@ -250,6 +249,13 @@ public:
     int Get(SettingId id) const { return Global[(size_t)id]; }
     void Set(SettingId id, int value);
     void Reset(SettingId id) { Set(id, Setting(id).Default); }
+    // GbaSlot is Auto or Empty (shown as Off) for all games: any other
+    // cartridge is for one game, so only a game can have it. Set and Load
+    // ignore other values.
+    static bool AllowedForAllGames(SettingId id, int value)
+    {
+        return id != SettingId::GbaSlot || value == kGbaAuto || value == kGbaNone;
+    }
 
     // One game, by GameKey(); an empty key means all games.
     SettingValues Effective(const std::string& game) const;
@@ -266,10 +272,8 @@ public:
     void SetBind(Bind id, u64 buttons);
     void ResetBind(Bind id) { SetBind(id, Binding(id).Default); }
 
-    // The GBA ROM of the GBA slot (kGbaGame) for a game: kept beside the
-    // GbaSlot value that applies to it, in the game's section when the game
-    // has its own GbaSlot, otherwise in [global] (gba.rom). Empty when none
-    // was chosen. SetGbaRom writes it at the same place.
+    // The GBA ROM of a game's GBA slot (kGbaGame): gba.rom in the game's
+    // section, beside its GbaSlot. Empty when none was chosen.
     std::string GbaRom(const std::string& game) const;
     void SetGbaRom(const std::string& game, const std::string& path);
 

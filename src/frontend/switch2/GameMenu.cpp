@@ -185,7 +185,7 @@ bool GameMenu::PageFocusable(Entry entry) const
     case Entry::SaveStates: return Game.HasROM;
     case Entry::Cheats: return Game.HasROM;
     case Entry::Display: return true;
-    case Entry::GbaSlot: return Gba.Available;
+    case Entry::GbaSlot: return GbaUsable();
     default: return false;
     }
 }
@@ -232,10 +232,7 @@ GameMenu::Action GameMenu::ChangeGba(int row, int direction, bool wrap)
         nv = wrap ? (nv % n + n) % n : std::clamp(nv, 0, n - 1);
         if (nv == v)
             return Action::None;
-        if (Game.GameKey.empty())
-            Cfg.Set(SettingId::GbaSlot, nv);
-        else
-            Cfg.SetGame(SettingId::GbaSlot, Game.GameKey, nv);
+        Cfg.SetGame(SettingId::GbaSlot, Game.GameKey, nv);
         return Action::GbaChanged;
     }
     case GbaRow::Rom:
@@ -495,8 +492,9 @@ GameMenu::Action GameMenu::Activate(Entry entry)
         FocusOn = Focus::Page;
         return Action::None;
     case Entry::GbaSlot:
-        if (!Gba.Available)
-            SetMessage(T("The DSi has no GBA slot."), true);
+        if (!GbaUsable())
+            SetMessage(Gba.Available ? T("The GBA slot is set for each game; in the DS menu it is empty.")
+                                     : T("The DSi has no GBA slot."), true);
         else
         {
             FocusOn = Focus::Page;
@@ -751,8 +749,7 @@ GameMenu::Action GameMenu::UpdateGba(u64 down, u64 nav)
         return row == GbaRow::Rom ? Action::None : ChangeGba(GbaSel, 1, false);
     if (down & HidNpadButton_A)
         return ChangeGba(GbaSel, 1, true);
-    if ((down & HidNpadButton_Y) && row == GbaRow::Cart && !Game.GameKey.empty() &&
-        Cfg.Overrides(SettingId::GbaSlot, Game.GameKey))
+    if ((down & HidNpadButton_Y) && row == GbaRow::Cart && Cfg.Overrides(SettingId::GbaSlot, Game.GameKey))
     {
         Cfg.ClearGame(SettingId::GbaSlot, Game.GameKey);
         return Action::GbaChanged;
@@ -929,7 +926,7 @@ void GameMenu::Tap(float x, float y, Action& action)
     case Entry::GbaSlot:
     {
         const float top = kCardY + 92;
-        if (!Gba.Available || x < kCardX || x >= kCardX + kCardW || y < top)
+        if (!GbaUsable() || x < kCardX || x >= kCardX + kCardW || y < top)
             return;
         const int index = (int)floorf((y - top) / kRowStep);
         if (index < 0 || index >= GbaRowCount() || y - top - index * kRowStep >= kRowH)
@@ -1060,7 +1057,7 @@ void GameMenu::DrawEntries(UiRender& ui)
             value = Setting(SettingId::ScreenLayout).Label(DisplayValue(SettingId::ScreenLayout));
             break;
         case Entry::GbaSlot:
-            if (Gba.Available)
+            if (GbaUsable())
                 value = Setting(SettingId::GbaSlot).Label(GbaChoice());
             break;
         default:
@@ -1075,7 +1072,7 @@ void GameMenu::DrawEntries(UiRender& ui)
             right -= 12;
         }
         const bool dim = (((Entry)i == Entry::SaveStates || (Entry)i == Entry::Cheats) && !Game.HasROM) ||
-                         ((Entry)i == Entry::GbaSlot && !Gba.Available);
+                         ((Entry)i == Entry::GbaSlot && !GbaUsable());
         const u32 ink = (Entry)i == Entry::CloseGame ? c.Warn : (dim ? c.Faint : c.Ink);
         Font.Draw(ui, x + 22, y + 12, EntryName(i, LidClosed), 18, current ? c.Accent : ink,
                   current ? FontWeight::Medium : FontWeight::Regular, std::max(40.f, right - x - 22));
@@ -1372,20 +1369,20 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     const Palette& c = Theme::Colors();
     ui.Rect(kCardX, kCardY, kCardW, kCardH, WithAlpha(c.Panel, 0xF4), 18);
     Font.Draw(ui, kCardX + 28, kCardY + 24, T("GBA slot"), 22, c.Ink, FontWeight::Medium);
-    if (!Gba.Available)
+    if (!GbaUsable())
     {
         Font.DrawWrapped(ui, kCardX + 28, kCardY + 66, kCardW - 56,
-                         T("The DSi has no GBA slot. Set Console to DS in Settings > Emulation to use one."), 16,
-                         c.Dim);
+                         Gba.Available
+                             ? T("The GBA slot is set for each game; in the DS menu it is empty.")
+                             : T("The DSi has no GBA slot. Set Console to DS in Settings > Emulation to use one."),
+                         16, c.Dim);
         return;
     }
-    const bool perGame = !Game.GameKey.empty();
-    Font.Draw(ui, kCardX + 28, kCardY + 56, T(perGame ? "For this game" : "For all games"), 14,
-              perGame ? c.Accent : c.Dim);
+    Font.Draw(ui, kCardX + 28, kCardY + 56, T("For this game"), 14, c.Accent);
 
     const float rowX = kCardX + 16, rowW = kCardW - 32;
     const int choice = GbaChoice();
-    const bool own = perGame && Cfg.Overrides(SettingId::GbaSlot, Game.GameKey);
+    const bool own = Cfg.Overrides(SettingId::GbaSlot, Game.GameKey);
     const int rows = GbaRowCount();
     for (int i = 0; i < rows; i++)
     {
@@ -1397,7 +1394,7 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
             if (own)
                 ui.Rect(rowX + 8, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
             DrawValueRow(ui, rowX, y, rowW, T("Cartridge"), GbaSlotLabel(choice, Game.GameKey), selected, true,
-                         (perGame && !own) ? c.Dim : c.Accent);
+                         own ? c.Accent : c.Dim);
             break;
         case GbaRow::Rom:
         {
@@ -1525,7 +1522,7 @@ void GameMenu::DrawFooter(UiRender& ui)
     {
         const GbaRow row = GbaRowAt(GbaSel);
         add("A", row == GbaRow::Rom ? "Choose" : "Change", HidNpadButton_A);
-        if (row == GbaRow::Cart && !Game.GameKey.empty() && Cfg.Overrides(SettingId::GbaSlot, Game.GameKey))
+        if (row == GbaRow::Cart && Cfg.Overrides(SettingId::GbaSlot, Game.GameKey))
             add("Y", "Use all games", HidNpadButton_Y);
         add("B", "Back", HidNpadButton_B);
     }

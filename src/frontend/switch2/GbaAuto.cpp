@@ -151,6 +151,8 @@ int AutoGbaAddon(const std::string& gameKey)
 std::string GbaSlotLabel(int value, const std::string& gameKey)
 {
     const SettingDef& d = Setting(SettingId::GbaSlot);
+    if (gameKey.empty() && value == kGbaNone)
+        return T("Off");
     if (value != kGbaAuto || gameKey.empty())
         return d.Label(value);
     return TF("Auto (%s)", d.Label(AutoGbaAddon(gameKey)).c_str());

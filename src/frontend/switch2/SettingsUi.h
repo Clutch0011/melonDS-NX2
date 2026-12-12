@@ -70,11 +70,9 @@ public:
 
     const std::string& Game() const { return GameKeyName; }
 
-    // The GBA ROM that applies to these settings (Config::GbaRom), where
-    // the list opens.
+    // This game's GBA ROM (Config::GbaRom), where the list opens.
     std::string GbaRom() const { return Cfg.GbaRom(GameKeyName); }
-    // The ROM chosen after PickGbaRom: for all games, or for this game,
-    // which then gets its own GBA slot (a GBA game) if it had none.
+    // The ROM chosen after PickGbaRom, for this game.
     void SetGbaRom(const std::string& path);
 
 private:
@@ -114,6 +112,10 @@ private:
     void SetValue(SettingId id, int value);
     // Why the setting cannot be changed here; empty when it can.
     std::string DisabledReason(SettingId id) const;
+    // How many of a choice's values can be chosen here, and their names:
+    // the GBA slot has fewer for all games (Config::AllowedForAllGames).
+    int ChoiceCount(const SettingDef& d) const;
+    std::string LabelOf(const SettingDef& d, int value, const std::string& game) const;
     bool Overridden(SettingId id) const;
     bool Changeable() const; // the selected row is a setting that can change
     bool Change(int direction, bool wrap); // the selected row; true if it changed
