@@ -206,6 +206,12 @@ private:
     int VRAMRedraws {};
     int LastVRAMRedrawLine {};
 
+    // Switch 2 (NX2): work put off while a layer is off (see SpritesShown and
+    // UpdateAndRender): BG layers to prerender once they are shown, and OBJ
+    // VRAM blocks (512 bytes) changed but not uploaded yet.
+    u8 StaleLayers {};
+    u64 PendingOBJDirty[512 / 64] {};
+
     int LastSpriteLine {};
     u16 OAM[512] {};
 
@@ -222,6 +228,7 @@ private:
     void UpdateScanlineConfig(int line);
     void UpdateLayerConfig();
     void UpdateOAM(int ystart, int yend);
+    void UploadOBJVRAM();
     void UpdateCompositorConfig();
 
     void PrerenderSprites();
