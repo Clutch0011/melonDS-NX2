@@ -129,7 +129,7 @@ endif()
 
 # melonDS NX2's own version (the port's releases), apart from melonDS's
 # (MELONDS_VERSION in version.h, the core it is built on).
-set(MELONDS_NX2_VERSION "1.2")
+set(MELONDS_NX2_VERSION "2.0")
 # The upstream master commit the core is based on (SWITCH2-UPSTREAM.md,
 # "Base"); update both when merging upstream. melonDS's own version number
 # (MELONDS_VERSION, 1.1) stays at its last release between releases, so the
