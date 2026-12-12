@@ -34,6 +34,7 @@
 
 #include "Archive.h"
 #include "Config.h"
+#include "GbaAuto.h"
 #include "Log.h"
 #include "Lang.h"
 #include "Theme.h"
@@ -55,6 +56,7 @@ constexpr float kListX = kSidebarW;
 constexpr float kListW = 568;
 constexpr float kDetailX = kListX + kListW;
 constexpr float kDetailW = UiRender::kWidth - kDetailX;
+constexpr float kDetailButtonsY = 580;
 constexpr float kRowsTop = 80;
 constexpr float kRowsBottom = kFooterY - 8;
 constexpr float kRowH = 76;
@@ -1197,17 +1199,22 @@ void Library::DrawDetail(UiRender& ui)
     y += 46;
 
     const float column = Font.ColumnAfter(
-        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("Games")}, 16, 124);
-    auto row = [&](const char* label, const std::string& value) {
+        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("GBA slot"),
+         T("Games")},
+        16, 124);
+    // A game's seven rows move closer together under a long title, to end
+    // above the buttons.
+    const float step = std::min(32.f, (kDetailButtonsY - 8 - y) / 7);
+    auto row = [&](const char* label, const std::string& value, u32 ink = 0) {
         Font.Draw(ui, x, y, T(label), 16, c.Dim, FontWeight::Regular, column - 12);
-        Font.Draw(ui, x + column, y, value.c_str(), 16, c.Ink, FontWeight::Regular, w - column);
-        y += 32;
+        Font.Draw(ui, x + column, y, value.c_str(), 16, ink ? ink : c.Ink, FontWeight::Regular, w - column);
+        y += step;
     };
 
     if (item.IsDir)
     {
         row("Type", T("Folder"));
-        DrawButton(ui, StartButton, x, 580, "A", "Open", c.Accent, c.AccentInk);
+        DrawButton(ui, StartButton, x, kDetailButtonsY, "A", "Open", c.Accent, c.AccentInk);
         return;
     }
     if (item.IsZip && item.ZipRoms != 1)
@@ -1221,7 +1228,7 @@ void Library::DrawDetail(UiRender& ui)
             if (item.ZipRoms >= 0)
                 row("Games", std::to_string(item.ZipRoms));
         }
-        DrawButton(ui, StartButton, x, 580, "A", "Open", c.Accent, c.AccentInk);
+        DrawButton(ui, StartButton, x, kDetailButtonsY, "A", "Open", c.Accent, c.AccentInk);
         return;
     }
 
@@ -1263,10 +1270,29 @@ void Library::DrawDetail(UiRender& ui)
                 played = r.PlayedAt;
     row("Last played", played ? FormatWhen(played) : T("Never"));
     if (item.HaveInfo && item.Info.Valid)
-        row("Settings", T(Cfg.HasGame(Config::GameKey(item.Info.GameCode, romPath)) ? "Its own" : "All games"));
+    {
+        const std::string key = Config::GameKey(item.Info.GameCode, romPath);
+        row("Settings", T(Cfg.HasGame(key) ? "Its own" : "All games"));
 
-    DrawButton(ui, StartButton, x, 580, "A", "Start", c.Accent, c.AccentInk);
-    DrawButton(ui, SettingsButton, StartButton.X + StartButton.W + 12, 580, "X", "Settings", c.Chip, c.ChipInk);
+        // What the GBA slot holds when the game starts.
+        const int gba = Cfg.Get(SettingId::GbaSlot, key);
+        const std::string gbaRom = gba == kGbaGame ? Cfg.GbaRom(key) : "";
+        if (Cfg.Get(SettingId::Console, key) == kConsoleDSi)
+            row("GBA slot", T("The DSi has no GBA slot."), c.Dim);
+        else if (gba != kGbaGame)
+            row("GBA slot", GbaSlotLabel(gba, key));
+        else if (!gbaRom.empty())
+        {
+            const std::string name = FileNameOf(gbaRom);
+            row("GBA slot", name.substr(0, name.rfind('.'))); // without .gba, to fit
+        }
+        else
+            row("GBA slot", T("Choose a ROM"), c.Warn);
+    }
+
+    DrawButton(ui, StartButton, x, kDetailButtonsY, "A", "Start", c.Accent, c.AccentInk);
+    DrawButton(ui, SettingsButton, StartButton.X + StartButton.W + 12, kDetailButtonsY, "X", "Settings", c.Chip,
+               c.ChipInk);
 }
 
 void Library::DrawSettings(UiRender& ui)
