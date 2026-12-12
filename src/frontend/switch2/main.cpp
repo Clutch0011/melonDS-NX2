@@ -75,6 +75,9 @@ constexpr u64 kFastForwardBudgetUS = 15000;
 // How long a message stays up, and how long it fades.
 constexpr u64 kToastMS = 1800;
 constexpr u64 kToastFadeMS = 300;
+// The speed shown during fast-forward: measured over the last two of these
+// steps, so that the number follows the game but can still be read.
+constexpr u64 kSpeedStepUS = 250000;
 
 // How the emulation loop is paced; the other three are kept for comparison
 // (Settings > Performance > Pacing). The swap interval is 1 in all of them.
@@ -494,6 +497,30 @@ int main(int argc, char* argv[])
     int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
     // What a stretch of fast-forward achieved, logged when it ends.
     u64 ffStartUS = 0, ffEmulated = 0, ffShown = 0;
+    // Its speed now (1: the normal 60 frames per second; 0: not measured
+    // yet), from where the step before the last one began.
+    double ffSpeed = 0;
+    u64 ffStepUS = 0, ffStepFrames = 0, ffPrevStepUS = 0, ffPrevStepFrames = 0;
+    float ffWidth = 0; // of its message: it only grows, so that the box keeps still
+    auto startFastForward = [&]()
+    {
+        ffStartUS = ffStepUS = ffPrevStepUS = TimeUS();
+        ffEmulated = ffShown = ffStepFrames = ffPrevStepFrames = 0;
+        ffSpeed = 0;
+        ffWidth = 0;
+        LogPrint("message: Fast-forward\n");
+    };
+    auto measureFastForward = [&]()
+    {
+        const u64 now = TimeUS();
+        if (now - ffStepUS < kSpeedStepUS)
+            return;
+        ffSpeed = (ffEmulated - ffPrevStepFrames) * 1e6 / (now - ffPrevStepUS) / kTargetFrameRate;
+        ffPrevStepUS = ffStepUS;
+        ffPrevStepFrames = ffStepFrames;
+        ffStepUS = now;
+        ffStepFrames = ffEmulated;
+    };
     auto endFastForward = [&]()
     {
         const double seconds = (TimeUS() - ffStartUS) / 1e6;
@@ -503,7 +530,8 @@ int main(int argc, char* argv[])
                      (unsigned long long)ffShown, ffShown / seconds);
     };
 
-    // A message in the top-right corner during a game ("Quick save").
+    // A message in the top-right corner during a game ("Quick save"). While
+    // fast-forward is on and there is no other message, its speed.
     std::string toastText;
     u64 toastUntilMS = 0;
     auto showToast = [&](const std::string& text)
@@ -515,17 +543,30 @@ int main(int argc, char* argv[])
     auto drawToast = [&](UiRender& r)
     {
         const u64 now = TimeMS();
-        if (now >= toastUntilMS || toastText.empty())
+        const bool message = now < toastUntilMS && !toastText.empty();
+        if (!message && !fastForward)
             return;
-        const u64 left = toastUntilMS - now;
-        const float alpha = left < kToastFadeMS ? (float)left / kToastFadeMS : 1.f;
+        const u64 left = message ? toastUntilMS - now : kToastMS;
+        const float alpha = left < kToastFadeMS && !fastForward ? (float)left / kToastFadeMS : 1.f;
         auto fade = [&](u32 color) { return ((u32)(((color >> 24) & 0xFF) * alpha) << 24) | (color & 0xFFFFFF); };
         font.SetScale(r.Scale());
         const Palette& c = Theme::Colors();
-        const float w = font.Measure(toastText.c_str(), 20, FontWeight::Medium) + 48;
+        std::string text = toastText;
+        float w = 0;
+        if (!message)
+        {
+            char speed[16];
+            snprintf(speed, sizeof(speed), " %.1f\xC3\x97", ffSpeed);
+            text = std::string(T("Fast-forward")) + speed;
+            ffWidth = w = std::max(ffWidth, font.Measure(text.c_str(), 20, FontWeight::Medium) + 48);
+            if (ffSpeed == 0)
+                text = T("Fast-forward"); // the number's place is kept
+        }
+        else
+            w = font.Measure(text.c_str(), 20, FontWeight::Medium) + 48;
         const float x = UiRender::kWidth - 24 - w, y = 24;
         r.Rect(x, y, w, 52, fade(c.Panel & 0xF0FFFFFF), 26);
-        font.Draw(r, x + 24, y + 13, toastText.c_str(), 20, fade(c.Ink), FontWeight::Medium);
+        font.Draw(r, x + 24, y + 13, text.c_str(), 20, fade(c.Ink), FontWeight::Medium);
     };
     u64 lastFrameEnd = 0;
     u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
@@ -1346,16 +1387,18 @@ int main(int argc, char* argv[])
             fastForward = ctl.FastForward;
             if (fastForward)
             {
-                ffStartUS = TimeUS();
-                ffEmulated = ffShown = 0;
+                startFastForward();
+                toastUntilMS = 0; // the speed takes an older message's place
             }
             else
             {
                 endFastForward();
                 audio.ResetRate();
+                showToast(T("Normal speed"));
             }
-            showToast(T(fastForward ? "Fast-forward" : "Normal speed"));
         }
+        else if (fastForward)
+            measureFastForward(); // where it started in the loop: whole turns only
 
         u32 keys = RotateDSKeys(ctl.DSKeys, buttonRotation);
 

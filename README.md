@@ -106,7 +106,7 @@ Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a
 | Touch screen | Bottom screen touch |
 | ZL + ZR | In-game menu |
 | ZL + L / ZR + R | Quick save / quick load |
-| ZR | Fast-forward (hold, or toggle in settings) |
+| ZR | Fast-forward (hold, or toggle in settings); the speed it reaches is shown at the top right |
 | R Stick Click | Swap the large screen |
 | L Stick Click | Blow into the microphone (hold): the sound of blowing in place of the Switch's microphone |
 
