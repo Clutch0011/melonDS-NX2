@@ -105,7 +105,7 @@ const Entry kKorean[] = {
     {"Lists ROMs by file name instead of the title in their banner. The minus button switches this in the list too.", "롬을 배너의 제목 대신 파일 이름으로 보여 줍니다. 목록에서 − 버튼으로도 바꿀 수 있습니다."},
     {"None", "없음"},
     {"Emulation", "에뮬레이션"},
-    {"Console, BIOS, JIT recompiler, cheats", "콘솔, BIOS, JIT 리컴파일러, 치트"},
+    {"Console, BIOS, JIT recompiler, cheats, GBA slot", "콘솔, BIOS, JIT 리컴파일러, 치트, GBA 슬롯"},
     {"Display", "화면"},
     {"Screen layout, rotation, scaling, renderer", "화면 배치, 회전, 확대, 렌더러"},
     {"Audio", "오디오"},

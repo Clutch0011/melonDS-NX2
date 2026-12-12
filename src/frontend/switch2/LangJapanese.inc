@@ -105,7 +105,7 @@ const Entry kJapanese[] = {
     {"Lists ROMs by file name instead of the title in their banner. The minus button switches this in the list too.", "ROMをバナーのタイトルではなくファイル名で表示します。リストでも−ボタンで切り替えられます。"},
     {"None", "なし"},
     {"Emulation", "エミュレーション"},
-    {"Console, BIOS, JIT recompiler, cheats", "機種、BIOS、JITリコンパイラー、チート"},
+    {"Console, BIOS, JIT recompiler, cheats, GBA slot", "機種、BIOS、JITリコンパイラー、チート、GBAスロット"},
     {"Display", "画面"},
     {"Screen layout, rotation, scaling, renderer", "画面配置、回転、拡大、レンダラー"},
     {"Audio", "サウンド"},

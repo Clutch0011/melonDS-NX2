@@ -105,7 +105,7 @@ const Entry kChinese[] = {
     {"Lists ROMs by file name instead of the title in their banner. The minus button switches this in the list too.", "以文件名而非横幅中的标题列出ROM。在列表中也可以按−按钮切换。"},
     {"None", "无"},
     {"Emulation", "模拟"},
-    {"Console, BIOS, JIT recompiler, cheats", "机型、BIOS、JIT重编译器、金手指"},
+    {"Console, BIOS, JIT recompiler, cheats, GBA slot", "机型、BIOS、JIT重编译器、金手指、GBA卡槽"},
     {"Display", "显示"},
     {"Screen layout, rotation, scaling, renderer", "屏幕布局、旋转、缩放、渲染器"},
     {"Audio", "音频"},

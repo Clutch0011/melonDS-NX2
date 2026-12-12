@@ -105,7 +105,7 @@ const Entry kSpanish[] = {
     {"Lists ROMs by file name instead of the title in their banner. The minus button switches this in the list too.", "Muestra las ROM por su nombre de archivo en lugar del título de su banner. El botón − también lo cambia en la lista."},
     {"None", "Ninguno"},
     {"Emulation", "Emulación"},
-    {"Console, BIOS, JIT recompiler, cheats", "Consola, BIOS, recompilador JIT, trucos"},
+    {"Console, BIOS, JIT recompiler, cheats, GBA slot", "Consola, BIOS, recompilador JIT, trucos, ranura GBA"},
     {"Display", "Pantalla"},
     {"Screen layout, rotation, scaling, renderer", "Disposición, rotación, escalado, renderizador"},
     {"Audio", "Audio"},

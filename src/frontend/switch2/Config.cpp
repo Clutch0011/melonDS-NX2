@@ -407,7 +407,7 @@ const char* CategoryHelp(SettingCategory category)
 {
     switch (category)
     {
-    case SettingCategory::Emulation: return T("Console, BIOS, JIT recompiler, cheats");
+    case SettingCategory::Emulation: return T("Console, BIOS, JIT recompiler, cheats, GBA slot");
     case SettingCategory::Display: return T("Screen layout, rotation, scaling, renderer");
     case SettingCategory::Audio: return T("Sound buffer, microphone");
     case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
