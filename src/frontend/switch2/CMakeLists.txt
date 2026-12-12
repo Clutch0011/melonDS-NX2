@@ -29,6 +29,7 @@ set(SOURCES_SWITCH2
     UiImages.c
     UiRender.cpp
     GameMenu.cpp
+    GbaAuto.cpp
     GbaPicker.cpp
     SaveStates.cpp
     Lang.cpp

@@ -82,13 +82,16 @@ std::vector<SettingDef> MakeSettings()
                  "ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.",
                  true, 0});
     s.push_back({S::GbaSlot, C::Emulation, T::Choice, "gba.slot", "GBA slot",
-                 "What is in the DS's GBA slot. A GBA game unlocks extras in some DS games (Pok\xC3\xA9mon "
-                 "Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose its ROM in the GBA game row below, "
-                 "or in the in-game menu under GBA slot, where you can also change this during a game. The add-ons: the Rumble Pak (the Switch "
-                 "vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip "
-                 "(Guitar Hero: On Tour). The DSi has no GBA slot.",
-                 true, kGbaNone, {"none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar"},
-                 {"Empty", "GBA game", "Rumble Pak", "Memory Expansion Pak", "Solar sensor (Boktai 1)",
+                 "What is in the DS's GBA slot. Auto puts in the Rumble Pak, the Memory Expansion Pak or the "
+                 "Guitar Grip for a game known to use it, and nothing for the others. A GBA game unlocks extras "
+                 "in some DS games (Pok\xC3\xA9mon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); choose "
+                 "its ROM in the GBA game row below, or in the in-game menu under GBA slot, where you can also "
+                 "change this during a game. The add-ons: the Rumble Pak (the Switch vibrates), the Memory "
+                 "Expansion Pak (DS Browser), Boktai's solar sensor and the Guitar Grip (Guitar Hero: On Tour). "
+                 "The DSi has no GBA slot.",
+                 true, kGbaAuto,
+                 {"auto", "none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar"},
+                 {"Auto", "Empty", "GBA game", "Rumble Pak", "Memory Expansion Pak", "Solar sensor (Boktai 1)",
                   "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip"}});
 
     // -------------------------------------------------------------- Display

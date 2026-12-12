@@ -41,6 +41,7 @@
 #include "Emulator.h"
 #include "FrameDelay.h"
 #include "GameMenu.h"
+#include "GbaAuto.h"
 #include "GbaPicker.h"
 #include "Input.h"
 #include "Lang.h"
@@ -142,6 +143,12 @@ GbaSlotOptions GbaFor(const Config& config, const std::string& game)
 {
     GbaSlotOptions gba;
     gba.Kind = config.Get(SettingId::GbaSlot, game);
+    if (gba.Kind == kGbaAuto)
+    {
+        gba.Kind = AutoGbaAddon(game);
+        LogPrint("gba: auto for %s: %s\n", game.empty() ? "the firmware" : game.c_str(),
+                 Setting(SettingId::GbaSlot).Labels[gba.Kind]);
+    }
     if (gba.Kind == kGbaGame)
         gba.RomPath = config.GbaRom(game);
     return gba;

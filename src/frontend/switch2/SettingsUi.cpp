@@ -24,6 +24,7 @@
 
 #include <switch.h>
 
+#include "GbaAuto.h"
 #include "Lang.h"
 #include "Theme.h"
 #include "UiFont.h"
@@ -1017,7 +1018,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
             const SettingDef& d = Setting(r.Id);
             name = T(d.Name);
             raw = Value(r.Id);
-            value = d.Label(raw);
+            value = r.Id == SettingId::GbaSlot ? GbaSlotLabel(raw, GameKeyName) : d.Label(raw);
             disabled = !DisabledReason(r.Id).empty();
             own = Overridden(r.Id);
             type = d.Type;
@@ -1182,7 +1183,9 @@ void SettingsScreen::DrawHelp(UiRender& ui)
         Font.Draw(ui, x + column, y, d.Label(Cfg.Get(r.Id)).c_str(), 16, c.Ink, FontWeight::Regular, w - column);
         y += 30;
         Font.Draw(ui, x, y, T("This game"), 16, c.Dim);
-        const std::string own = Overridden(r.Id) ? d.Label(Value(r.Id)) : std::string(T("Same as all games"));
+        const std::string own = !Overridden(r.Id)              ? std::string(T("Same as all games"))
+                                : r.Id == SettingId::GbaSlot ? GbaSlotLabel(Value(r.Id), GameKeyName)
+                                                             : d.Label(Value(r.Id));
         Font.Draw(ui, x + column, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular,
                   w - column);
     }

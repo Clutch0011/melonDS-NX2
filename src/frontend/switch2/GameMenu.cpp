@@ -25,6 +25,7 @@
 #include <switch.h>
 
 #include "ARCodeFile.h"
+#include "GbaAuto.h"
 #include "Lang.h"
 #include "Theme.h"
 #include "UiFont.h"
@@ -1395,7 +1396,7 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
         case GbaRow::Cart:
             if (own)
                 ui.Rect(rowX + 8, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
-            DrawValueRow(ui, rowX, y, rowW, T("Cartridge"), Setting(SettingId::GbaSlot).Label(choice), selected, true,
+            DrawValueRow(ui, rowX, y, rowW, T("Cartridge"), GbaSlotLabel(choice, Game.GameKey), selected, true,
                          (perGame && !own) ? c.Dim : c.Accent);
             break;
         case GbaRow::Rom:
@@ -1430,11 +1431,23 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
         state = TF("In the slot: %s", Gba.Inserted.c_str());
     ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, state.c_str(), 17, ink) + 12;
 
+    // Auto has its own help, then that of the add-on it puts in.
+    int shown = choice;
+    if (choice == kGbaAuto)
+    {
+        ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56,
+                              T("Puts in the add-on this game is known to use: the Rumble Pak, the Memory Expansion "
+                                "Pak or the Guitar Grip. For other games the slot stays empty; a solar sensor or a "
+                                "GBA game you choose yourself."),
+                              15, c.Dim) + 10;
+        shown = AutoGbaAddon(Game.GameKey);
+    }
     const char* help = "";
-    switch (choice)
+    switch (shown)
     {
     case kGbaNone:
-        help = "Nothing in the slot, as a DS without a GBA cartridge.";
+        if (choice == kGbaNone)
+            help = "Nothing in the slot, as a DS without a GBA cartridge.";
         break;
     case kGbaGame:
         help = kGbaGameHelp;
@@ -1460,7 +1473,8 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     default:
         break;
     }
-    ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, T(help), 15, c.Dim) + 10;
+    if (*help)
+        ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, T(help), 15, c.Dim) + 10;
     Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56,
                      T("Most games look at the GBA slot only when they start: reset after a change."), 15, c.Dim);
 }

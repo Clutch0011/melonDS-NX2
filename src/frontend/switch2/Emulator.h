@@ -25,6 +25,7 @@
 #include <string>
 
 #include <switch/types.h>
+#include "Config.h"
 #include "Platform.h"
 #include "Microphone.h"
 
@@ -57,10 +58,11 @@ enum class RendererKind
 };
 const char* RendererKindName(RendererKind kind);
 
-// What goes into the DS's GBA slot: Config's GbaSlot and GbaRom.
+// What goes into the DS's GBA slot: Config's GbaSlot (with the add-on for
+// Auto) and GbaRom.
 struct GbaSlotOptions
 {
-    int Kind = 0;        // a GbaSlotChoice (Config.h); 0 is an empty slot
+    int Kind = kGbaNone; // a GbaSlotChoice, but never kGbaAuto
     std::string RomPath; // the GBA ROM, for kGbaGame (a zip member too)
     bool operator==(const GbaSlotOptions& o) const { return Kind == o.Kind && RomPath == o.RomPath; }
 };

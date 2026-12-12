@@ -139,10 +139,12 @@ enum LanguageChoice
     kLanguageKorean,
 };
 enum OutputResolutionChoice { kOutput1080p, kOutput720p };
-// What is in the DS's GBA slot (GbaSlot). Game: the GBA ROM of
+// What is in the DS's GBA slot (GbaSlot). Auto: the add-on the game is known
+// to use (AutoGbaAddon, GbaAuto.h), otherwise nothing. Game: the GBA ROM of
 // Config::GbaRom. The others are the core's add-ons (GBACart::LoadAddon).
 enum GbaSlotChoice
 {
+    kGbaAuto,
     kGbaNone,
     kGbaGame,
     kGbaRumble,
