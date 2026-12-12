@@ -31,6 +31,12 @@ namespace
 constexpr float kFreqLow = 160.f;
 constexpr float kFreqHigh = 320.f;
 
+// While it vibrates, the value goes out again every this many calls of Set
+// (frames): the system stops the vibration on HOME and suspends us before we
+// hear of it, so without this it stayed off after HOME until the game had
+// stopped its motor once.
+constexpr int kResendCalls = 6;
+
 u32 VibrationStyle(HidNpadIdType id)
 {
     const u32 styles = hidGetNpadStyleSet(id);
@@ -87,8 +93,10 @@ void Rumble::Send(Target& target, float amplitude)
 
 void Rumble::Set(float amplitude)
 {
-    if (amplitude == Current)
+    const bool resend = ++SinceSent >= kResendCalls && amplitude != 0.f;
+    if (amplitude == Current && !resend)
         return;
+    SinceSent = 0;
     // A controller may have come or gone since the last vibration.
     if (Current == 0.f)
         for (Target& t : Targets)

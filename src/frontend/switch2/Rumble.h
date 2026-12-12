@@ -25,8 +25,9 @@ namespace Switch2
 {
 
 // The controller's vibration, for the DS Rumble Pak: the Joy-Cons in
-// handheld mode and the first controller (as Input reads them). Set sends
-// only changes, so it can be called every frame; the vibration devices are
+// handheld mode and the first controller (as Input reads them). Call Set
+// every frame: it sends changes, and a vibration that goes on every few
+// frames, so that it comes back after HOME. The vibration devices are
 // set up again when a controller of another kind comes (as moonlight-nx2
 // does). Main thread only.
 class Rumble
@@ -50,6 +51,7 @@ private:
 
     Target Targets[2] = {{HidNpadIdType_Handheld}, {HidNpadIdType_No1}};
     float Current = 0.f;
+    int SinceSent = 0; // calls of Set since it last sent
     bool Logged = false;
 };
 
