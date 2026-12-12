@@ -242,6 +242,14 @@ public:
     // NX2: busUniform: the caller knows NDS::ARM9MemTimings is the same over the range.
     void UpdateRegionTimings(u32 addrstart, u32 addrend, bool busUniform = false);
 
+    // NX2: the flat costs of cached memory (see CP15.cpp), in ARM9 cycles:
+    // of a data access, and of a jump or a step to the next cache line. Kept
+    // through resets and states. Changing them empties the JIT's block cache
+    // (blocks have their costs compiled in): call it between frames, seldom.
+    static constexpr s32 kDataCacheTiming = 3;
+    static constexpr s32 kCodeCacheTiming = 3;
+    void SetCacheTimings(s32 data, s32 code);
+
     void FillPipeline() override;
 
     void JumpTo(u32 addr, bool restorecpsr = false) override;
@@ -335,6 +343,8 @@ public:
     u32 ITCMSize;
     u32 DTCMBase, DTCMMask;
     s32 RegionCodeCycles;
+    s32 DataCacheTiming = kDataCacheTiming; // NX2: SetCacheTimings
+    s32 CodeCacheTiming = kCodeCacheTiming;
 
     u8 ITCM[ITCMPhysicalSize];
     u8* DTCM;

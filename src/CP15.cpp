@@ -36,8 +36,8 @@ using Platform::LogLevel;
 // this was measured to be close to hardware average
 // a value of 1 would represent a perfect cache, but that causes
 // games to run too fast, causing a number of issues
-const int kDataCacheTiming = 3;//2;
-const int kCodeCacheTiming = 3;//5;
+// NX2: the values are ARMv5::kDataCacheTiming (3;//2;) and kCodeCacheTiming
+// (3;//5;) in ARM.h, and can be changed with SetCacheTimings
 
 
 void ARMv5::CP15Reset()
@@ -326,8 +326,8 @@ void ARMv5::UpdateRegionTimings(u32 addrstart, u32 addrend, bool busUniform)
 
         if (pu & 0x10)
         {
-            out[1] = kDataCacheTiming;
-            out[2] = kDataCacheTiming;
+            out[1] = DataCacheTiming;
+            out[2] = DataCacheTiming;
             out[3] = 1;
         }
         else
@@ -363,6 +363,16 @@ void ARMv5::UpdateRegionTimings(u32 addrstart, u32 addrend, bool busUniform)
 
     pageTimings(addrstart, MemTimings[addrstart]);
     FillFromFirstRow(MemTimings[addrstart], 4, pages);
+}
+
+void ARMv5::SetCacheTimings(s32 data, s32 code)
+{
+    if (data == DataCacheTiming && code == CodeCacheTiming)
+        return;
+    DataCacheTiming = data;
+    CodeCacheTiming = code;
+    UpdateRegionTimings(0x00000, 0x100000);
+    NDS.JIT.ResetBlockCache();
 }
 
 
@@ -841,7 +851,7 @@ u32 ARMv5::CodeRead32(u32 addr, bool branch)
     if (CodeCycles == 0xFF) // cached memory. hax
     {
         if (branch || !(addr & 0x1F))
-            CodeCycles = kCodeCacheTiming;//ICacheLookup(addr);
+            CodeCycles = CodeCacheTiming;//ICacheLookup(addr);
         else
             CodeCycles = 1;
 

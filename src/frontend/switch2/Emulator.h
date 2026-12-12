@@ -376,6 +376,9 @@ private:
     // Before each frame: puts the RTC back on the Switch's time when it is
     // behind it (after a pause) or more than a second ahead. force: always.
     void SyncRTC(bool force);
+    // Before each frame: the ARM9 cache timings of Pokémon Black and White's
+    // intro movie while it plays (MovieTimings).
+    void SyncMovieTimings();
 
     // Puts the GBA slot's cartridge of the options in, at the start (a note
     // for the player when it cannot).
@@ -409,6 +412,8 @@ private:
     bool Stopped = false;
     std::string RomPath;
     bool DirectBooted = false;
+    bool MovieTimings = false;   // the game is one SyncMovieTimings is for
+    bool MovieTimingsOn = false; // its movie is playing
     std::unique_ptr<melonDS::Savestate> QuickState;
     std::unique_ptr<melonDS::Savestate> UndoState;
     std::unique_ptr<melonDS::ARCodeFile> CheatFile;

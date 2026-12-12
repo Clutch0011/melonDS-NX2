@@ -783,6 +783,23 @@ static bool ReadZippedROM(const std::string& path, std::unique_ptr<u8[]>& data, 
     return true;
 }
 
+// Pokémon Black and White (IRB, IRA; every region) play their intro movie at
+// about 12 pictures per second instead of 15 with the core's flat cache
+// timings, so the music ends 5 to 8 s before it. The movie's decoder works
+// almost only from the caches: with the ARM946E-S's caches simulated on PC
+// (line fill 46 cycles), 97% of its reads, 95% of its writes and 99.7% of its
+// code lines hit, which makes 2.2, 1.0 and 1.1 cycles on average where the
+// core counts 3. The title screen and the game itself are near the core's 3,
+// so only the movie gets other timings (SyncMovieTimings). Black 2 and White
+// 2 keep in time as they are.
+static constexpr s32 kMovieDataTiming = 2;
+static constexpr s32 kMovieCodeTiming = 1;
+
+static bool HasSlowMovie(const char* gameCode)
+{
+    return strncmp(gameCode, "IRB", 3) == 0 || strncmp(gameCode, "IRA", 3) == 0;
+}
+
 bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const BootOptions& options, std::string& err,
                        const LoadProgress& progress)
 {
@@ -845,6 +862,9 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
         return false;
     }
 
+    // DS mode only: in DSi mode the CPU can run twice as fast.
+    const bool slowMovie = !options.DSi && HasSlowMovie(header.GameCode);
+
     // Without the files for the firmware's menu, the game starts directly
     // (the settings screen says so).
     BootOptions o = options;
@@ -860,6 +880,7 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     Log(LogLevel::Info, "Boot: %s\n", direct ? "directly" : "through the firmware");
     RomPath = path;
     DirectBooted = direct;
+    MovieTimings = slowMovie;
     InsertBootGba(o);
     LoadCheatFile();
     InitHostClock();
@@ -940,6 +961,8 @@ void Emulator::Unload()
     CheatFile.reset();
     CheatFilePath.clear();
     RomPath.clear();
+    MovieTimings = false;
+    MovieTimingsOn = false;
     TimedRenderer = nullptr;
     TimedGL = nullptr;
     NDS.reset();
@@ -983,8 +1006,31 @@ void Emulator::RunFrame()
     if (NDS && !Stopped)
     {
         SyncRTC(false);
+        if (MovieTimings)
+            SyncMovieTimings();
         NDS->RunFrame();
     }
+}
+
+void Emulator::SyncMovieTimings()
+{
+    // The movie's player shows its pictures on a direct color bitmap BG of
+    // the main screen (mode 5), which stays set up between the movie's parts;
+    // the title screen and the game itself use other modes.
+    const GPU2D& a = NDS->GPU.GPU2D_A;
+    const auto directColor = [](u16 bgCnt) { return (bgCnt & 0x84) == 0x84; };
+    const bool movie = ((a.DispCnt >> 16) & 3) == 1 && (a.DispCnt & 7) == 5
+        && (directColor(a.BGCnt[2]) || directColor(a.BGCnt[3]));
+    if (movie == MovieTimingsOn)
+        return;
+    MovieTimingsOn = movie;
+
+    const u64 start = TimeUS();
+    if (movie)
+        NDS->ARM9.SetCacheTimings(kMovieDataTiming, kMovieCodeTiming);
+    else
+        NDS->ARM9.SetCacheTimings(ARMv5::kDataCacheTiming, ARMv5::kCodeCacheTiming);
+    Log(LogLevel::Info, "movie timings: %s (%.1f ms)\n", movie ? "on" : "off", (TimeUS() - start) / 1000.0);
 }
 
 void Emulator::CheckSaveFlush()

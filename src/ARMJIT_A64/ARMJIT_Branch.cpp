@@ -21,9 +21,6 @@
 
 using namespace Arm64Gen;
 
-// hack
-const int kCodeCacheTiming = 3;
-
 namespace melonDS
 {
 
@@ -180,7 +177,7 @@ void* Compiler::Gen_JumpTo9(int kind)
     STR(INDEX_UNSIGNED, W1, RCPU, offsetof(ARMv5, RegionCodeCycles));
 
     CMP(W1, 0xFF);
-    MOVI2R(W3, kCodeCacheTiming);
+    LDR(INDEX_UNSIGNED, W3, RCPU, offsetof(ARMv5, CodeCacheTiming)); // NX2: can change (SetCacheTimings)
     CSEL(W1, W3, W1, CC_EQ);
     CMP(W0, W2);
     CSINC(W1, W1, WZR, CC_HS);
