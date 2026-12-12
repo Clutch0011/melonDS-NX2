@@ -430,7 +430,11 @@ void GLRenderer2D::Reset()
     memset(BGVRAMRange, 0xFF, sizeof(BGVRAMRange));
 
     LayerConfigDirty = true;
-    memset(PendingBGDirty, 0, sizeof(PendingBGDirty));
+    // Switch 2 (NX2): everything again, not nothing: saving a state resets the
+    // renderer but not the VRAM tracking, so what was put off would be lost
+    memset(PendingBGDirty, 0xFF, sizeof(PendingBGDirty));
+    memset(PendingOBJDirty, 0xFF, sizeof(PendingOBJDirty));
+    StaleLayers = 0xF;
     VRAMRedraws = 0;
     LastVRAMRedrawLine = 0;
 
@@ -544,6 +548,19 @@ static bool Remapped(const Set& set, const u32* current)
     return false;
 }
 
+// Switch 2 (NX2): whether the sprites reach the screen: the compositor reads
+// them only when the OBJ layer is enabled, or for the OBJ window. Games draw
+// into OBJ VRAM with the layer off: Kingdom Hearts 358/2 Days shows its movies
+// from two buffers in turn, a BG bitmap and bitmap sprites, and writes the
+// hidden one line by line. Uploading and redrawing the sprites at each of those
+// lines took 38 ms of a frame on the Switch 2. So while a layer (OBJ or BG) is
+// off, its work waits until the line where it is turned on; nothing on screen
+// changes.
+static bool SpritesShown(u8 layerEnable, u32 dispCnt)
+{
+    return (layerEnable & (1<<4)) || (dispCnt & (1<<15));
+}
+
 void GLRenderer2D::UpdateAndRender(int line)
 {
     u32 palmask = 1 << (GPU2D.Num * 2);
@@ -637,8 +654,9 @@ void GLRenderer2D::UpdateAndRender(int line)
     }
 
     // Switch 2 (NX2): why layers need a prerender (see kExactVRAMRedraws)
-    const u8 reg_layers = layer_pre_dirty;
+    u8 reg_layers = layer_pre_dirty;
     const bool reg_comp = comp_dirty;
+    const bool config_dirty = (reg_layers != 0) || LayerConfigDirty;
     u8 vram_layers = 0;
     u8 pal_layers = 0;
 
@@ -684,6 +702,16 @@ void GLRenderer2D::UpdateAndRender(int line)
         }
     }
 
+    // Switch 2 (NX2): layers that are off wait until they are turned on (see
+    // SpritesShown), which is a register change (layer_diff)
+    const u8 shown_layers = GPU2D.LayerEnable & 0xF;
+    StaleLayers |= reg_layers | vram_layers | pal_layers;
+    const u8 turned_on = StaleLayers & shown_layers & ~(reg_layers | vram_layers | pal_layers);
+    StaleLayers &= ~shown_layers;
+    reg_layers &= shown_layers;
+    vram_layers &= shown_layers;
+    pal_layers &= shown_layers;
+
     // Switch 2 (NX2): put off a redraw that only VRAM asks for (see
     // kExactVRAMRedraws); its blocks wait in PendingBGDirty.
     if (vram_layers && !pal_layers && !reg_layers && !reg_comp &&
@@ -697,7 +725,7 @@ void GLRenderer2D::UpdateAndRender(int line)
         VRAMRedraws++;
         LastVRAMRedrawLine = line;
     }
-    layer_pre_dirty |= vram_layers | pal_layers;
+    layer_pre_dirty = reg_layers | vram_layers | pal_layers | turned_on;
 
     // Switch 2 (NX2): only the layer prerender reads the BG VRAM texture, so
     // without one the upload waits for the next.
@@ -716,7 +744,10 @@ void GLRenderer2D::UpdateAndRender(int line)
 
     // if needed, render sprites
 
-    if ((comp_dirty || SpriteDirty) && (line > 0))
+    // Switch 2 (NX2): changed sprites wait while they are off (see SpritesShown)
+    const bool update_sprites = SpriteDirty && SpritesShown(GPU2D.LayerEnable, GPU2D.DispCnt);
+
+    if ((comp_dirty || update_sprites) && (line > 0))
     {
         DoRenderSprites(line);
     }
@@ -743,7 +774,7 @@ void GLRenderer2D::UpdateAndRender(int line)
     EVB = GPU2D.EVB;
     EVY = GPU2D.EVY;
 
-    if (layer_pre_dirty || LayerConfigDirty)
+    if (layer_pre_dirty || config_dirty)
         UpdateLayerConfig();
 
     UpdateScanlineConfig(line);
@@ -835,10 +866,10 @@ void GLRenderer2D::UpdateAndRender(int line)
         }
     }
 
-    if (SpriteDirty)
+    if (update_sprites)
     {
-        // OAM and VRAM have already been updated prior
-        // palette needs to be updated here though
+        // OAM has already been updated prior
+        // VRAM and palette need to be updated here though
 
         // TODO make this only do it over the required subsection?
         NumSprites = 0;
@@ -847,6 +878,7 @@ void GLRenderer2D::UpdateAndRender(int line)
 
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, VRAMTex_OBJ);
+        UploadOBJVRAM();
 
         memcpy(&TempPalBuffer[0], &GPU.Palette[GPU2D.Num ? 0x600 : 0x200], 256*2);
         {
@@ -861,10 +893,10 @@ void GLRenderer2D::UpdateAndRender(int line)
         PrerenderSprites();
 
         LastSpriteLine = line;
+        SpriteDirty = false;
     }
 
     LayerConfigDirty = false;
-    SpriteDirty = false;
 }
 
 
@@ -1694,6 +1726,11 @@ void GLRenderer2D::DoRenderSprites(int line)
     int ystart = LastSpriteLine;
     int yend = line;
 
+    // Switch 2 (NX2): sprites off since the last composite (the registers kept
+    // here are those of the lines before this one): only the window flags of
+    // earlier frames have to go, the compositor reads those all the same
+    const bool shown = SpritesShown(LayerEnable, DispCnt);
+
     glUseProgram(SpriteShader);
 
     glDisable(GL_DEPTH_TEST);
@@ -1735,6 +1772,12 @@ void GLRenderer2D::DoRenderSprites(int line)
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthMask(GL_TRUE);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    if (!shown)
+    {
+        glDisable(GL_SCISSOR_TEST);
+        return;
+    }
 
     glColorMaski(0, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     glDepthMask(GL_FALSE);
@@ -1941,34 +1984,15 @@ void GLRenderer2D::DrawSprites(u32 line)
         }
     }
 
-    u8* vram; u32 vrammask;
-    GPU2D.GetOBJVRAM(vram, vrammask);
-
-    glBindTexture(GL_TEXTURE_2D, VRAMTex_OBJ);
-
+    // Switch 2 (NX2): only the sprite prerender reads the texture, so the
+    // upload waits for it (UploadOBJVRAM)
     int texlen = (GPU2D.Num ? 256 : 512) >> 6;
-    for (int i = 0; i < texlen; )
+    for (int i = 0; i < texlen; i++)
     {
         if (!objDirty.Data[i])
-        {
-            i++;
             continue;
-        }
 
-        int start = i * 32;
-        for (;;)
-        {
-            i++;
-            if (i >= texlen) break;
-            if (!objDirty.Data[i]) break;
-        }
-        int end = i * 32;
-
-        glTexSubImage2D(GL_TEXTURE_2D, 0,
-                        0, start,
-                        1024, end - start,
-                        GL_RED_INTEGER, GL_UNSIGNED_BYTE,
-                        &vram[start * 1024]);
+        PendingOBJDirty[i] |= objDirty.Data[i];
         dirty = true;
     }
 
@@ -1984,6 +2008,40 @@ void GLRenderer2D::DrawSprites(u32 line)
     // so it will be able to do the actual sprite rendering
     if (dirty)
         SpriteDirty = true;
+}
+
+// Switch 2 (NX2): uploads the OBJ VRAM changed since the last sprite prerender
+// to VRAMTex_OBJ, which is bound (upstream does it in DrawSprites).
+void GLRenderer2D::UploadOBJVRAM()
+{
+    u8* vram; u32 vrammask;
+    GPU2D.GetOBJVRAM(vram, vrammask);
+
+    int texlen = (GPU2D.Num ? 256 : 512) >> 6;
+    for (int i = 0; i < texlen; )
+    {
+        if (!PendingOBJDirty[i])
+        {
+            i++;
+            continue;
+        }
+
+        int start = i * 32;
+        for (;;)
+        {
+            i++;
+            if (i >= texlen) break;
+            if (!PendingOBJDirty[i]) break;
+        }
+        int end = i * 32;
+
+        glTexSubImage2D(GL_TEXTURE_2D, 0,
+                        0, start,
+                        1024, end - start,
+                        GL_RED_INTEGER, GL_UNSIGNED_BYTE,
+                        &vram[start * 1024]);
+    }
+    memset(PendingOBJDirty, 0, sizeof(PendingOBJDirty));
 }
 
 }
