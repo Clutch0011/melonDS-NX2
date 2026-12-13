@@ -26,38 +26,50 @@
 namespace Switch2
 {
 
-// Icons that UiFont draws as characters of the text, in its colour: a
-// label may hold one. None does at present (the stick press is written
-// out, "L Stick Click", in Config.cpp's kButtonNames); kept for when one
-// is wanted. Private-use
-// codepoints, apart from those of the console's button font (U+E0xx).
-// Drawn from shapes at the size asked for, so they stay sharp at 1x and
-// 1.5x. No dependency on the console: tools/switch2-icons-preview.cpp
-// draws them on a PC.
+// Icons that UiFont draws as characters, in the color asked for: the
+// Switch's buttons (Kenney's Input Prompts, CC0) and the arrows on the
+// Joy-Cons of ButtonMap. Private-use codepoints, apart from those of the
+// console's button font (U+E0xx). They are kept as paths (UiIconPaths.inc)
+// and filled at the size asked for, so they are sharp at 1x and 1.5x. No
+// dependency on the console: tools/switch2-icons-preview.cpp draws them on
+// a PC.
 namespace UiIcons
 {
 
-constexpr uint32_t kStickLPress = 0xF8F0; // pressing the left stick in (L3)
-constexpr uint32_t kStickRPress = 0xF8F1; // the right stick (R3)
+// In the order of UiIconPaths.inc.
+enum Icon : uint32_t
+{
+    A = 0xF8A0, B, X, Y, L, R, ZL, ZR, Plus, Minus, SL, SR,
+    Up, Down, Left, Right,
+    StickL, StickLUp, StickLDown, StickLLeft, StickLRight, StickLPress,
+    StickR, StickRUp, StickRDown, StickRLeft, StickRRight, StickRPress,
+    Directions, // the direction buttons together
+    Faces,      // A, B, X and Y together
+    ArrowUp, ArrowRight, ArrowDown, ArrowLeft,
+    End,
+};
 
-// UTF-8 of the two, for labels.
-#define SWITCH2_ICON_STICK_L_PRESS "\xEF\xA3\xB0"
-#define SWITCH2_ICON_STICK_R_PRESS "\xEF\xA3\xB1"
-
-bool Has(uint32_t codepoint);
+inline bool Has(uint32_t codepoint)
+{
+    return codepoint >= A && codepoint < End;
+}
 
 // The bitmap's box from the pen on the baseline (y down), and the advance,
-// in pixels, for an em of pixelSize pixels.
+// in pixels, for an em of pixelSize pixels. The icon's own box is one em
+// wide and high, its middle half a capital's height above the baseline.
+// shiftX and shiftY move the icon by a part of a pixel.
 struct Box
 {
     int X0 = 0, Y0 = 0, W = 0, H = 0;
     float Advance = 0;
 };
-Box Measure(uint32_t codepoint, int pixelSize);
+Box Measure(uint32_t codepoint, int pixelSize, float shiftX = 0, float shiftY = 0);
 
-// The alpha mask (W x H bytes of Measure) into out. letterFace: the face
-// of the letter on the stick (the medium weight).
-void Render(uint32_t codepoint, int pixelSize, const stbtt_fontinfo& letterFace, uint8_t* out);
+// The alpha mask (W x H bytes of Measure) into out.
+void Render(uint32_t codepoint, int pixelSize, uint8_t* out, float shiftX = 0, float shiftY = 0);
+
+// The middle of the icon's box from the pen on the baseline, in ems.
+constexpr float kMiddleX = 0.5f, kMiddleY = -0.357f;
 
 }
 

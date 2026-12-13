@@ -70,9 +70,10 @@ u32 NextCodepoint(const char*& s)
     return c;
 }
 
-u64 GlyphKey(int face, u32 codepoint, int pixelSize)
+// A codepoint has 21 bits; the shifts (0 to 3) are above it.
+u64 GlyphKey(int face, u32 codepoint, int pixelSize, int shiftX, int shiftY)
 {
-    return (u64)codepoint | ((u64)pixelSize << 32) | ((u64)face << 48);
+    return (u64)codepoint | ((u64)shiftX << 24) | ((u64)shiftY << 26) | ((u64)pixelSize << 32) | ((u64)face << 48);
 }
 
 // Japanese and Chinese characters: ideographs, kana, CJK punctuation and
@@ -316,9 +317,9 @@ float UiFont::Advance(int face, u32 codepoint, int pixelSize)
     return advance * scale;
 }
 
-const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int pixelSize)
+const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int pixelSize, int shiftX, int shiftY)
 {
-    const u64 key = GlyphKey(face, codepoint, pixelSize);
+    const u64 key = GlyphKey(face, codepoint, pixelSize, shiftX, shiftY);
     auto it = Glyphs.find(key);
     if (it != Glyphs.end())
         return &it->second;
@@ -327,11 +328,12 @@ const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int
     const stbtt_fontinfo& info = icon ? Faces[0].Info : Faces[face].Info;
     const float scale = stbtt_ScaleForMappingEmToPixels(&info, (float)pixelSize);
     const int index = icon ? 0 : stbtt_FindGlyphIndex(&info, (int)codepoint);
+    const float moveX = shiftX * 0.25f, moveY = shiftY * 0.25f;
 
     Glyph g;
     if (icon)
     {
-        const UiIcons::Box box = UiIcons::Measure(codepoint, pixelSize);
+        const UiIcons::Box box = UiIcons::Measure(codepoint, pixelSize, moveX, moveY);
         g.Advance = box.Advance;
         g.X0 = box.X0;
         g.Y0 = box.Y0;
@@ -345,7 +347,7 @@ const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int
         g.Advance = advance * scale;
 
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-        stbtt_GetGlyphBitmapBox(&info, index, scale, scale, &x0, &y0, &x1, &y1);
+        stbtt_GetGlyphBitmapBoxSubpixel(&info, index, scale, scale, moveX, moveY, &x0, &y0, &x1, &y1);
         g.X0 = x0;
         g.Y0 = y0;
         g.W = x1 - x0;
@@ -373,10 +375,10 @@ const UiFont::Glyph* UiFont::GetGlyph(UiRender* ui, int face, u32 codepoint, int
         }
 
         Scratch.assign((size_t)g.W * g.H, 0);
-        if (icon) // the stick's letter in the medium weight
-            UiIcons::Render(codepoint, pixelSize, Faces[Faces[1].Loaded ? 1 : 0].Info, Scratch.data());
+        if (icon)
+            UiIcons::Render(codepoint, pixelSize, Scratch.data(), moveX, moveY);
         else
-            stbtt_MakeGlyphBitmap(&info, Scratch.data(), g.W, g.H, g.W, scale, scale, index);
+            stbtt_MakeGlyphBitmapSubpixel(&info, Scratch.data(), g.W, g.H, g.W, scale, scale, moveX, moveY, index);
 
         GLint previous = 0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
@@ -435,8 +437,16 @@ float UiFont::WrappedHeight(float width, const char* text, float size, FontWeigh
     return Wrap(nullptr, 0, 0, width, text, size, 0, weight, marks);
 }
 
+std::vector<std::string> UiFont::WrappedLines(float width, const char* text, float size, FontWeight weight, bool* whole)
+{
+    std::vector<std::string> lines;
+    *whole = true;
+    Wrap(nullptr, 0, 0, width, text, size, 0, weight, nullptr, &lines, whole);
+    return lines;
+}
+
 float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text, float size, u32 color,
-                   FontWeight weight, const Marks* marks)
+                   FontWeight weight, const Marks* marks, std::vector<std::string>* lines, bool* whole)
 {
     // Greedy, piece by piece: a piece is a word, or a CJK character with the
     // punctuation that must stay with it. A paragraph break leaves half a
@@ -455,6 +465,8 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
         // The line fits; the slack keeps rounding from cutting it.
         if (ui)
             DrawLine(*ui, x, y, line.c_str(), size, color, weight, width + 0.5f, marks, lineMarks.c_str());
+        if (lines)
+            lines->push_back(line);
         y += lineH;
         line.clear();
         lineMarks.clear();
@@ -478,6 +490,8 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
         }
         if (lineW + pieceW > width)
         {
+            if (whole)
+                *whole = false;
             for (const char* s = piece.c_str(); *s;)
             {
                 const char* start = s;
@@ -620,6 +634,34 @@ float UiFont::DrawLine(UiRender& ui, float x, float y, const char* text, float s
         put(face, c);
     }
     return (pen - startX) / Scale;
+}
+
+void UiFont::DrawCentered(UiRender& ui, float x, float y, u32 codepoint, float size, u32 color, FontWeight weight)
+{
+    const int px = PixelSize(size);
+    const int face = FaceFor(codepoint, weight);
+    if (px <= 0 || face < 0)
+        return;
+
+    // The middle from the pen on the baseline, in pixels (y down).
+    float midX = UiIcons::kMiddleX * px, midY = UiIcons::kMiddleY * px;
+    if (face != kIconFace)
+    {
+        const stbtt_fontinfo& info = Faces[face].Info;
+        const float scale = stbtt_ScaleForMappingEmToPixels(&info, (float)px);
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        if (!stbtt_GetCodepointBox(&info, (int)codepoint, &x0, &y0, &x1, &y1))
+            return;
+        midX = (x0 + x1) * 0.5f * scale;
+        midY = -(y0 + y1) * 0.5f * scale;
+    }
+
+    // The pen, in quarters of a pixel: whole pixels and what is left.
+    const int penX = (int)lroundf((x * Scale - midX) * 4), penY = (int)lroundf((y * Scale - midY) * 4);
+    const Glyph* g = GetGlyph(&ui, face, codepoint, px, penX & 3, penY & 3);
+    if (g && g->W > 0)
+        ui.Glyph(Atlas, ((penX >> 2) + g->X0) / Scale, ((penY >> 2) + g->Y0) / Scale, g->W / Scale, g->H / Scale,
+                 g->U0, g->V0, g->U1, g->V1, color);
 }
 
 bool UiFont::CanRender(const char* text) const

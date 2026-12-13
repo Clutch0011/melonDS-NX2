@@ -113,7 +113,7 @@ Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a
 | R Stick Click | Swap the large screen |
 | L Stick Click | Blow into the microphone (hold): the sound of blowing in place of the Switch's microphone |
 
-All buttons and hotkeys can be remapped in Settings > Input.
+All buttons and hotkeys can be remapped in Settings > Input; its first row, Button layout, shows what every button does.
 
 ## Building
 
@@ -157,7 +157,8 @@ turns on (see `NetProbe.h`).
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
 - [ENet](http://enet.bespin.org) by Lee Salzman (MIT), for local multiplayer over the LAN (as in upstream melonDS)
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
-- [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0)
+- [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0) and the button symbols in
+  Settings > Input (Input Prompts, CC0)
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
 
 ### References
