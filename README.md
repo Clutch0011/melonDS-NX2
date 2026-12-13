@@ -16,7 +16,7 @@ This is an unofficial fork and is not affiliated with the melonDS team.
 
 ## Status
 
-Current version: **2.0**, based on upstream melonDS `master` at commit
+Current version: **3.0**, based on upstream melonDS `master` at commit
 [068ef390](https://github.com/melonDS-emu/melonDS/commit/068ef39083b4983819ee4ee25c748ff4be59f049) (2026-12-10), which is
 newer than the melonDS 1.1 release. melonDS NX2's version numbers are its own.
 
