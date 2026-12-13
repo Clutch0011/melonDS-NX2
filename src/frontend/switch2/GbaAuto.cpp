@@ -44,7 +44,8 @@ struct AutoAddon
 // (NDSRumbleList.txt, September 2009), Wikipedia's "List of Nintendo DS
 // accessories", KrK's list (ne.jp/asahi/krk/kct/misc/rumble.htm),
 // libretro-database's metadat/rumble and GameTDB; the codes are No-Intro's
-// and GameTDB's. A game listed wrongly just leaves the pak alone.
+// and GameTDB's. A game listed wrongly just leaves the pak alone. Releases
+// in Korea are left out by AutoGbaAddon.
 //
 // Not here, to be chosen by hand: the solar sensors (Lunar Knights takes any
 // of the three, each with another effect), the Guitar Grip for Band Hero
@@ -144,7 +145,17 @@ int AutoGbaAddon(const std::string& gameKey)
     const char* code = gameKey.c_str() + 5;
     for (const AutoAddon& a : kAutoAddons)
         if (!strncmp(code, a.Code, strlen(a.Code)))
+        {
+            // The pak was never sold in Korea, and the games released there
+            // had its support taken out (seen in the code of four: Elite
+            // Beat Agents, Hotel Dusk, Metroid Prime Hunters and Mario &
+            // Luigi: Partners in Time never start the motor). No such rule
+            // is known for other regions; iQue's six games for China are
+            // none of these.
+            if (a.Addon == kGbaRumble && code[3] == 'K')
+                return kGbaNone;
             return a.Addon;
+        }
     return kGbaNone;
 }
 
