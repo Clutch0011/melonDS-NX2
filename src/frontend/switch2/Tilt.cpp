@@ -41,6 +41,9 @@ constexpr float kMinAlong = 0.4f;
 // The picture turns when the console is turned this far from the way up it
 // shows, past the middle of 45, so that it does not go back and forth there.
 constexpr float kLeaveDegrees = 60.f;
+// How far out of the screen gravity may point for upside down: the screen
+// faces the floor by at most about 15 degrees.
+constexpr float kMaxFaceDown = 0.25f;
 // The sensor is started again when it has sent nothing for this long.
 constexpr u64 kQuietMS = 1000;
 
@@ -52,12 +55,13 @@ int Tilt::Decide(float x, float y, float z, int held)
     if (!(size >= kMinG && size <= kMaxG) || hypotf(x, y) < kMinAlong)
         return held;
     // Where gravity points: 0 to the console's bottom, 90 to its right (the
-    // left side is up), -90 to its left.
+    // left side is up), -90 to its left, 180 to its top.
     const float angle = atan2f(x, -y) * (180.f / (float)M_PI);
-    const float shown = held == 3 ? 90.f : held == 1 ? -90.f : 0.f;
-    if (fabsf(angle - shown) <= kLeaveDegrees || fabsf(angle) > 135.f)
+    static const float kShown[4] = {0.f, -90.f, 180.f, 90.f};
+    if (fabsf(remainderf(angle - kShown[held & 3], 360.f)) <= kLeaveDegrees)
         return held;
-    return angle > 45.f ? 3 : angle < -45.f ? 1 : 0;
+    const int turn = fabsf(angle) > 135.f ? 2 : angle > 45.f ? 3 : angle < -45.f ? 1 : 0;
+    return turn == 2 && z > kMaxFaceDown ? held : turn;
 }
 
 void Tilt::StartJoyCon()

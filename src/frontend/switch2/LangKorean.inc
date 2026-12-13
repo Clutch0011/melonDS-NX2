@@ -19,7 +19,7 @@ const Entry kKorean[] = {
     {"Cheats", "치트"},
     {"Runs the enabled Action Replay codes of the game's cheat file: the .mch file next to the ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.", "게임의 치트 파일(롬 옆의 .mch 파일, PC용 melonDS 형식)에서 켜 둔 Action Replay 코드를 실행합니다. 코드는 게임 중 메뉴에서 고릅니다."},
     {"Switch position", "기기 방향"},
-    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, but not upside down and not on a TV. The game list and Settings stay in landscape.", "Switch를 드는 방향입니다. 세로로 들면 게임, 터치, 게임 중 메뉴, 메시지가 그에 맞게 돌아가고, DS 화면마다 Switch 화면의 폭을 다 씁니다. 자동은 Switch를 돌리는 대로 따라 돌아가며, 거꾸로 들 때와 TV에 연결했을 때는 돌지 않습니다. 게임 목록과 설정은 가로 그대로입니다."},
+    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, except on a TV. The game list and Settings stay in landscape.", "Switch를 드는 방향입니다. 세로로 들면 게임, 터치, 게임 중 메뉴, 메시지가 그에 맞게 돌아가고, DS 화면마다 Switch 화면의 폭을 다 씁니다. 자동은 Switch를 돌리는 대로 따라 돌아가며, TV에 연결했을 때는 돌지 않습니다. 게임 목록과 설정은 가로 그대로입니다."},
     {"Landscape", "가로"},
     {"Portrait, left side up", "세로 (왼쪽이 위)"},
     {"Portrait, right side up", "세로 (오른쪽이 위)"},

@@ -41,14 +41,15 @@ public:
     void Shutdown();
 
     // View::Turn for the way it is held: 0 landscape, 3 left side up, 1
-    // right side up. Never 2 (upside down): the console lies that way above
-    // someone on their back, who does not want the picture turned. On a TV
-    // it is 0.
+    // right side up, 2 upside down. On a TV it is 0.
     int Turn() const { return Held; }
 
     // The turn for a reading (in G; x to the console's right, y to its top,
-    // z out of the screen; at rest it points down), when it is held now.
-    // Near flat, upside down or while it is shaken: held.
+    // z out of the screen; at rest it points down), when the picture is
+    // turned by held now. Near flat or while it is shaken: held. Upside down
+    // counts only with the screen upright or facing up: above someone on
+    // their back the console is upside down too, with the screen facing
+    // down, and the picture is to stay.
     static int Decide(float x, float y, float z, int held);
 
 private:

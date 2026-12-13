@@ -37,16 +37,13 @@ public:
 
     // The first touch, scaled to a surface of the given size.
     bool GetTouch(int surfaceWidth, int surfaceHeight, int& x, int& y) const;
-    // No finger on the screen now or at the Update before (a tap counts when
-    // the finger leaves).
-    bool TouchIdle() const { return !Touching && !WasTouching; }
 
 private:
     PadState Pad;
     u64 ButtonsDown = 0;
     u64 ButtonsHeld = 0;
 
-    bool Touching = false, WasTouching = false;
+    bool Touching = false;
     int TouchX = 0, TouchY = 0;
 };
 

@@ -99,8 +99,7 @@ std::vector<SettingDef> MakeSettings()
     s.push_back({S::SwitchPosition, C::Display, T::Choice, "screen.position", "Switch position",
                  "How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are "
                  "turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch "
-                 "as you turn it, but not upside down and not on a TV. The game list and Settings stay in "
-                 "landscape.",
+                 "as you turn it, except on a TV. The game list and Settings stay in landscape.",
                  true, kPositionLandscape, {"auto", "landscape", "left_up", "right_up", "upside_down"},
                  {"Auto", "Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",

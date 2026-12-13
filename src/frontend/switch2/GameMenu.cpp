@@ -115,7 +115,7 @@ void GameMenu::Open(const GameInfo& info)
     MessageUntilMS = 0;
     RepeatFrames = 0;
     PendingDown = 0;
-    TouchWasDown = Dragging = false;
+    TouchWasDown = Dragging = TouchStale = false;
     BuildCheatRows();
 }
 
@@ -167,11 +167,12 @@ int GameMenu::DisplayValue(SettingId id) const
     return Game.GameKey.empty() ? Cfg.Get(id) : Cfg.Get(id, Game.GameKey);
 }
 
-void GameMenu::SetPortrait(bool portrait)
+void GameMenu::SetTurn(int turn)
 {
-    if (portrait == Tall)
+    if (turn == Turn)
         return;
-    Tall = portrait;
+    Turn = turn;
+    TouchStale = TouchWasDown;
     // The list of codes has another height now.
     KeepCheatVisible();
     CheatScroll = CheatScrollTarget;
@@ -848,6 +849,12 @@ GameMenu::Action GameMenu::UpdateDialog(u64 down, u64 nav)
 
 void GameMenu::HandleTouch(bool touching, float x, float y, Action& action)
 {
+    if (TouchStale)
+    {
+        TouchStale = TouchWasDown = touching;
+        Dragging = false;
+        return;
+    }
     if (touching && !TouchWasDown)
     {
         TouchStartX = x;

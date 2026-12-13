@@ -1047,10 +1047,9 @@ int main(int argc, char* argv[])
         const u64 down = input.Down();
         const u64 held = input.Held();
 
-        // Switch position: Auto. Not under a finger, which would then be
-        // somewhere else on the DS's screen.
+        // Switch position: Auto.
         tilt.Update();
-        if (tilt.Active() && inGame && tilt.Turn() != video.GetDisplay().Turn && input.TouchIdle())
+        if (tilt.Active() && inGame && tilt.Turn() != video.GetDisplay().Turn)
         {
             DisplaySettings display = video.GetDisplay(); // with the Swap screens hotkey's change
             display.Turn = tilt.Turn();
@@ -1140,10 +1139,10 @@ int main(int argc, char* argv[])
         {
             int touchX = 0, touchY = 0;
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
-            menu.SetPortrait(video.GetDisplay().Turn & 1);
+            menu.SetTurn(video.GetDisplay().Turn);
             auto present = [&]()
             {
-                menu.SetPortrait(video.GetDisplay().Turn & 1); // a setting may have turned it
+                menu.SetTurn(video.GetDisplay().Turn); // a setting may have turned it
                 // The settings and the GBA ROM list are laid out for
                 // landscape only.
                 video.PresentPaused(*emu.GetNDS(), ui, !inSettings && !inGbaPicker, [&](UiRender& r)

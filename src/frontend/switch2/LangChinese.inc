@@ -19,7 +19,7 @@ const Entry kChinese[] = {
     {"Cheats", "金手指"},
     {"Runs the enabled Action Replay codes of the game's cheat file: the .mch file next to the ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.", "运行游戏金手指文件中已启用的Action Replay代码。金手指文件是ROM旁边的.mch文件，格式与PC版melonDS相同。请在游戏中的菜单里选择代码。"},
     {"Switch position", "主机方向"},
-    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, but not upside down and not on a TV. The game list and Settings stay in landscape.", "握持Switch的方向。竖握时，游戏、触摸、游戏中菜单和消息都会随之旋转，每个DS屏幕都与Switch屏幕同宽。“自动”会随着Switch的转动而旋转，但上下颠倒时和连接电视时不会。游戏列表和“设置”仍为横向。"},
+    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, except on a TV. The game list and Settings stay in landscape.", "握持Switch的方向。竖握时，游戏、触摸、游戏中菜单和消息都会随之旋转，每个DS屏幕都与Switch屏幕同宽。“自动”会随着Switch的转动而旋转，但连接电视时不会。游戏列表和“设置”仍为横向。"},
     {"Landscape", "横向"},
     {"Portrait, left side up", "竖向（左侧朝上）"},
     {"Portrait, right side up", "竖向（右侧朝上）"},

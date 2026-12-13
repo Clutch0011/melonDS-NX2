@@ -103,8 +103,9 @@ public:
     void SetSlot(int slot, const SaveStates::SlotInfo& info);
     void SetUndo(bool available) { CanUndo = available; }
     void SetLid(bool closed) { LidClosed = closed; }
-    // The shape for the way the Switch is held (View::Tall).
-    void SetPortrait(bool portrait);
+    // The way the Switch is held (View::Turn): portrait has a shape of its
+    // own. A touch that began before the turn does nothing more.
+    void SetTurn(int turn);
     // A line in the footer for a few seconds ("Saved in slot 3").
     void SetMessage(const std::string& text, bool warn = false);
     // While set, the menu shows only this ("Saving in slot 3...") and takes
@@ -192,7 +193,7 @@ private:
     };
     Shape Layout(Entry page) const;
     Shape Layout() const { return Layout(Selected); }
-    bool Portrait() const { return Tall; }
+    bool Portrait() const { return Turn & 1; }
     // Whether the list is on screen, and the selected entry's page: both in
     // landscape, one of them in portrait.
     bool ListShown() const { return !Portrait() || FocusOn == Focus::Entries; }
@@ -260,7 +261,7 @@ private:
     SlotView Slots[SaveStates::kSlots];
     bool CanUndo = false;
     bool LidClosed = false;
-    bool Tall = false;
+    int Turn = 0;
 
     Entry Selected = Entry::Continue;
     Focus FocusOn = Focus::Entries;
@@ -283,6 +284,7 @@ private:
     int RepeatFrames = 0;
     u64 PendingDown = 0;
     bool TouchWasDown = false;
+    bool TouchStale = false; // the touch began before a turn: ignored until it ends
     bool Dragging = false;
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
     std::vector<Hint> Hints;

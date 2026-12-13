@@ -19,7 +19,7 @@ const Entry kJapanese[] = {
     {"Cheats", "チート"},
     {"Runs the enabled Action Replay codes of the game's cheat file: the .mch file next to the ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.", "ゲームのチートファイル（ROMと同じ場所にある.mchファイル。PC版melonDSと同じ形式）で有効にしたAction Replayコードを実行します。コードはゲーム中のメニューで選びます。"},
     {"Switch position", "本体の向き"},
-    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, but not upside down and not on a TV. The game list and Settings stay in landscape.", "Switchの持ち方です。縦向きにすると、ゲーム、タッチ操作、ゲーム中のメニュー、メッセージもそれに合わせて回転し、DSの各画面がSwitchの画面の幅いっぱいに表示されます。「自動」はSwitchの向きに合わせて回転します（逆さまのときとテレビ出力中は回転しません）。ゲームリストと「設定」は横向きのままです。"},
+    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, except on a TV. The game list and Settings stay in landscape.", "Switchの持ち方です。縦向きにすると、ゲーム、タッチ操作、ゲーム中のメニュー、メッセージもそれに合わせて回転し、DSの各画面がSwitchの画面の幅いっぱいに表示されます。「自動」はSwitchの向きに合わせて回転します（テレビ出力中は回転しません）。ゲームリストと「設定」は横向きのままです。"},
     {"Landscape", "横向き"},
     {"Portrait, left side up", "縦向き（左側が上）"},
     {"Portrait, right side up", "縦向き（右側が上）"},
