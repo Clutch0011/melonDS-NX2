@@ -25,7 +25,7 @@ namespace Switch2
 {
 
 // Which way up the Switch is held, from its motion sensors, for Settings >
-// Display > Switch position: Auto. The Joy-Cons' sensor while they are
+// Display > Auto-rotate. The Joy-Cons' sensor while they are
 // attached, otherwise the console's own (it is started only then). Main
 // thread only.
 class Tilt

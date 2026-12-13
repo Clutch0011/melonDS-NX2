@@ -52,6 +52,7 @@ constexpr float kPageTop = 92; // from the card's top to its rows
 // The display page leaves the middle free, where the screens usually are.
 constexpr float kDisplayW = 400;
 constexpr float kRowH = 56, kRowStep = 62;
+constexpr float kDisplayStep = 58; // its rows, closer together: they are many
 constexpr float kThumbH = 146, kGridRowStep = 210, kUndoH = 48;
 constexpr float kCheatRowH = 52, kCheatRowStep = 58, kCheatHeaderH = 40;
 
@@ -68,8 +69,9 @@ constexpr u64 kRight = HidNpadButton_Right | HidNpadButton_StickLRight;
 const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
 const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
 
-const SettingId kDisplayRows[] = {SettingId::SwitchPosition, SettingId::ScreenLayout, SettingId::ScreenSizing,
-                                  SettingId::ScreenSwap, SettingId::GameRotation, SettingId::RotateButtons};
+const SettingId kDisplayRows[] = {SettingId::AutoRotate, SettingId::SwitchPosition, SettingId::ScreenLayout,
+                                  SettingId::ScreenSizing, SettingId::ScreenSwap, SettingId::GameRotation,
+                                  SettingId::RotateButtons};
 constexpr int kDisplayCount = sizeof(kDisplayRows) / sizeof(kDisplayRows[0]);
 
 u32 WithAlpha(u32 color, u32 alpha)
@@ -209,14 +211,14 @@ GameMenu::Shape GameMenu::Layout(Entry page) const
         {
         case Entry::SaveStates: h = kPageTop + 3 * kGridRowStep + 8; break;
         case Entry::Cheats: h = std::clamp(kPageTop + CheatContentHeight() + 8 + cheatAboutH, 400.f, 1000.f); break;
-        case Entry::Display: h = kPageTop + kDisplayCount * kRowStep + 120; break;
+        case Entry::Display: h = kPageTop + kDisplayCount * kDisplayStep + 120; break;
         case Entry::GbaSlot: h = 620; break;
         default: break;
         }
         s.Card = {kMargin, s.Footer.Y - kMargin - h, s.W - 2 * kMargin, h};
     }
     else if (page == Entry::Display)
-        s.Card = {s.W - kMargin - kDisplayW, kMargin, kDisplayW, kPageTop + kDisplayCount * kRowStep + 150};
+        s.Card = {s.W - kMargin - kDisplayW, kMargin, kDisplayW, kPageTop + kDisplayCount * kDisplayStep + 116};
     else
         s.Card = {kPanelW + kMargin, kMargin, s.W - kPanelW - 2 * kMargin, s.Footer.Y - 2 * kMargin};
 
@@ -481,10 +483,20 @@ GameMenu::Action GameMenu::ToggleCheat(int row)
 
 // ---------------------------------------------------------------- display
 
+bool GameMenu::DisplayLocked(int row) const
+{
+    return kDisplayRows[row] == SettingId::SwitchPosition && DisplayValue(SettingId::AutoRotate);
+}
+
 bool GameMenu::ChangeDisplay(int row, int direction, bool wrap)
 {
     if (row < 0 || row >= kDisplayCount)
         return false;
+    if (DisplayLocked(row))
+    {
+        SetMessage(T("Turn Auto-rotate off first."), true);
+        return false;
+    }
     const SettingId id = kDisplayRows[row];
     const SettingDef& d = Setting(id);
     const int v = DisplayValue(id);
@@ -499,10 +511,17 @@ bool GameMenu::ChangeDisplay(int row, int direction, bool wrap)
     }
     if (nv == v)
         return false;
-    if (Game.GameKey.empty())
-        Cfg.Set(id, nv);
-    else
-        Cfg.SetGame(id, Game.GameKey, nv);
+    auto set = [&](SettingId s, int value) {
+        if (Game.GameKey.empty())
+            Cfg.Set(s, value);
+        else
+            Cfg.SetGame(s, Game.GameKey, value);
+    };
+    set(id, nv);
+    // Auto-rotate off: the picture stays the way it is turned now, not
+    // that of a position chosen some other time.
+    if (id == SettingId::AutoRotate && !nv && DisplayValue(SettingId::SwitchPosition) != ChoiceOfTurns(Turn))
+        set(SettingId::SwitchPosition, ChoiceOfTurns(Turn));
     return true;
 }
 
@@ -785,7 +804,7 @@ GameMenu::Action GameMenu::UpdateDisplay(u64 down, u64 nav)
         changed = ChangeDisplay(DisplaySel, 1, false);
     else if (down & HidNpadButton_A)
         changed = ChangeDisplay(DisplaySel, 1, true);
-    else if ((down & HidNpadButton_Y) && !Game.GameKey.empty() &&
+    else if ((down & HidNpadButton_Y) && !Game.GameKey.empty() && !DisplayLocked(DisplaySel) &&
              Cfg.Overrides(kDisplayRows[DisplaySel], Game.GameKey))
     {
         Cfg.ClearGame(kDisplayRows[DisplaySel], Game.GameKey);
@@ -986,8 +1005,8 @@ void GameMenu::Tap(float x, float y, Action& action)
         const float top = s.Card.Y + kPageTop;
         if (y < top)
             return;
-        const int index = (int)floorf((y - top) / kRowStep);
-        if (index < 0 || index >= kDisplayCount || y - top - index * kRowStep >= kRowH)
+        const int index = (int)floorf((y - top) / kDisplayStep);
+        if (index < 0 || index >= kDisplayCount || y - top - index * kDisplayStep >= kRowH)
             return;
         if (FocusOn == Focus::Page && index == DisplaySel)
         {
@@ -1394,7 +1413,8 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
     {
         const SettingId id = kDisplayRows[i];
         const SettingDef& d = Setting(id);
-        const float y = g.Card.Y + kPageTop + i * kRowStep;
+        const float y = g.Card.Y + kPageTop + i * kDisplayStep;
+        const bool locked = DisplayLocked(i);
         const bool selected = focused && i == DisplaySel && !Prompt.Open;
         if (selected)
         {
@@ -1405,7 +1425,7 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
         if (own)
             ui.Rect(rowX + 8, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
         const int v = DisplayValue(id);
-        const u32 valueInk = (perGame && !own) ? c.Dim : c.Accent;
+        const u32 valueInk = locked ? c.Faint : (perGame && !own) ? c.Dim : c.Accent;
 
         float valueLeft;
         if (d.Type == SettingType::Toggle)
@@ -1415,9 +1435,9 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
         }
         else
         {
-            const std::string value = d.Label(v);
+            const std::string value = locked ? T("Auto") : d.Label(v);
             float vx = right;
-            if (selected)
+            if (selected && !locked)
             {
                 vx -= Font.Measure(kChevronRight, 22, FontWeight::Medium);
                 Font.Draw(ui, vx, y + 13, kChevronRight, 22, c.Accent, FontWeight::Medium);
@@ -1425,18 +1445,18 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
             }
             vx -= Font.Measure(value.c_str(), 16, FontWeight::Medium);
             Font.Draw(ui, vx, y + 18, value.c_str(), 16, valueInk, FontWeight::Medium);
-            if (selected)
+            if (selected && !locked)
             {
                 vx -= 10 + Font.Measure(kChevronLeft, 22, FontWeight::Medium);
                 Font.Draw(ui, vx, y + 13, kChevronLeft, 22, c.Accent, FontWeight::Medium);
             }
             valueLeft = vx;
         }
-        Font.Draw(ui, rowX + 20, y + 17, T(d.Name), 17, c.Ink, FontWeight::Regular,
+        Font.Draw(ui, rowX + 20, y + 17, T(d.Name), 17, locked ? c.Faint : c.Ink, FontWeight::Regular,
                   std::max(40.f, valueLeft - rowX - 20 - 10));
     }
 
-    const float ty = g.Card.Y + kPageTop + kDisplayCount * kRowStep + 12;
+    const float ty = g.Card.Y + kPageTop + kDisplayCount * kDisplayStep + 12;
     const char* text = T(perGame
         ? "Seen at once on the game behind. The dots mark this game's own values; Y goes back to the value of "
           "all games. The rest is in Settings."
@@ -1643,7 +1663,7 @@ void GameMenu::DrawFooter(UiRender& ui)
     else if (FocusOn == Focus::Page && Selected == Entry::Display)
     {
         add("A", "Change", HidNpadButton_A);
-        if (!Game.GameKey.empty() && Cfg.Overrides(kDisplayRows[DisplaySel], Game.GameKey))
+        if (!Game.GameKey.empty() && !DisplayLocked(DisplaySel) && Cfg.Overrides(kDisplayRows[DisplaySel], Game.GameKey))
             add("Y", "Use all games", HidNpadButton_Y);
         add("B", "Back", HidNpadButton_B);
     }

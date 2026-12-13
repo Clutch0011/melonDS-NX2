@@ -96,12 +96,17 @@ std::vector<SettingDef> MakeSettings()
                   "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip"}});
 
     // -------------------------------------------------------------- Display
+    s.push_back({S::AutoRotate, C::Display, T::Toggle, "screen.auto_rotate", "Auto-rotate",
+                 "Turns the game, touch, the in-game menu and the messages as you turn the Switch, in all four "
+                 "directions. On a TV they stay in landscape, as the game list and Settings always do. Turn it "
+                 "off to choose the direction yourself under Switch position.",
+                 true, 1});
     s.push_back({S::SwitchPosition, C::Display, T::Choice, "screen.position", "Switch position",
                  "How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are "
-                 "turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch "
-                 "as you turn it, except on a TV. The game list and Settings stay in landscape.",
-                 true, kPositionLandscape, {"auto", "landscape", "left_up", "right_up", "upside_down"},
-                 {"Auto", "Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
+                 "turned to match, and each DS screen is as wide as the Switch's screen. The game list and "
+                 "Settings stay in landscape.",
+                 true, kPositionLandscape, {"landscape", "left_up", "right_up", "upside_down"},
+                 {"Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
                  "How the two DS screens are arranged, as you see them. Hybrid shows one screen large and both "
                  "small beside it; where it would only make the screens smaller, as in portrait, they are "
@@ -646,12 +651,6 @@ void Config::MoveOldRotation()
         default: return kLayoutStacked;
         }
     };
-    auto position = [](int rotation) {
-        int choice = kPositionLandscape;
-        while (PositionTurns(choice, -1) != rotation)
-            choice++;
-        return choice;
-    };
 
     bool old = false;
     const int globalRotation = std::max(GlobalSection.OldRotation, 0);
@@ -663,7 +662,11 @@ void Config::MoveOldRotation()
         if (s.OldLayout >= 0 || (!global && layout != globalSeen))
             s.Values[SettingId::ScreenLayout] = layout;
         if (s.OldRotation >= 0)
-            s.Values[SettingId::SwitchPosition] = position(s.OldRotation);
+            s.Values[SettingId::SwitchPosition] = ChoiceOfTurns(s.OldRotation);
+        // What was turned by hand stays so: also where the Switch is held
+        // in landscape for a game played sideways, or on a turned monitor.
+        if (s.OldRotation > 0 && (global || globalRotation == 0))
+            s.Values[SettingId::AutoRotate] = 0;
         old = old || s.OldRotation >= 0 || s.OldNames;
         s.OldRotation = s.OldLayout = -1;
         s.OldNames = false;

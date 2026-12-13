@@ -226,6 +226,8 @@ private:
     Action ToggleCheat(int row);
     int CheatCount() const;
     bool ChangeDisplay(int row, int direction, bool wrap);
+    // Switch position, while Auto-rotate is on.
+    bool DisplayLocked(int row) const;
     int DisplayValue(SettingId id) const;
     bool CheatsOn() const;
     bool PageFocusable(Entry entry) const;

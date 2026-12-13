@@ -44,6 +44,7 @@ enum class SettingId
     Cheats,
     GbaSlot,
     // Display
+    AutoRotate,
     SwitchPosition,
     ScreenLayout,
     ScreenSizing,
@@ -170,22 +171,24 @@ enum RendererChoice { kRendererSoftware, kRendererOpenGL };
 constexpr int kMaxRenderScale = 4;
 // FastForwardSpeed: 2x, 3x, 4x, or as fast as each frame's time allows.
 enum FastForwardSpeedChoice { kFastForward2x, kFastForward3x, kFastForward4x, kFastForwardMax };
-// SwitchPosition: how the console is held; the game, touch, the in-game menu
-// and the messages turn with it. GameRotation: the DS's pictures only, for
+// SwitchPosition: how the console is held, when AutoRotate (the motion
+// sensor, see Tilt) is off; the game, touch, the in-game menu and the
+// messages turn with it. GameRotation: the DS's pictures only, for
 // games played with the DS held sideways.
-enum SwitchPositionChoice { kPositionAuto, kPositionLandscape, kPositionLeftUp, kPositionRightUp, kPositionUpsideDown };
+enum SwitchPositionChoice { kPositionLandscape, kPositionLeftUp, kPositionRightUp, kPositionUpsideDown };
 enum GameRotationChoice { kGameUpright, kGameLeft, kGameRight, kGame180 };
-// In quarter turns clockwise on the Switch's screen, the values of
-// ScreenRotation (ScreenLayout.h) and View::Turn. autoTurn: for Auto, from
-// the motion sensor (Tilt::Turn).
-inline int GameTurns(int rotation)
+// Either of them in quarter turns clockwise on the Switch's screen, the
+// values of ScreenRotation (ScreenLayout.h) and View::Turn.
+inline int QuarterTurns(int choice)
 {
     static const int kTurns[4] = {0, 3, 1, 2};
-    return kTurns[rotation & 3];
+    return kTurns[choice & 3];
 }
-inline int PositionTurns(int position, int autoTurn)
+// The choice for a number of quarter turns.
+inline int ChoiceOfTurns(int turns)
 {
-    return position == kPositionAuto ? autoTurn : GameTurns(position - kPositionLandscape);
+    static const int kChoices[4] = {0, 2, 3, 1};
+    return kChoices[turns & 3];
 }
 // ScreenLayout: as the player sees the screens. Stacked is ScreenLayout.h's
 // natural layout: with the game turned left or right, the screens stand side

@@ -105,18 +105,18 @@ const char* PacingName(Pacing pacing)
     }
 }
 
-// The settings as the parts of the frontend take them. autoTurn: Switch
-// position's Auto (Tilt::Turn).
+// The settings as the parts of the frontend take them. autoTurn: for
+// Auto-rotate (Tilt::Turn).
 DisplaySettings DisplayFrom(const SettingValues& v, int autoTurn)
 {
     auto get = [&](SettingId id) { return v[(size_t)id]; };
     constexpr float kWide = (16.f / 9.f) / (4.f / 3.f);
     DisplaySettings d;
     static const ScreenLayoutType kLayouts[] = {screenLayout_Natural, screenLayout_Horizontal, screenLayout_Hybrid};
-    d.Turn = PositionTurns(get(SettingId::SwitchPosition), autoTurn);
+    d.Turn = get(SettingId::AutoRotate) ? autoTurn : QuarterTurns(get(SettingId::SwitchPosition));
     d.Layout = kLayouts[std::clamp(get(SettingId::ScreenLayout), 0, 2)];
     d.Sizing = (ScreenSizing)get(SettingId::ScreenSizing);
-    d.Rotation = (ScreenRotation)GameTurns(get(SettingId::GameRotation));
+    d.Rotation = (ScreenRotation)QuarterTurns(get(SettingId::GameRotation));
     d.Gap = ScreenGapPixels(get(SettingId::ScreenGap));
     d.Swap = get(SettingId::ScreenSwap) != 0;
     d.AspectTop = get(SettingId::AspectTop) == kAspect16x9 ? kWide : 1.f;
@@ -498,7 +498,7 @@ int main(int argc, char* argv[])
 
     bool inGame = false;
     std::string currentGame; // its Config::GameKey; empty for the firmware
-    Tilt tilt;               // for Switch position: Auto
+    Tilt tilt;               // for Auto-rotate
     bool rotateButtons = false; // Turn buttons too: the D-pad and buttons turn as far as the DS's pictures
     int menuTurn = 0;        // the same for the D-pad in the in-game menu, as the menu itself (View::Turn)
     Controls controls;
@@ -678,7 +678,7 @@ int main(int argc, char* argv[])
             font.SetLanguage(language);
             LogPrint("lang: %s\n", LanguageName(language));
         }
-        tilt.SetActive(get(SettingId::SwitchPosition) == kPositionAuto);
+        tilt.SetActive(get(SettingId::AutoRotate) != 0);
         video.SetDisplay(DisplayFrom(v, tilt.Turn()));
         rotateButtons = get(SettingId::RotateButtons) != 0;
         controls.SetBindings(config.GetBinds(), get(SettingId::FastForwardMode) == kFastForwardToggle);
@@ -1047,7 +1047,7 @@ int main(int argc, char* argv[])
         const u64 down = input.Down();
         const u64 held = input.Held();
 
-        // Switch position: Auto.
+        // Auto-rotate.
         tilt.Update();
         if (tilt.Active() && inGame && tilt.Turn() != video.GetDisplay().Turn)
         {
