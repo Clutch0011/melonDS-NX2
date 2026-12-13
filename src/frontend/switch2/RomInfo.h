@@ -74,6 +74,10 @@ public:
     // otherwise moves the file to the front of the queue and returns false.
     bool Get(const std::string& path, RomInfo& out);
 
+    // A ROM with this game code among those known, or "" (a game's settings
+    // are kept by its code, Config::GameKey).
+    std::string PathOfCode(const std::string& code);
+
     // Queues files to read in the background, in this order.
     void Queue(const std::vector<std::string>& paths);
 

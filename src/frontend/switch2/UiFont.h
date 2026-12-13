@@ -83,10 +83,17 @@ public:
     // the characters of Japanese and Chinese text (not before closing or
     // after opening punctuation); a word wider than the line breaks where
     // it must. Returns the y below the last line.
+    // With marks, [these] and {these} parts of the text take the marks'
+    // colors, and the brackets are not drawn.
+    struct Marks
+    {
+        u32 Square, Curly;
+    };
     float DrawWrapped(UiRender& ui, float x, float y, float width, const char* text, float size, u32 color,
-                      FontWeight weight = FontWeight::Regular);
+                      FontWeight weight = FontWeight::Regular, const Marks* marks = nullptr);
     // The height DrawWrapped would take.
-    float WrappedHeight(float width, const char* text, float size, FontWeight weight = FontWeight::Regular);
+    float WrappedHeight(float width, const char* text, float size, FontWeight weight = FontWeight::Regular,
+                        const Marks* marks = nullptr);
 
     // Whether every character of the text is in the faces (titles in other
     // scripts fall back to the file name).
@@ -112,9 +119,13 @@ private:
     };
 
     int PixelSize(float size) const;
+    // Draw, with the mark of each byte of the text ('[', '{' or 0) when
+    // there are marks.
+    float DrawLine(UiRender& ui, float x, float y, const char* text, float size, u32 color, FontWeight weight,
+                   float maxWidth, const Marks* marks, const char* byteMarks);
     // DrawWrapped, or with no ui only the layout.
     float Wrap(UiRender* ui, float x, float y, float width, const char* text, float size, u32 color,
-               FontWeight weight);
+               FontWeight weight, const Marks* marks);
     // The face that has the codepoint, preferring the weight's own; -1 if none.
     int FaceFor(u32 codepoint, FontWeight weight) const;
     const Glyph* GetGlyph(UiRender* ui, int face, u32 codepoint, int pixelSize);

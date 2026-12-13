@@ -26,6 +26,7 @@ set(SOURCES_SWITCH2
     UiFont.cpp
     UiIcons.cpp
     UiSound.cpp
+    UpdateNotice.cpp
     UiFonts.c
     UiImages.c
     UiRender.cpp

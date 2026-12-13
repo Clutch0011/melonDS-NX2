@@ -301,6 +301,20 @@ public:
     std::string GbaRom(const std::string& game) const;
     void SetGbaRom(const std::string& game, const std::string& path);
 
+    // Whether Load read a file of 2.0 or before and moved its rotation to
+    // today's settings (MoveOldRotation; Save then writes a new one), and
+    // whose settings have another value now, all games first; often nobody.
+    // For the window that tells about it (UpdateNotice).
+    struct MovedRotation
+    {
+        std::string Game; // GameKey(); empty for all games
+        int Degrees;      // the rotation it had
+        int Position;     // SwitchPositionChoice and LayoutChoice now
+        int Layout;
+    };
+    bool FromOldFile() const { return OldFile; }
+    const std::vector<MovedRotation>& MovedRotations() const { return Moved; }
+
     // A line of [global] that is no setting of the table, kept as text:
     // values such as wifi.mac and the debug.* switches written by hand. ""
     // when there is none. SetExtra adds or replaces one.
@@ -323,7 +337,6 @@ private:
         // The layout as read, and the one rotation there was up to 2.0
         // (ScreenLayoutType and ScreenRotation): see MoveOldRotation.
         int OldLayout = -1, OldRotation = -1;
-        bool OldNames = false; // the layout by a name of 2.0
     };
 
     void ParseLine(Section& section, const std::string& key, const std::string& value, int line);
@@ -344,6 +357,8 @@ private:
     std::map<std::string, Section> Games; // by GameKey()
     // Sections the file had that are neither [global] nor a game, kept.
     std::vector<std::pair<std::string, Section>> Others;
+    bool OldFile = false;
+    std::vector<MovedRotation> Moved;
     bool Changed = false;
 
     static SettingValues Defaults();
