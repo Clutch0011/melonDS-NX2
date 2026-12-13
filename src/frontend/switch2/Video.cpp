@@ -929,9 +929,10 @@ void Video::PresentEmulator(NDS& nds, const Canvas* overlay, bool overlayChanged
 
         const int scale = OverlayScale(SurfaceHeight);
         const int viewWidth = ScreenView.Width(), viewHeight = ScreenView.Height();
-        // Closer to the edge where the space above the screens is full.
-        const int marginY = !ScreenView.Tall() ? kOverlayMargin
-                            : std::clamp((SpaceAbove - OverlayTexHeight * scale) / 2, 0, kOverlayMargin);
+        // Closer to the edge where it fits above the screens only like that:
+        // side by side, all of its lines are 176 of 180 pixels at 1080p.
+        const int spare = SpaceAbove - OverlayTexHeight * scale;
+        const int marginY = spare < 0 && !ScreenView.Tall() ? kOverlayMargin : std::clamp(spare / 2, 0, kOverlayMargin);
         const float left = -1.f + 2.f * kOverlayMargin / viewWidth;
         const float top = 1.f - 2.f * marginY / viewHeight;
         const float right = left + 2.f * OverlayTexWidth * scale / viewWidth;
