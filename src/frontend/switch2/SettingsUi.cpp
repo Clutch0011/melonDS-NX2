@@ -64,10 +64,14 @@ constexpr float kRowW = kRowsW - 32;
 constexpr float kValueRight = kRowX + kRowW - 20;
 // The picture of the screens in the help panel (DrawPreview): below the
 // longest help of its settings in every language (333).
-constexpr float kPreviewX = kHelpX + 20;
-constexpr float kPreviewW = kHelpW - 40;
-constexpr float kPreviewTop = 352;
-constexpr float kPreviewH = kFooterY - 16 - kPreviewTop;
+constexpr float kPreviewX = kHelpX + 12;
+constexpr float kPreviewW = kHelpW - 24;
+constexpr float kPreviewTop = 346;
+constexpr float kPreviewH = kFooterY - 8 - kPreviewTop;
+// Its colors are those of the app's icon (res/switch2/icon.jpg), which shows
+// the two DS screens: the top one red, the bottom one blue.
+constexpr u32 kIconRed = 0xFFC84A4C;
+constexpr u32 kIconBlue = 0xFF1EB4C3;
 // Pop-ups under a row.
 constexpr float kItemH = 46;
 constexpr float kPopupPad = 6;
@@ -1287,11 +1291,12 @@ void SettingsScreen::DrawPreview(UiRender& ui)
         held = {{QuarterTurns(position), Setting(SettingId::SwitchPosition).Label(position)}};
     }
 
-    constexpr float kEdge = 4, kGap = 30, kCaptionH = 26, kNoteH = 22;
-    const bool wide = held.size() == 1 && !(held[0].Turn & 1);
-    const float length = wide ? 296 : 180; // of the Switch's screen, its long side
+    constexpr float kEdge = 4, kGap = 24, kCaptionH = 24, kNoteH = 20;
+    const bool both = held.size() > 1;
+    // The long side of the Switch's screen, as large as there is room for.
+    const float length = both ? 216 : held[0].Turn & 1 ? 200 : 336;
     const float breadth = length * 9 / 16;
-    const float grip = length * 0.11f; // a Joy-Con
+    const float grip = length * 0.085f; // a Joy-Con
     const float totalL = length + 2 * (kEdge + grip), totalB = breadth + 2 * kEdge;
 
     float row = kGap * (held.size() - 1);
@@ -1301,12 +1306,21 @@ void SettingsScreen::DrawPreview(UiRender& ui)
     const int surfaceW = (int)lroundf(UiRender::kWidth * ui.Scale());
     const int surfaceH = (int)lroundf(UiRender::kHeight * ui.Scale());
     bool depends = false; // Auto sizing: the game would change the picture
+    // Where to say so: under the landscape picture, where portrait next to
+    // it leaves room, or else at the bottom.
+    float noteX = kPreviewX + kPreviewW / 2, noteY = kPreviewTop + kPreviewH - kNoteH - 4, noteW = kPreviewW - 24;
 
     for (const Held& h : held)
     {
         const bool tall = h.Turn & 1;
         const float w = tall ? totalB : totalL, hh = tall ? totalL : totalB;
-        const float top = kPreviewTop + (kPreviewH - kNoteH - hh - kCaptionH) / 2 + 4;
+        const float top = kPreviewTop + (kPreviewH - (both ? 0 : kNoteH) - hh - kCaptionH) / 2;
+        if (both && !tall)
+        {
+            noteX = left + w / 2;
+            noteY = top + hh + kCaptionH + 10;
+            noteW = w;
+        }
 
         // The console, from its own top left as held in landscape.
         auto part = [&](float x, float y, float pw, float ph, u32 color, float radius) {
@@ -1322,8 +1336,8 @@ void SettingsScreen::DrawPreview(UiRender& ui)
         part(0, 0, totalL, totalB, c.Line, 10);
         part((grip - stick) / 2, totalB * 0.2f, stick, stick, c.Faint, stick / 2);
         part(totalL - (grip + stick) / 2, totalB * 0.55f, stick, stick, c.Faint, stick / 2);
-        part(grip - 2, 0, 3, totalB, c.Path, 0);
-        part(totalL - grip - 1, 0, 3, totalB, c.Accent, 0);
+        part(grip - 2, 0, 3, totalB, kIconBlue, 0);
+        part(totalL - grip - 1, 0, 3, totalB, kIconRed, 0);
         part(grip + 1, 0, length + 2 * kEdge - 2, totalB, 0xFF302C2D, 0);
         part(grip + kEdge, kEdge, length, breadth, 0xFF000000, 0);
 
@@ -1337,14 +1351,14 @@ void SettingsScreen::DrawPreview(UiRender& ui)
         for (const PlacedScreen& s : screens)
         {
             const float x = x0 + s.X * scale, y = y0 + s.Y * scale, sw = s.W * scale, sh = s.H * scale;
-            ui.Rect(x, y, sw, sh, s.Bottom ? 0xFF96601C : 0xFF3A6BA3);
+            ui.Rect(x, y, sw, sh, s.Bottom ? kIconBlue : kIconRed);
             ui.Outline(x, y, sw, sh, 0x80000000, 0, 1);
             // The name stands as the DS's picture does (Game rotation).
             const char* name = s.Bottom ? T("Bottom") : T("Top");
             const bool sideways = display.Rotation & 1;
             const float along = sideways ? sh : sw, across = sideways ? sw : sh;
             const float cx = x + sw / 2, cy = y + sh / 2;
-            for (const float size : {13.f, 11.f}) // the larger one that fits, if any
+            for (const float size : {17.f, 15.f, 13.f, 11.f}) // the largest one that fits, if any
             {
                 const float nw = Font.Measure(name, size, FontWeight::Medium);
                 if (nw + 4 > along || size + 5 > across)
@@ -1356,18 +1370,34 @@ void SettingsScreen::DrawPreview(UiRender& ui)
             }
         }
 
-        const float cw = std::min(kPreviewW - 24, Font.Measure(h.Caption.c_str(), 14));
-        Font.Draw(ui, left + (w - cw) / 2, top + hh + 6, h.Caption.c_str(), 14, c.Dim, FontWeight::Regular,
+        const float cw = std::min(kPreviewW - 24, Font.Measure(h.Caption.c_str(), 15));
+        Font.Draw(ui, left + (w - cw) / 2, top + hh + 5, h.Caption.c_str(), 15, c.Dim, FontWeight::Regular,
                   kPreviewW - 24);
         left += w + kGap;
     }
 
     if (depends)
     {
-        const char* note = T("Auto: here with the main picture on the top screen");
-        const float nw = std::min(kPreviewW - 24, Font.Measure(note, 13));
-        Font.Draw(ui, kPreviewX + (kPreviewW - nw) / 2, kPreviewTop + kPreviewH - 26, note, 13, c.Dim,
-                  FontWeight::Regular, kPreviewW - 24);
+        // In the middle; on two lines, broken at the space nearest to the
+        // half, where it is too long for one.
+        std::string note = T("Auto: here with the main picture on the top screen"), rest;
+        if (Font.Measure(note.c_str(), 13) > noteW)
+        {
+            const size_t half = note.size() / 2, before = note.rfind(' ', half), after = note.find(' ', half);
+            const size_t at = after == std::string::npos || (before != std::string::npos && half - before < after - half)
+                                  ? before : after;
+            if (at != std::string::npos)
+            {
+                rest = note.substr(at + 1);
+                note.resize(at);
+            }
+        }
+        for (const std::string& line : {note, rest})
+        {
+            const float nw = std::min(noteW, Font.Measure(line.c_str(), 13));
+            Font.Draw(ui, noteX - nw / 2, noteY, line.c_str(), 13, c.Dim, FontWeight::Regular, noteW);
+            noteY += 18;
+        }
     }
 }
 
