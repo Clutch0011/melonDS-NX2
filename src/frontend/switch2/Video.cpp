@@ -652,11 +652,12 @@ void Video::UpdateLayout()
     // The gap is set for the 720p screen: scaled with the surface.
     const int gap = Screens.Gap * SurfaceHeight / 720;
     const ScreenSizing sizing = Screens.Sizing == screenSizing_Auto ? AutoSizing : Screens.Sizing;
-    // Hybrid is for pictures that are wide on a wide view (or tall on a tall
-    // one). Otherwise even its large screen is smaller than both screens
-    // stacked: 720x540 in portrait at 1080p, against 1080x810 each.
+    // Side by side and hybrid are for pictures that are wide on a wide view
+    // (or tall on a tall one). Otherwise both screens are larger stacked: in
+    // portrait at 1080p, 1080x810 each against 540x405 side by side and
+    // 720x540 for the large one of hybrid. GameMenu::DisplayLocked tells so.
     ScreenLayoutType layout = Screens.Layout;
-    if (layout == screenLayout_Hybrid && ScreenView.Tall() != (Screens.Rotation % 2 == 1))
+    if (ScreenView.Tall() != (Screens.Rotation % 2 == 1))
         layout = screenLayout_Natural;
     Layout.Setup(ScreenView.Width(), ScreenView.Height(),
                  layout, Screens.Rotation, sizing,

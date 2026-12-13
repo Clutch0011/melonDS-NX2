@@ -29,7 +29,6 @@
 #include "Archive.h"
 #include "Lang.h"
 #include "Log.h"
-#include "ScreenLayout.h"
 #include "Util.h"
 
 namespace Switch2
@@ -109,9 +108,9 @@ std::vector<SettingDef> MakeSettings()
                  true, kPositionLandscape, {"landscape", "left_up", "right_up", "upside_down"},
                  {"Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
-                 "How the two DS screens are arranged, as you see them. Hybrid shows one screen large and both "
-                 "small beside it; where it would only make the screens smaller, as in portrait, they are "
-                 "stacked instead.",
+                 "How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. "
+                 "Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are "
+                 "largest that way.",
                  true, kLayoutStacked, {"stacked", "horizontal", "hybrid"},
                  {"Stacked", "Side by side", "Hybrid"}});
     s.push_back({S::ScreenSizing, C::Display, T::Choice, "screen.sizing", "Sizing",
@@ -621,20 +620,12 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
         section.Extra.push_back({key, value});
         return;
     }
-    if (d->Id == SettingId::ScreenLayout)
+    // The two names of 2.0 and before for "stacked".
+    if (d->Id == SettingId::ScreenLayout &&
+        (!strcasecmp(value.c_str(), "natural") || !strcasecmp(value.c_str(), "vertical")))
     {
-        // The first two names are those of 2.0 and before for "stacked".
-        static const char* const kNames[] = {"natural", "vertical", "horizontal", "hybrid", "stacked"};
-        static const int kLayouts[] = {screenLayout_Natural, screenLayout_Vertical, screenLayout_Horizontal,
-                                       screenLayout_Hybrid, screenLayout_Natural};
-        for (int i = 0; i < 5; i++)
-        {
-            if (!strcasecmp(value.c_str(), kNames[i]))
-            {
-                section.OldLayout = kLayouts[i]; // MoveOldRotation puts it into Values
-                return;
-            }
-        }
+        section.Values[d->Id] = kLayoutStacked;
+        return;
     }
     if (!ParseValue(*d, value, v))
     {
@@ -647,39 +638,21 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
 
 void Config::MoveOldRotation()
 {
-    // The layout as seen with the console turned by the rotation: up to 2.0,
-    // vertical and horizontal were meant on the Switch's own screen.
-    auto seen = [](int layout, int rotation) {
-        switch (layout)
-        {
-        case screenLayout_Vertical: return rotation & 1 ? kLayoutSideBySide : kLayoutStacked;
-        case screenLayout_Horizontal: return rotation & 1 ? kLayoutStacked : kLayoutSideBySide;
-        case screenLayout_Hybrid: return kLayoutHybrid;
-        default: return kLayoutStacked;
-        }
-    };
-
     const int globalRotation = std::max(GlobalSection.OldRotation, 0);
-    const int globalLayout = std::max(GlobalSection.OldLayout, 0);
-    const int globalSeen = seen(globalLayout, globalRotation);
     auto move = [&](const std::string& game, Section& s) {
         const bool global = game.empty();
-        const int rotation = s.OldRotation >= 0 ? s.OldRotation : globalRotation;
-        const int layout = seen(s.OldLayout >= 0 ? s.OldLayout : globalLayout, rotation);
-        if (s.OldLayout >= 0 || (!global && layout != globalSeen))
-            s.Values[SettingId::ScreenLayout] = layout;
-        if (s.OldRotation >= 0)
-            s.Values[SettingId::SwitchPosition] = ChoiceOfTurns(s.OldRotation);
+        const int rotation = s.OldRotation;
+        s.OldRotation = -1;
+        if (rotation < 0)
+            return;
+        s.Values[SettingId::SwitchPosition] = ChoiceOfTurns(rotation);
         // What was turned by hand stays so: also where the Switch is held
         // in landscape for a game played sideways, or on a turned monitor.
-        if (s.OldRotation > 0 && (global || globalRotation == 0))
+        if (rotation > 0 && (global || globalRotation == 0))
             s.Values[SettingId::AutoRotate] = 0;
-        // For the notice: turned here (or back to 0 for this game), or a
-        // layout of its own that the rotation of all games gives another name.
-        const bool turned = s.OldRotation > 0 || (s.OldRotation == 0 && !global && globalRotation);
-        if (turned || (s.OldLayout >= 0 && layout != seen(s.OldLayout, 0)))
-            Moved.push_back({game, rotation * 90, ChoiceOfTurns(rotation), layout});
-        s.OldRotation = s.OldLayout = -1;
+        // For the notice: turned here, or back to 0 for this game.
+        if (rotation > 0 || (!global && globalRotation))
+            Moved.push_back({game, rotation * 90, ChoiceOfTurns(rotation)});
     };
     move("", GlobalSection);
     for (auto& [name, section] : Games)

@@ -965,7 +965,6 @@ int main(int argc, char* argv[])
             UpdateNotice::Row row;
             row.Degrees = m.Degrees;
             row.Position = m.Position;
-            row.Layout = m.Layout;
             row.Title = m.Game.empty() ? T("All games") : m.Game.substr(5); // without "game:" or "file:"
             if (!m.Game.compare(0, 5, "game:"))
             {

@@ -191,9 +191,10 @@ inline int ChoiceOfTurns(int turns)
     static const int kChoices[4] = {0, 2, 3, 1};
     return kChoices[turns & 3];
 }
-// ScreenLayout: as the player sees the screens. Stacked is ScreenLayout.h's
-// natural layout: with the game turned left or right, the screens stand side
-// by side, as on a DS held that way.
+// ScreenLayout: as the player sees the screens in landscape; in portrait they
+// are stacked (Video::UpdateLayout). Stacked is ScreenLayout.h's natural
+// layout: with the game turned left or right, the screens stand side by side,
+// as on a DS held that way.
 enum LayoutChoice { kLayoutStacked, kLayoutSideBySide, kLayoutHybrid };
 // ScreenSizing uses the order of ScreenSizing (ScreenLayout.h);
 // Pacing that of the Pacing enum in main.cpp; FrameQueue that of FrameQueue
@@ -310,8 +311,7 @@ public:
     {
         std::string Game; // GameKey(); empty for all games
         int Degrees;      // the rotation it had
-        int Position;     // SwitchPositionChoice and LayoutChoice now
-        int Layout;
+        int Position;     // SwitchPositionChoice now
     };
     bool FromOldFile() const { return OldFile; }
     const std::vector<MovedRotation>& MovedRotations() const { return Moved; }
@@ -335,9 +335,9 @@ private:
         std::map<SettingId, int> Values;
         // Lines of this section that are not known settings, kept in order.
         std::vector<std::pair<std::string, std::string>> Extra;
-        // The layout as read, and the one rotation there was up to 2.0
-        // (ScreenLayoutType and ScreenRotation): see MoveOldRotation.
-        int OldLayout = -1, OldRotation = -1;
+        // The one rotation there was up to 2.0 (ScreenRotation): see
+        // MoveOldRotation.
+        int OldRotation = -1;
     };
 
     void ParseLine(Section& section, const std::string& key, const std::string& value, int line);
@@ -347,9 +347,9 @@ private:
     bool SetSectionExtra(Section& section, const std::string& key, const std::string& value);
     void WriteSection(FILE* f, const Section& section, bool all) const;
     // Up to 2.0, screen.rotation turned the screens and the layout went by
-    // the Switch's own sides: puts both into today's settings so that the
-    // screens stay where they were (only with vertical at 90 or 270 degrees,
-    // two small screens side by side, the two change places).
+    // the Switch's own sides: makes it the Switch position, where the screens
+    // stay where they were. (Not with vertical or hybrid at 90 or 270 degrees:
+    // those made the screens small, and are stacked now.)
     void MoveOldRotation();
 
     SettingValues Global = Defaults();
