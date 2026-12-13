@@ -100,8 +100,8 @@ const Group kStickL = {{Button::StickLUp, Button::StickLDown, Button::StickLLeft
 const Group kStickR = {{Button::StickRUp, Button::StickRDown, Button::StickRLeft, Button::StickRRight},
                        {Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight}, UiIcons::StickR, "DS D-pad", {0, 1, 2, 3}};
 const Group kDirections = {{Button::Up, Button::Down, Button::Left, Button::Right},
-                           {Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight}, UiIcons::Directions, "DS D-pad",
-                           {0, 1, 2, 3}};
+                           {Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight}, UiIcons::Directions, "",
+                           {0, 1, 2, 3}}; // never one line
 const Group kFaces = {{Button::X, Button::B, Button::Y, Button::A},
                       {Bind::DSX, Bind::DSB, Bind::DSY, Bind::DSA}, UiIcons::Faces, "", {3, 1, 0, 2}}; // never one line
 
@@ -257,8 +257,9 @@ void AddGroup(std::vector<Line>& lines, const BindValues& binds, const Group& gr
                 lines.push_back(LineOf(binds, group.Buttons[i], values));
 }
 
-// The lines of one Joy-Con from top to bottom; A, B, X and Y have one each.
-// small: without the four buttons that show their DS key on the picture.
+// The lines of one Joy-Con from top to bottom; the D-pad's four buttons and
+// A, B, X and Y have one each. small: without those, which show their DS key
+// on the picture.
 std::vector<Line> Lines(const BindValues& allBinds, Grip grip, bool left, const SettingValues* values, bool small)
 {
     const BindValues binds = InGame(allBinds, grip);
@@ -267,13 +268,16 @@ std::vector<Line> Lines(const BindValues& allBinds, Grip grip, bool left, const 
     add(left ? Button::ZL : Button::ZR);
     add(left ? Button::L : Button::R);
     add(left ? Button::Minus : Button::Plus);
+    auto addEach = [&](const Group& group) {
+        for (int i : group.Order)
+            add(group.Buttons[i]);
+    };
     if (!left && !small)
-        for (int i : kFaces.Order)
-            add(kFaces.Buttons[i]);
+        addEach(kFaces);
     AddGroup(lines, binds, left ? kStickL : kStickR, values, small);
     add(left ? Button::StickL : Button::StickR);
     if (left && !small)
-        AddGroup(lines, binds, kDirections, values, false);
+        addEach(kDirections);
     // As they are on the Joy-Cons' sides, from the top.
     add(left ? Button::LeftSL : Button::RightSR);
     add(left ? Button::LeftSR : Button::RightSL);
