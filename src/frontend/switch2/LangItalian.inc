@@ -28,7 +28,7 @@ const Entry kItalian[] = {
     {"Upside down", "Capovolta"},
     {"Portrait", "Verticale"},
     {"Layout", "Disposizione"},
-    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are largest that way.", "Come sono disposti i due schermi del DS. Ibrida mostra uno schermo in grande e i due schermi in piccolo accanto. Affiancata e Ibrida valgono in orizzontale: in verticale gli schermi sono sovrapposti, perché così sono più grandi."},
+    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, whatever is chosen here.", "Come sono disposti i due schermi del DS. Ibrida mostra uno schermo in grande e i due schermi in piccolo accanto. Affiancata e Ibrida valgono solo in orizzontale: in verticale gli schermi sono sovrapposti, qualunque sia questa impostazione."},
     {"Stacked", "Sovrapposta"},
     {"Side by side", "Affiancata"},
     {"Hybrid", "Ibrida"},

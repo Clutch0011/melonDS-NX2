@@ -28,7 +28,7 @@ const Entry kFrench[] = {
     {"Upside down", "À l’envers"},
     {"Portrait", "Portrait"},
     {"Layout", "Disposition"},
-    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are largest that way.", "La disposition des deux écrans de la DS. Hybride affiche un écran en grand et les deux en petit à côté. Côte à côte et Hybride servent en paysage : en portrait, les écrans sont superposés, car c’est ainsi qu’ils sont les plus grands."},
+    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, whatever is chosen here.", "La disposition des deux écrans de la DS. Hybride affiche un écran en grand et les deux en petit à côté. Côte à côte et Hybride ne s’appliquent qu’en paysage : en portrait, les écrans sont superposés, quel que soit ce réglage."},
     {"Stacked", "Superposée"},
     {"Side by side", "Côte à côte"},
     {"Hybrid", "Hybride"},

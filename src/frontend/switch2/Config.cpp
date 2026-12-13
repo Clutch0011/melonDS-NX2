@@ -109,8 +109,8 @@ std::vector<SettingDef> MakeSettings()
                  {"Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
                  "How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. "
-                 "Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are "
-                 "largest that way.",
+                 "Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, "
+                 "whatever is chosen here.",
                  true, kLayoutStacked, {"stacked", "horizontal", "hybrid"},
                  {"Stacked", "Side by side", "Hybrid"}});
     s.push_back({S::ScreenSizing, C::Display, T::Choice, "screen.sizing", "Sizing",

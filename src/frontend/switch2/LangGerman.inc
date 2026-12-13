@@ -28,7 +28,7 @@ const Entry kGerman[] = {
     {"Upside down", "Kopfüber"},
     {"Portrait", "Hochkant"},
     {"Layout", "Anordnung"},
-    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are largest that way.", "Wie die beiden DS-Bildschirme angeordnet sind. „Hybrid“ zeigt einen Bildschirm groß und beide klein daneben. „Nebeneinander“ und „Hybrid“ gelten im Querformat: Hochkant stehen die Bildschirme übereinander, weil sie so am größten sind."},
+    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, whatever is chosen here.", "Wie die beiden DS-Bildschirme angeordnet sind. „Hybrid“ zeigt einen Bildschirm groß und beide klein daneben. „Nebeneinander“ und „Hybrid“ gelten nur im Querformat: Hochkant stehen die Bildschirme unabhängig von dieser Einstellung übereinander."},
     {"Stacked", "Übereinander"},
     {"Side by side", "Nebeneinander"},
     {"Hybrid", "Hybrid"},

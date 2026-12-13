@@ -28,7 +28,7 @@ const Entry kJapanese[] = {
     {"Upside down", "上下逆さま"},
     {"Portrait", "縦向き"},
     {"Layout", "配置"},
-    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are largest that way.", "2つのDS画面の並べ方です。「ハイブリッド」は1つの画面を大きく表示し、その横に両方の画面を小さく表示します。「横並び」と「ハイブリッド」は横向きのときの並べ方で、縦向きでは画面が最も大きくなるように縦に並べます。"},
+    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, whatever is chosen here.", "2つのDS画面の並べ方です。「ハイブリッド」は1つの画面を大きく表示し、その横に両方の画面を小さく表示します。「横並び」と「ハイブリッド」は横向きのときだけ適用され、縦向きでは設定に関係なく縦に並びます。"},
     {"Stacked", "縦並び"},
     {"Side by side", "横並び"},
     {"Hybrid", "ハイブリッド"},

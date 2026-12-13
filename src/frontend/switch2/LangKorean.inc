@@ -28,7 +28,7 @@ const Entry kKorean[] = {
     {"Upside down", "거꾸로"},
     {"Portrait", "세로"},
     {"Layout", "배치"},
-    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are largest that way.", "두 DS 화면을 놓는 방법입니다. 하이브리드는 한 화면을 크게, 두 화면을 그 옆에 작게 보여 줍니다. 좌우와 하이브리드는 가로로 들 때의 배치이고, 세로로 들면 화면이 가장 커지도록 위아래로 놓습니다."},
+    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, whatever is chosen here.", "두 DS 화면을 놓는 방법입니다. 하이브리드는 한 화면을 크게, 두 화면을 그 옆에 작게 보여 줍니다. 좌우와 하이브리드는 가로로 들 때만 적용되며, 세로로 들면 설정과 관계없이 위아래로 배치됩니다."},
     {"Stacked", "위아래"},
     {"Side by side", "좌우"},
     {"Hybrid", "하이브리드"},

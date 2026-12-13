@@ -28,7 +28,7 @@ const Entry kChinese[] = {
     {"Upside down", "上下颠倒"},
     {"Portrait", "竖向"},
     {"Layout", "布局"},
-    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid are for landscape: in portrait the screens are stacked, as they are largest that way.", "两个DS屏幕的排列方式。“混合”会放大显示一个屏幕，并在旁边以小尺寸显示两个屏幕。“并排”和“混合”用于横握；竖握时屏幕上下排列，这样显示得最大。"},
+    {"How the two DS screens are arranged. Hybrid shows one screen large and both small beside it. Side by side and Hybrid apply only in landscape: in portrait the screens are stacked, whatever is chosen here.", "两个DS屏幕的排列方式。“混合”会放大显示一个屏幕，并在旁边以小尺寸显示两个屏幕。“并排”和“混合”仅在横握时生效；竖握时无论如何设置，屏幕都上下排列。"},
     {"Stacked", "上下"},
     {"Side by side", "并排"},
     {"Hybrid", "混合"},
