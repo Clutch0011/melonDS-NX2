@@ -25,8 +25,8 @@
 #include <switch/types.h>
 
 #include "frontend/glad/glad.h"
+#include "Display.h"
 #include "FlipProbe.h"
-#include "ScreenLayout.h"
 #include "View.h"
 
 namespace melonDS { class NDS; }
@@ -49,27 +49,6 @@ const char* FrameQueueName(FrameQueue queue);
 // "one frame", "one frame, delay": a key of LatencyStats (Video::LatencyKey).
 const char* LatencyKeyName(int key);
 
-// How the DS screens are laid out (the Display settings).
-struct DisplaySettings
-{
-    int Turn = 0;           // View::Turn, for the Switch held turned: all below is as the player sees it
-    ScreenLayoutType Layout = screenLayout_Natural;
-    ScreenSizing Sizing = screenSizing_Even; // screenSizing_Auto follows the game
-    ScreenRotation Rotation = screenRot_0Deg; // the DS's pictures only
-    int Gap = 0;            // pixels of the surface at 720p
-    bool Swap = false;
-    float AspectTop = 1.f;  // width relative to 4:3
-    float AspectBottom = 1.f;
-    bool Integer = false;
-    bool Linear = false;    // filtering
-
-    bool operator==(const DisplaySettings& o) const
-    {
-        return Turn == o.Turn && Layout == o.Layout && Sizing == o.Sizing && Rotation == o.Rotation && Gap == o.Gap &&
-               Swap == o.Swap && AspectTop == o.AspectTop && AspectBottom == o.AspectBottom &&
-               Integer == o.Integer && Linear == o.Linear;
-    }
-};
 const char* LayoutName(ScreenLayoutType layout);
 
 // Measurements of the present path since the last Video::TakePresentStats().

@@ -48,7 +48,8 @@ struct SettingsContext
 
 // The settings screen, a screen of its own in two levels: first only the
 // categories (Emulation, Display, ...), then the chosen category's settings
-// with help for the selected one on the right. A toggles a switch, opens the
+// with help for the selected one on the right (and for the screen layout a
+// picture of it). A toggles a switch, opens the
 // list of a choice, or opens a small box under a number to adjust it. For
 // all games, or for one game, whose own values then override those of all
 // games. Controller and touch. Changes go to the Config at once; the caller
@@ -150,6 +151,9 @@ private:
     void DrawHome(UiRender& ui);
     void DrawRows(UiRender& ui);
     void DrawHelp(UiRender& ui);
+    // The Switch with the DS screens on it as the Display settings lay them
+    // out, under the help of those settings.
+    void DrawPreview(UiRender& ui);
     void DrawFooter(UiRender& ui);
     void DrawPopup(UiRender& ui);
 
@@ -171,6 +175,7 @@ private:
     bool Dragging = false;
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
     std::vector<Hint> Hints;
+    float HelpBottom = 0; // where the selected row's help ends, as last drawn
     Box BackBox; // the header: back to the list, or close
 
     Popup PopupKind = Popup::None;

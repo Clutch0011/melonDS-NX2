@@ -226,8 +226,11 @@ private:
     Action ToggleCheat(int row);
     int CheatCount() const;
     bool ChangeDisplay(int row, int direction, bool wrap);
-    // Switch position, while Auto-rotate is on.
-    bool DisplayLocked(int row) const;
+    // Switch position while Auto-rotate is on, and Layout in portrait, where
+    // every layout is stacked (SetupLayout).
+    bool DisplayLocked(SettingId id) const;
+    // What to show for a Display setting, locked or not.
+    std::string DisplayLabel(SettingId id) const;
     int DisplayValue(SettingId id) const;
     bool CheatsOn() const;
     bool PageFocusable(Entry entry) const;

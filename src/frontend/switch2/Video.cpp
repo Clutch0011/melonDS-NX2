@@ -649,19 +649,7 @@ void Video::BeginFrame()
 void Video::UpdateLayout()
 {
     ScreenView = {Screens.Turn, SurfaceWidth, SurfaceHeight};
-    // The gap is set for the 720p screen: scaled with the surface.
-    const int gap = Screens.Gap * SurfaceHeight / 720;
-    const ScreenSizing sizing = Screens.Sizing == screenSizing_Auto ? AutoSizing : Screens.Sizing;
-    // Hybrid is for pictures that are wide on a wide view (or tall on a tall
-    // one). Otherwise even its large screen is smaller than both screens
-    // stacked: 720x540 in portrait at 1080p, against 1080x810 each.
-    ScreenLayoutType layout = Screens.Layout;
-    if (layout == screenLayout_Hybrid && ScreenView.Tall() != (Screens.Rotation % 2 == 1))
-        layout = screenLayout_Natural;
-    Layout.Setup(ScreenView.Width(), ScreenView.Height(),
-                 layout, Screens.Rotation, sizing,
-                 gap, Screens.Integer, Screens.Swap,
-                 Screens.AspectTop, Screens.AspectBottom);
+    SetupLayout(Layout, Screens, ScreenView, AutoSizing);
     NumScreens = Layout.GetScreenTransforms(ScreenMatrix[0], ScreenKind);
     float top = (float)ScreenView.Height();
     for (int i = 0; i < NumScreens; i++)

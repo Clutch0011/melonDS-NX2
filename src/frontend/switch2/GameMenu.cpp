@@ -483,21 +483,37 @@ GameMenu::Action GameMenu::ToggleCheat(int row)
 
 // ---------------------------------------------------------------- display
 
-bool GameMenu::DisplayLocked(int row) const
+bool GameMenu::DisplayLocked(SettingId id) const
 {
-    return kDisplayRows[row] == SettingId::SwitchPosition && DisplayValue(SettingId::AutoRotate);
+    switch (id)
+    {
+    case SettingId::SwitchPosition:
+        return DisplayValue(SettingId::AutoRotate);
+    case SettingId::ScreenLayout:
+        return (Turn & 1) && !(QuarterTurns(DisplayValue(SettingId::GameRotation)) & 1);
+    default:
+        return false;
+    }
+}
+
+std::string GameMenu::DisplayLabel(SettingId id) const
+{
+    if (!DisplayLocked(id))
+        return Setting(id).Label(DisplayValue(id));
+    return id == SettingId::ScreenLayout ? Setting(id).Label(kLayoutStacked) : std::string(T("Auto"));
 }
 
 bool GameMenu::ChangeDisplay(int row, int direction, bool wrap)
 {
     if (row < 0 || row >= kDisplayCount)
         return false;
-    if (DisplayLocked(row))
+    const SettingId id = kDisplayRows[row];
+    if (DisplayLocked(id))
     {
-        SetMessage(T("Turn Auto-rotate off first."), true);
+        SetMessage(id == SettingId::ScreenLayout ? T("In portrait the screens are always stacked.")
+                                                 : T("Turn Auto-rotate off first."), true);
         return false;
     }
-    const SettingId id = kDisplayRows[row];
     const SettingDef& d = Setting(id);
     const int v = DisplayValue(id);
     int nv = v;
@@ -804,7 +820,7 @@ GameMenu::Action GameMenu::UpdateDisplay(u64 down, u64 nav)
         changed = ChangeDisplay(DisplaySel, 1, false);
     else if (down & HidNpadButton_A)
         changed = ChangeDisplay(DisplaySel, 1, true);
-    else if ((down & HidNpadButton_Y) && !Game.GameKey.empty() && !DisplayLocked(DisplaySel) &&
+    else if ((down & HidNpadButton_Y) && !Game.GameKey.empty() && !DisplayLocked(kDisplayRows[DisplaySel]) &&
              Cfg.Overrides(kDisplayRows[DisplaySel], Game.GameKey))
     {
         Cfg.ClearGame(kDisplayRows[DisplaySel], Game.GameKey);
@@ -1158,7 +1174,7 @@ void GameMenu::DrawEntries(UiRender& ui)
                 value = T(!Game.Cheats ? "No file" : (CheatsOn() ? "On" : "Off"));
             break;
         case Entry::Display:
-            value = Setting(SettingId::ScreenLayout).Label(DisplayValue(SettingId::ScreenLayout));
+            value = DisplayLabel(SettingId::ScreenLayout);
             break;
         case Entry::GbaSlot:
             if (GbaUsable())
@@ -1414,7 +1430,7 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
         const SettingId id = kDisplayRows[i];
         const SettingDef& d = Setting(id);
         const float y = g.Card.Y + kPageTop + i * kDisplayStep;
-        const bool locked = DisplayLocked(i);
+        const bool locked = DisplayLocked(id);
         const bool selected = focused && i == DisplaySel && !Prompt.Open;
         if (selected)
         {
@@ -1435,7 +1451,7 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
         }
         else
         {
-            const std::string value = locked ? T("Auto") : d.Label(v);
+            const std::string value = DisplayLabel(id);
             float vx = right;
             if (selected && !locked)
             {
@@ -1663,7 +1679,8 @@ void GameMenu::DrawFooter(UiRender& ui)
     else if (FocusOn == Focus::Page && Selected == Entry::Display)
     {
         add("A", "Change", HidNpadButton_A);
-        if (!Game.GameKey.empty() && !DisplayLocked(DisplaySel) && Cfg.Overrides(kDisplayRows[DisplaySel], Game.GameKey))
+        if (!Game.GameKey.empty() && !DisplayLocked(kDisplayRows[DisplaySel]) &&
+            Cfg.Overrides(kDisplayRows[DisplaySel], Game.GameKey))
             add("Y", "Use all games", HidNpadButton_Y);
         add("B", "Back", HidNpadButton_B);
     }

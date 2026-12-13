@@ -39,6 +39,7 @@
 #include "Clock.h"
 #include "Config.h"
 #include "Controls.h"
+#include "Display.h"
 #include "Emulator.h"
 #include "FrameDelay.h"
 #include "GameMenu.h"
@@ -107,27 +108,7 @@ const char* PacingName(Pacing pacing)
     }
 }
 
-// The settings as the parts of the frontend take them. autoTurn: for
-// Auto-rotate (Tilt::Turn).
-DisplaySettings DisplayFrom(const SettingValues& v, int autoTurn)
-{
-    auto get = [&](SettingId id) { return v[(size_t)id]; };
-    constexpr float kWide = (16.f / 9.f) / (4.f / 3.f);
-    DisplaySettings d;
-    static const ScreenLayoutType kLayouts[] = {screenLayout_Natural, screenLayout_Horizontal, screenLayout_Hybrid};
-    d.Turn = get(SettingId::AutoRotate) ? autoTurn : QuarterTurns(get(SettingId::SwitchPosition));
-    d.Layout = kLayouts[std::clamp(get(SettingId::ScreenLayout), 0, 2)];
-    d.Sizing = (ScreenSizing)get(SettingId::ScreenSizing);
-    d.Rotation = (ScreenRotation)QuarterTurns(get(SettingId::GameRotation));
-    d.Gap = ScreenGapPixels(get(SettingId::ScreenGap));
-    d.Swap = get(SettingId::ScreenSwap) != 0;
-    d.AspectTop = get(SettingId::AspectTop) == kAspect16x9 ? kWide : 1.f;
-    d.AspectBottom = get(SettingId::AspectBottom) == kAspect16x9 ? kWide : 1.f;
-    d.Integer = get(SettingId::IntegerScaling) != 0;
-    d.Linear = get(SettingId::Filtering) == kFilterLinear;
-    return d;
-}
-
+// The settings as the parts of the frontend take them.
 BootOptions BootFrom(const SettingValues& v)
 {
     auto get = [&](SettingId id) { return v[(size_t)id]; };
@@ -965,7 +946,6 @@ int main(int argc, char* argv[])
             UpdateNotice::Row row;
             row.Degrees = m.Degrees;
             row.Position = m.Position;
-            row.Layout = m.Layout;
             row.Title = m.Game.empty() ? T("All games") : m.Game.substr(5); // without "game:" or "file:"
             if (!m.Game.compare(0, 5, "game:"))
             {

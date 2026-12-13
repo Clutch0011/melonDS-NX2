@@ -73,6 +73,10 @@ public:
     void Glyph(GLuint atlas, float x, float y, float w, float h,
                float u0, float v0, float u1, float v1, u32 color);
 
+    // What is drawn next is turned about a point, in quarter turns
+    // clockwise, until it is set back to 0 (text that stands sideways).
+    void SetTurn(int turns, float x = 0.f, float y = 0.f);
+
     // Drawing outside the rectangle is cut away until the matching PopClip.
     void PushClip(float x, float y, float w, float h);
     void PopClip();
@@ -113,6 +117,8 @@ private:
 
     View Screen;
     float PixelScale = 1.f;
+    int DrawTurn = 0;                 // SetTurn
+    float TurnX = 0.f, TurnY = 0.f;   // whole pixels, to keep glyphs sharp
 
     std::vector<Vertex> Batch;
 

@@ -60,8 +60,8 @@ const Topic kTopics[] = {
     {SettingId::SwitchPosition, "How you hold the Switch, for when Auto-rotate is off. This was Rotation; now the in-game "
                                 "menu and the messages turn too."},
     {SettingId::GameRotation, "Turns the DS screens only, for games played with the DS held sideways."},
-    {SettingId::ScreenLayout, "Is now as you see it, however you hold the Switch. Natural and Vertical are now one: "
-                              "Stacked."},
+    {SettingId::ScreenLayout, "Natural and Vertical are now one: Stacked. In portrait the screens are always stacked; "
+                              "Side by side and Hybrid are for landscape."},
     {SettingId::RotateButtons, "Turned the buttons the wrong way at 90\xC2\xB0 and 270\xC2\xB0. This is fixed."},
 };
 
@@ -186,8 +186,7 @@ void UpdateNotice::DrawItems(UiRender& ui)
         const float w = List.X + List.W - 14 - x;
         Font.Draw(ui, x, y + 9, item.Data.Title.c_str(), 16, c.Ink, FontWeight::Medium, w);
         const std::string change = TF("Rotation %d\xC2\xB0", item.Data.Degrees) + " \xE2\x86\x92 " +
-                                   Setting(SettingId::SwitchPosition).Label(item.Data.Position) + " \xC2\xB7 " +
-                                   Setting(SettingId::ScreenLayout).Label(item.Data.Layout);
+                                   Setting(SettingId::SwitchPosition).Label(item.Data.Position);
         Font.Draw(ui, x, y + 32, change.c_str(), 14, c.Dim, FontWeight::Regular, w);
     }
     ui.PopClip();

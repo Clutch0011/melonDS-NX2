@@ -44,8 +44,7 @@ public:
         std::string Title;
         const u8* Icon = nullptr; // 32x32 RGBA, read by Open; null without one
         int Degrees = 0;          // the old rotation
-        int Position = 0;         // SwitchPositionChoice and LayoutChoice now
-        int Layout = 0;
+        int Position = 0;         // SwitchPositionChoice now
     };
 
     explicit UpdateNotice(UiFont& font) : Font(font) {}
