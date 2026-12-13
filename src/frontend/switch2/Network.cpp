@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
+#include <vector>
 
 namespace Switch2
 {
@@ -94,6 +95,12 @@ constexpr u32 kSlowSendUS = 2000;
 // answered with the Switch's own resolver.
 constexpr u8 kMelonDNS[4] = {10, 64, 0, 2};
 
+// GameSpy's ports: the game servers' UDP (QR2), the login server (GPCM) and
+// the server browser.
+constexpr u16 kServersPort = 27900;
+constexpr u16 kLoginPort = 29900;
+constexpr u16 kBrowserPort = 28910;
+
 u16 Be16(const u8* p)
 {
     return (u16)((p[0] << 8) | p[1]);
@@ -116,6 +123,169 @@ bool Note()
         return false;
     }
     return true;
+}
+
+// The other ends of the DS's UDP traffic since the internet came on: the
+// game servers and the other players. Each is logged when it appears, when
+// it first answers, and with its totals when the internet stops.
+struct Peer
+{
+    u8 Ip[4];
+    u16 Port, DSPort;
+    u32 In = 0, Out = 0;
+    u64 FirstUS = 0, LastInUS = 0, LastOutUS = 0;
+};
+constexpr size_t kMaxPeers = 96;
+std::vector<Peer> Peers;
+bool PeersFull = false;
+
+// The match commands described since the internet came on (DescribeMatch).
+constexpr int kMaxMatchNotes = 300;
+int MatchNotes = 0;
+
+// The address the DS last told the game servers.
+std::string Announced;
+
+bool PrivateIp(const u8* p)
+{
+    return p[0] == 10 || p[0] == 127 || p[0] == 255 || (p[0] == 172 && (p[1] & 0xF0) == 16) ||
+           (p[0] == 192 && p[1] == 168) || (p[0] == 169 && p[1] == 254);
+}
+
+// An address for the log: people share their logs, and a player's public
+// address is not theirs to share.
+std::string PeerIp(const u8* p)
+{
+    if (PrivateIp(p))
+        return Ip4(p);
+    char s[16];
+    snprintf(s, sizeof(s), "%u.%u.x.x", p[0], p[1]);
+    return s;
+}
+
+double SessionSeconds(u64 us)
+{
+    return us > SessionStartUS ? (us - SessionStartUS) / 1e6 : 0.0;
+}
+
+void NotePeer(bool out, const u8* ip, u16 port, u16 dsPort)
+{
+    const u64 now = NowUS();
+    for (Peer& p : Peers)
+    {
+        if (p.DSPort != dsPort || p.Port != port || memcmp(p.Ip, ip, 4))
+            continue;
+        if (!out && !p.In)
+            LogPrint("net: UDP %s:%u answers the DS's port %u after %.1f ms\n", PeerIp(ip).c_str(), port, dsPort,
+                     (now - p.FirstUS) / 1000.0);
+        else if (out && !p.Out)
+            LogPrint("net: UDP the DS's port %u answers %s:%u after %.1f ms\n", dsPort, PeerIp(ip).c_str(), port,
+                     (now - p.FirstUS) / 1000.0);
+        (out ? p.Out : p.In)++;
+        (out ? p.LastOutUS : p.LastInUS) = now;
+        return;
+    }
+    if (Peers.size() >= kMaxPeers)
+    {
+        if (!PeersFull)
+            LogPrint("net: (%d UDP peers: no more are noted until the internet starts again)\n", (int)kMaxPeers);
+        PeersFull = true;
+        return;
+    }
+    Peer p;
+    memcpy(p.Ip, ip, 4);
+    p.Port = port;
+    p.DSPort = dsPort;
+    p.FirstUS = now;
+    (out ? p.Out : p.In) = 1;
+    (out ? p.LastOutUS : p.LastInUS) = now;
+    Peers.push_back(p);
+    LogPrint(out ? "net: UDP the DS's port %u sends to %s:%u\n" : "net: UDP the DS's port %u gets a frame from %s:%u\n",
+             dsPort, PeerIp(ip).c_str(), port);
+}
+
+void LogPeers()
+{
+    for (const Peer& p : Peers)
+        LogPrint("net: UDP port %u with %s:%u: in %u (last at %.1f s), out %u (last at %.1f s), from %.1f s\n", p.DSPort,
+                 PeerIp(p.Ip).c_str(), p.Port, p.In, SessionSeconds(p.LastInUS), p.Out, SessionSeconds(p.LastOutUS),
+                 SessionSeconds(p.FirstUS));
+}
+
+// The value of a key in the heartbeat to the game servers (GameSpy's QR2):
+// keys and values, each ended by a 0.
+std::string HeartbeatValue(const u8* data, int len, const char* key)
+{
+    const size_t keyLen = strlen(key) + 1;
+    const u8* at = (const u8*)memmem(data, len, key, keyLen);
+    if (!at)
+        return "";
+    const char* value = (const char*)at + keyLen;
+    const int left = len - (int)(at - data) - (int)keyLen;
+    return std::string(value, strnlen(value, left));
+}
+
+void DescribeHeartbeat(const u8* data, int len)
+{
+    if (len < 6 || data[0] != 3)
+        return;
+    const std::string ip = HeartbeatValue(data, len, "localip0");
+    if (ip.empty())
+        return;
+    const std::string address = ip + ":" + HeartbeatValue(data, len, "localport");
+    if (address == Announced)
+        return;
+    Announced = address;
+    LogPrint("net: the DS tells the game servers its address: %s\n", address.c_str());
+}
+
+// The commands with which two games arrange a match (Nintendo's DWC): as
+// text in the login server's messages between friends ("GPCM3vMAT", the
+// command's byte, decimal numbers), in binary otherwise ("SBCM" or its
+// magic, the version, the command). TELL_ADDR carries the sender's private
+// address, for a player with the same public one.
+void DescribeMatch(bool out, const u8* data, int len)
+{
+    static const char* const kNames[] = {"?", "RESERVATION", "RESV_OK", "RESV_DENY", "RESV_WAIT", "RESV_CANCEL",
+                                         "TELL_ADDR", "NEW_PID_AID", "LINK_CLS_REQ", "LINK_CLS_SUC", "CLOSE_LINK",
+                                         "RESV_PRIOR", "CANCEL", "CANCEL_SYN", "CANCEL_SYN_ACK", "CANCEL_ACK"};
+    static const u8 kMagic[4] = {0xBB, 0x49, 0xCC, 0x4D};
+    constexpr u8 kTellAddr = 6;
+
+    const u8* const end = data + len;
+    for (const u8* p = data; end - p >= 9;)
+    {
+        u8 command = 0;
+        std::string address;
+        const u8* text = (const u8*)memmem(p, end - p, "vMAT", 4);
+        const u8* binary = (const u8*)memmem(p, end - p, kMagic, 4);
+        if (!binary)
+            binary = (const u8*)memmem(p, end - p, "SBCM", 4);
+        if (text && end - text > 4)
+        {
+            command = text[4];
+            p = text + 5;
+            unsigned ip = 0, port = 0;
+            const std::string numbers((const char*)p, std::min<size_t>(end - p, 24));
+            if (command == kTellAddr && sscanf(numbers.c_str(), "%u/%u", &ip, &port) == 2)
+                address = PeerIp((const u8*)&ip) + ":" + std::to_string(port);
+        }
+        else if (binary && end - binary >= 0x14)
+        {
+            command = binary[8];
+            p = binary + 0x14;
+            if (command == kTellAddr && end - p >= 8)
+                address = PeerIp(p) + ":" + std::to_string(p[4] | (p[5] << 8));
+        }
+        else
+            return;
+        if (MatchNotes >= kMaxMatchNotes)
+            return;
+        if (++MatchNotes == kMaxMatchNotes)
+            LogPrint("net: (%d match commands described: no more until the internet starts again)\n", kMaxMatchNotes);
+        LogPrint("net: match command %s %u %s%s%s\n", out ? "sent:" : "received:", command,
+                 command < std::size(kNames) ? kNames[command] : "", address.empty() ? "" : " ", address.c_str());
+    }
 }
 
 // A DNS name at off in the message, following compression pointers; off
@@ -275,6 +445,13 @@ void Describe(bool out, const u8* f, int len)
             DescribeDns(out, src, dst, l4 + 8, l4len - 8);
         else if ((out && dport == 67) || (!out && sport == 67))
             DescribeDhcp(out, l4 + 8, l4len - 8);
+        else if (sport != 67 && dport != 67)
+        {
+            NotePeer(out, out ? dst : src, out ? dport : sport, out ? sport : dport);
+            if (out && dport == kServersPort)
+                DescribeHeartbeat(l4 + 8, l4len - 8);
+            DescribeMatch(out, l4 + 8, l4len - 8);
+        }
     }
     else if (protocol == 6 && l4len >= 20)
     {
@@ -283,6 +460,10 @@ void Describe(bool out, const u8* f, int len)
             LogPrint("net: TCP connect to %s:%u\n", Ip4(dst).c_str(), Be16(l4 + 2));
         else if (!out && (flags & 0x04) && Note()) // RST
             LogPrint("net: TCP reset from %s:%u\n", Ip4(src).c_str(), Be16(l4));
+        const u16 server = out ? Be16(l4 + 2) : Be16(l4);
+        const int header = (l4[12] >> 4) * 4;
+        if ((server == kLoginPort || server == kBrowserPort) && header >= 20 && l4len > header)
+            DescribeMatch(out, l4 + header, l4len - header);
     }
 }
 
@@ -296,7 +477,9 @@ void LogTraffic(const char* what, const Traffic& t, u64 us)
              t.SendUS / 1000.0, t.SendMaxUS / 1000.0);
 }
 
-void LogConnection(bool* connected)
+// The Switch's connection, in the log too. host is the Switch's address on
+// its network (left as it is when there is none).
+void LogConnection(bool* connected, melonDS::Net_Slirp::HostNetwork* host)
 {
     const Result rcInit = nifmInitialize(NifmServiceType_User);
     NifmInternetConnectionType type = (NifmInternetConnectionType)0;
@@ -318,6 +501,13 @@ void LogConnection(bool* connected)
              Ip4((const u8*)&dns1).c_str(), Ip4((const u8*)&dns2).c_str());
     if (connected)
         *connected = up;
+    if (host && up && R_SUCCEEDED(rcIp))
+    {
+        // nifm's are in network byte order.
+        host->IP = __builtin_bswap32(ip);
+        host->Mask = __builtin_bswap32(mask);
+        host->Gateway = __builtin_bswap32(gateway);
+    }
 }
 
 }
@@ -376,15 +566,20 @@ bool EnsureInternet()
         return false;
     }
     bool connected = true;
-    LogConnection(&connected);
+    melonDS::Net_Slirp::HostNetwork host;
+    LogConnection(&connected, &host);
     if (!connected)
         Notice = InternetNotice::NotConnected;
     const u64 start = NowUS();
-    DSNet().SetDriver(std::make_unique<melonDS::Net_Slirp>([](const u8* data, int len) { DSNet().RXEnqueue(data, len); }));
+    DSNet().SetDriver(std::make_unique<melonDS::Net_Slirp>(
+        [](const u8* data, int len) { DSNet().RXEnqueue(data, len); }, host));
     Internet = true;
     Second = Session = Traffic();
     SecondStartUS = SessionStartUS = NowUS();
-    Notes = 0;
+    Notes = MatchNotes = 0;
+    Peers.clear();
+    PeersFull = false;
+    Announced.clear();
     LogPrint("net: internet on (slirp, made in %.1f ms)\n", (NowUS() - start) / 1000.0);
     return true;
 }
@@ -404,6 +599,7 @@ void StopInternet()
     Internet = false;
     ReleaseSockets("the internet");
     Session.Add(Second);
+    LogPeers();
     LogTraffic("off after", Session, NowUS() - SessionStartUS);
     if (dropped)
         LogPrint("net: %d frames for the DS dropped\n", dropped);

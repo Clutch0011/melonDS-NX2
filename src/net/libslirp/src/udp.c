@@ -191,6 +191,24 @@ void udp_input(register struct mbuf *m, int iphlen)
         so->so_laddr = ip->ip_src;
         so->so_lport = uh->uh_sport;
 
+        /*
+         * Keep the guest's port on the host if it is free: peers on the
+         * host's network are told that port, and send to it directly
+         */
+        if (!slirp->outbound_addr && ntohs(uh->uh_sport) >= 1024) {
+            struct sockaddr_in local;
+            memset(&local, 0, sizeof(local));
+            local.sin_family = AF_INET;
+            local.sin_port = uh->uh_sport;
+            local.sin_addr.s_addr = htonl(INADDR_ANY);
+            if (bind(so->s, (struct sockaddr *)&local, sizeof(local)) < 0) {
+                char msg[64];
+                snprintf(msg, sizeof(msg), "UDP port %d is not free: errno %d",
+                         ntohs(uh->uh_sport), errno);
+                slirp->cb->guest_error(msg, slirp->opaque);
+            }
+        }
+
         if ((so->so_iptos = udp_tos(so)) == 0)
             so->so_iptos = ip->ip_tos;
 

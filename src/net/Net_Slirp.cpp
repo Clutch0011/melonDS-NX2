@@ -84,7 +84,11 @@ ssize_t Net_Slirp::SlirpCbSendPacket(const void* buf, size_t len, void* opaque) 
     Net_Slirp& self = *static_cast<Net_Slirp*>(opaque);
     if (self.Callback)
     {
-        self.Callback((const u8*)buf, len);
+        u8 dhcp[2048];
+        if (self.PatchDHCPReply((const u8*)buf, len, dhcp))
+            self.Callback(dhcp, len);
+        else
+            self.Callback((const u8*)buf, len);
     }
 
     return len;
@@ -143,8 +147,14 @@ const SlirpCb Net_Slirp::cb =
     .notify = SlirpCbNotify
 };
 
-Net_Slirp::Net_Slirp(const Platform::SendPacketCallback& callback) noexcept : Callback(callback)
+Net_Slirp::Net_Slirp(const Platform::SendPacketCallback& callback, const HostNetwork& host) noexcept
+    : Callback(callback), Host(host)
 {
+    // Without a router there is nothing to imitate; on the subnet libslirp
+    // uses itself, its own addresses would hide the host's network.
+    if (!Host.Mask || !Host.Gateway || (Host.IP & 0xFFFFFF00) == kSubnet)
+        Host = HostNetwork();
+
     SlirpConfig cfg {};
     memset(&cfg, 0, sizeof(cfg));
     cfg.version = 1;
@@ -154,7 +164,7 @@ Net_Slirp::Net_Slirp(const Platform::SendPacketCallback& callback) noexcept : Ca
     *(u32*)&cfg.vnetmask = htonl(0xFFFFFF00);
     *(u32*)&cfg.vhost = htonl(kServerIP);
     cfg.vhostname = "melonServer";
-    *(u32*)&cfg.vdhcp_start = htonl(kClientIP);
+    *(u32*)&cfg.vdhcp_start = htonl(Host.IP ? Host.IP : kClientIP);
     *(u32*)&cfg.vnameserver = htonl(kDNSIP);
 
     Ctx = slirp_new(&cfg, &cb, this);
@@ -365,6 +375,63 @@ void Net_Slirp::HandleDNSFrame(u8* data, int len) noexcept
         Callback(resp, framelen);
 }
 
+// With the host's address, the DS believes it is on the host's network: the
+// mask and the router libslirp's DHCP server offers (its own) become the
+// network's. Returns the length, or 0 when the frame is something else.
+int Net_Slirp::PatchDHCPReply(const u8* data, int len, u8* out) const noexcept
+{
+    // Ethernet, IP without options (libslirp's), UDP, the fixed part of DHCP
+    const int kOptions = 0x2A + 240;
+    if (!Host.IP || len <= kOptions) return 0;
+    if (ntohs(*(const u16*)&data[0xC]) != 0x800 || data[0xE] != 0x45 || data[0x17] != 0x11) return 0;
+    if (ntohs(*(const u16*)&data[0x22]) != 67) return 0;
+
+    memcpy(out, data, len);
+    for (int i = kOptions; i < len && out[i] != 255;)
+    {
+        if (out[i] == 0) { i++; continue; } // padding
+        if (i + 2 > len) break;
+        const u8 optlen = out[i + 1];
+        if (i + 2 + optlen > len) break;
+        const u32 val = (out[i] == 1) ? htonl(Host.Mask) : htonl(Host.Gateway);
+        if ((out[i] == 1 || out[i] == 3) && optlen == 4)
+            memcpy(&out[i + 2], &val, 4);
+        i += 2 + optlen;
+    }
+
+    memset(&out[0xE + 10], 0, 2); // the checksums
+    memset(&out[0x22 + 6], 0, 2);
+    FinishUDPFrame(out, len);
+    return len;
+}
+
+// libslirp answers ARP for its own addresses only. With the host's address,
+// the DS also asks for its router and for its neighbours on the host's
+// network: all of them are reached through libslirp.
+bool Net_Slirp::HandleARPFrame(const u8* data, int len) noexcept
+{
+    if (!Host.IP || len < 0x2A) return false;
+    if (ntohs(*(const u16*)&data[0x14]) != 1) return false; // requests only
+
+    u32 target;
+    memcpy(&target, &data[0x26], 4);
+    target = ntohl(target);
+    if (target == Host.IP || (target & 0xFFFFFF00) == kSubnet) return false;
+    if (target != Host.Gateway && ((target ^ Host.IP) & Host.Mask)) return false;
+
+    u8 resp[0x2A];
+    memcpy(&resp[0x00], &data[0x06], 6);
+    memcpy(&resp[0x06], kServerMAC, 6);
+    memcpy(&resp[0x0C], &data[0x0C], 8); // type, ARP: Ethernet, IPv4
+    *(u16*)&resp[0x14] = htons(2);
+    memcpy(&resp[0x16], kServerMAC, 6);
+    memcpy(&resp[0x1C], &data[0x26], 4);
+    memcpy(&resp[0x20], &data[0x16], 10); // the DS's addresses
+    if (Callback)
+        Callback(resp, sizeof(resp));
+    return true;
+}
+
 int Net_Slirp::SendPacket(u8* data, int len) noexcept
 {
     if (!Ctx) return 0;
@@ -390,6 +457,8 @@ int Net_Slirp::SendPacket(u8* data, int len) noexcept
             }
         }
     }
+    else if (ethertype == 0x806 && HandleARPFrame(data, len))
+        return len;
 
     slirp_input(Ctx, data, len);
     return len;
