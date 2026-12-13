@@ -286,17 +286,21 @@ std::vector<Line> Lines(const BindValues& allBinds, Grip grip, bool left, const 
     return lines;
 }
 
-// What is on a button of the picture: a letter, an arrow, or 0xFFFD for a
-// dot; 0 for nothing. gripColor: of a button of the Guitar Grip, which is
-// that instead; otherwise left alone.
+// What is on a group's button of the picture: a letter, an arrow, or 0xFFFD
+// for a dot; 0 for nothing. One that is the Guitar Grip's has its own, as on
+// the Joy-Con, and the grip's color beside it (GripDisc).
 constexpr u32 kDot = 0xFFFD;
-u32 KeyLabel(const BindValues& binds, u64 button, u32& gripColor)
+u32 KeyLabel(const BindValues& binds, const Group& group, int index)
 {
-    const Use use = UseOf(binds, button);
-    if (use.Alone.size() == 1 && IsGrip(use.Alone[0]))
-        gripColor = GripColor(use.Alone[0]);
+    const Use use = UseOf(binds, group.Buttons[index]);
     if (use.None())
         return 0;
+    if (!use.Alone.empty() && IsGrip(use.Alone[0]))
+    {
+        static const u32 arrows[4] = {UiIcons::ArrowUp, UiIcons::ArrowDown, UiIcons::ArrowLeft, UiIcons::ArrowRight};
+        static const u32 letters[4] = {'X', 'B', 'Y', 'A'};
+        return (&group == &kFaces ? letters : arrows)[index];
+    }
     if (!use.Alone.empty())
         switch (use.Alone[0])
         {
@@ -325,12 +329,22 @@ void Ring(UiRender& ui, float x, float y, float radius, float thickness, u32 col
     ui.Outline(x - radius, y - radius, radius * 2, radius * 2, color, radius, thickness);
 }
 
-// The grip's color beside what a button does without it: a small disc, set
-// off from what is below it.
+// The grip's color on one of its buttons: a small disc, set off from what
+// is below it.
 void GripDisc(UiRender& ui, float x, float y, float radius, u32 color, u32 ground)
 {
     Disc(ui, x, y, radius * 1.3f, ground);
     Disc(ui, x, y, radius, color);
+}
+
+// The icon of a line; with grip, a button of the Guitar Grip has its color
+// (a group's have theirs on the Joy-Con).
+void DrawIcon(UiRender& ui, UiFont& font, const Line& line, const BindValues* grip, float x, float y, float size, u32 color)
+{
+    font.DrawCentered(ui, x, y, line.Icon, size, color);
+    const bool one = !(line.Buttons & (line.Buttons - 1));
+    if (const u32 own = grip && one ? GripOn(*grip, line.Buttons) : 0)
+        GripDisc(ui, x + size * 0.37f, y - size * 0.3f, size * 0.12f, own, Theme::Colors().Ground);
 }
 
 // The Guitar Grip's colors with its name: the width, or drawn from x with
@@ -429,20 +443,9 @@ void DrawJoyCon(UiRender& ui, UiFont& font, float x, float y, float h, bool left
             const bool on = lit & group.Buttons[i];
             Disc(ui, bx, by, r, on ? c.Accent : kKey);
             Ring(ui, bx, by, r, 1.2f * k, on ? c.Accent : kKeyEdge);
-            u32 gripColor = 0;
-            const u32 what = KeyLabel(binds, group.Buttons[i], gripColor);
-            if (!gripColor)
-            {
-                label(bx, by, what, on ? c.AccentInk : kKeyInk);
-                if (const u32 color = grip ? GripOn(*grip, group.Buttons[i]) : 0)
-                    GripDisc(ui, bx + 11.5f * k, by - 11.5f * k, 5 * k, color, kBody);
-            }
-            else
-            {
-                if (on)
-                    Disc(ui, bx, by, 10.5f * k, c.AccentInk);
-                Disc(ui, bx, by, 8.5f * k, gripColor);
-            }
+            label(bx, by, KeyLabel(binds, group, i), on ? c.AccentInk : kKeyInk);
+            if (const u32 color = grip ? GripOn(*grip, group.Buttons[i]) : 0)
+                GripDisc(ui, bx + 11.5f * k, by - 11.5f * k, 5 * k, color, kBody);
         }
     };
     // Pressed in, the stick's top is lit; pushed, an arrow on it is.
@@ -540,7 +543,7 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
     const BindValues binds = InGame(allBinds, grip);
     // For all games the grip's colors are there while one of its rows is
     // selected.
-    const bool discs = grip == Grip::AllGames && IsGrip(selected);
+    const BindValues* discs = grip == Grip::In || (grip == Grip::AllGames && IsGrip(selected)) ? &allBinds : nullptr;
     // The grip's rows light their buttons without it too.
     const u64 lit = selected == Bind::Count ? 0 : (IsGrip(selected) ? allBinds : binds)[(size_t)selected];
 
@@ -551,8 +554,8 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
     constexpr float kClear = 12, kMargin = 8; // for the shoulder buttons; at the panel's sides
     const float jw = WidthOf(ui, kHeight), middle = x + w / 2;
     const float top = snap(y + 26), leftX = snap(middle - kGap / 2 - jw), rightX = snap(middle + kGap / 2);
-    DrawJoyCon(ui, font, leftX, top, kHeight, true, binds, lit, discs ? &allBinds : nullptr);
-    DrawJoyCon(ui, font, rightX, top, kHeight, false, binds, lit, discs ? &allBinds : nullptr);
+    DrawJoyCon(ui, font, leftX, top, kHeight, true, binds, lit, discs);
+    DrawJoyCon(ui, font, rightX, top, kHeight, false, binds, lit, discs);
 
     for (int side = 0; side < 2; side++)
     {
@@ -566,11 +569,7 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
             const Line& line = lines[i];
             const float lineY = top + i * 33.f;
             const bool on = lit & line.Buttons;
-            font.DrawCentered(ui, iconX, lineY, line.Icon, kIcon, on ? c.Accent : c.Ink);
-            // A group's are on the picture.
-            const bool one = !(line.Buttons & (line.Buttons - 1));
-            if (const u32 color = discs && one ? GripOn(allBinds, line.Buttons) : 0)
-                GripDisc(ui, iconX + 11, lineY - 9, 3.6f, color, c.Ground);
+            DrawIcon(ui, font, line, discs, iconX, lineY, kIcon, on ? c.Accent : c.Ink);
             DrawBeside(ui, font, textX, lineY, room, left, line.Text, 14, 11, 2,
                        on ? c.Accent : line.Used ? c.Ink : c.Dim, FontWeight::Regular);
         }
@@ -593,7 +592,7 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
         e.W = e.KeysW + kAfter + font.Measure(e.Name.c_str(), kSize, FontWeight::Medium);
         entries.push_back(e);
     }
-    const bool legend = (discs || grip == Grip::In) && GripOn(allBinds, Button::All);
+    const bool legend = discs && GripOn(allBinds, Button::All);
     if (legend)
         entries.push_back({Bind::GuitarGreen, "", "", 0, GripLegend(ui, font, kSize, false)});
     const float room = w - 2 * kMargin;
@@ -666,8 +665,9 @@ void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
     constexpr float kHeight = 440, kGap = 42;
     const float jw = WidthOf(ui, kHeight), middle = UiRender::kWidth / 2;
     const float top = snap(y + 12), leftX = snap(middle - kGap / 2 - jw), rightX = snap(middle + kGap / 2);
-    DrawJoyCon(ui, font, leftX, top, kHeight, true, binds, 0);
-    DrawJoyCon(ui, font, rightX, top, kHeight, false, binds, 0);
+    const BindValues* discs = grip == Grip::In ? &allBinds : nullptr;
+    DrawJoyCon(ui, font, leftX, top, kHeight, true, binds, 0, discs);
+    DrawJoyCon(ui, font, rightX, top, kHeight, false, binds, 0, discs);
 
     const float firstY = top - 6;
     for (int side = 0; side < 2; side++)
@@ -687,7 +687,7 @@ void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
             const Line& line = lines[i];
             const float lineY = firstY + i * step;
             const bool two = line.Grip || !line.Note.empty();
-            font.DrawCentered(ui, iconX, lineY, line.Icon, icon, c.Ink);
+            DrawIcon(ui, font, line, discs, iconX, lineY, icon, c.Ink);
             DrawBeside(ui, font, textX, two ? lineY - size * 0.56f : lineY, room, left, line.Text, size, size - 4, 1,
                        line.Used ? c.Ink : c.Dim, FontWeight::Regular);
             const float noteY = lineY + size * 0.7f;

@@ -257,7 +257,7 @@ std::string ButtonsLabel(u64 buttons, bool together);
 std::string ButtonsToText(u64 buttons);
 bool ButtonsFromText(const std::string& text, u64& buttons);
 
-// The settings, in sdmc:/switch/melonDS-NX2/config.ini: one value of each
+// The settings and buttons, in sdmc:/switch/melonDS-NX2/config.ini: one value of each
 // for all games, and values that one game overrides, in a section per game
 // ([game:IRBK], or [file:name.nds] for ROMs without a proper game code).
 // Lines it does not know are kept as they are.
@@ -292,11 +292,19 @@ public:
     void ClearGame(const std::string& game);
     bool HasGame(const std::string& game) const;
 
-    // The buttons (for all games only).
+    // The buttons, for all games and one game's own, as with the settings;
+    // but Menu is for all games only: the way out is the same everywhere.
+    static bool BindPerGame(Bind id) { return id != Bind::Menu; }
     u64 GetBind(Bind id) const { return Binds[(size_t)id]; }
     const BindValues& GetBinds() const { return Binds; }
     void SetBind(Bind id, u64 buttons);
     void ResetBind(Bind id) { SetBind(id, Binding(id).Default); }
+    u64 GetBind(Bind id, const std::string& game) const { return EffectiveBinds(game)[(size_t)id]; }
+    BindValues EffectiveBinds(const std::string& game) const;
+    bool OverridesBind(Bind id, const std::string& game) const;
+    bool OverridesBinds(const std::string& game) const; // any of them
+    void SetGameBind(Bind id, const std::string& game, u64 buttons);
+    void ClearGameBind(Bind id, const std::string& game);
 
     // The GBA ROM of a game's GBA slot (kGbaGame): gba.rom in the game's
     // section, beside its GbaSlot. Empty when none was chosen.
@@ -333,6 +341,7 @@ private:
     struct Section
     {
         std::map<SettingId, int> Values;
+        std::map<Bind, u64> Binds; // of a game; those for all games are Config::Binds
         // Lines of this section that are not known settings, kept in order.
         std::vector<std::pair<std::string, std::string>> Extra;
         // The one rotation there was up to 2.0 (ScreenRotation): see

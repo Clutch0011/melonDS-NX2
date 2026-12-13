@@ -38,13 +38,14 @@ namespace ButtonMap
 enum class Grip
 {
     Out,      // a game without it in the GBA slot: they do nothing as such
-    In,       // a game with it: they have its colors and no DS key, as in the game (Controls)
+    In,       // a game with it: they are the grip's and no DS keys, as in the game (Controls)
     AllGames, // not told, but a button that is only the grip's does not say "None"
 };
 
 // In the settings' help panel, in this box. selected: its buttons are lit
-// (Bind::Count for none); with one of the Guitar Grip's for all games, small
-// discs in its colors are on its buttons, beside what those do.
+// (Bind::Count for none). Small discs in the Guitar Grip's colors are on its
+// buttons for a game that has it, and for all games while one of them is
+// selected.
 void DrawSmall(UiRender& ui, UiFont& font, const BindValues& binds, Grip grip, Bind selected, float x, float y,
                float w, float h);
 

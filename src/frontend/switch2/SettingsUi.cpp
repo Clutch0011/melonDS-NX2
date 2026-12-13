@@ -314,8 +314,12 @@ void SettingsScreen::BuildRows()
 
     if (cat == SettingCategory::Input)
     {
+        // The Guitar Grip's only for a game that has it.
+        const bool grip = GripShown() != ButtonMap::Grip::Out;
         for (Bind b : BindingRows())
         {
+            if (b >= Bind::GuitarGreen && b <= Bind::GuitarBlue && !grip)
+                continue;
             Row r;
             r.IsSetting = false;
             r.IsBind = true;
@@ -395,6 +399,19 @@ bool SettingsScreen::Changeable() const
     return !Rows.empty() && Rows[Selected].IsSetting && DisabledReason(Rows[Selected].Id).empty();
 }
 
+bool SettingsScreen::BindChangeable(Bind bind) const
+{
+    return GameKeyName.empty() || Config::BindPerGame(bind);
+}
+
+void SettingsScreen::SetBind(Bind bind, u64 buttons)
+{
+    if (GameKeyName.empty())
+        Cfg.SetBind(bind, buttons);
+    else
+        Cfg.SetGameBind(bind, GameKeyName, buttons);
+}
+
 int SettingsScreen::ChoiceCount(const SettingDef& d) const
 {
     // Values only one game can have come last.
@@ -448,9 +465,16 @@ bool SettingsScreen::Change(int direction, bool wrap)
 
 bool SettingsScreen::ResetSelected()
 {
-    if (!Rows.empty() && Rows[Selected].IsBind && GameKeyName.empty())
+    if (!Rows.empty() && Rows[Selected].IsBind)
     {
         const Bind b = Rows[Selected].BindId;
+        if (!GameKeyName.empty())
+        {
+            if (!Cfg.OverridesBind(b, GameKeyName))
+                return false;
+            Cfg.ClearGameBind(b, GameKeyName);
+            return true;
+        }
         if (Cfg.GetBind(b) == Binding(b).Default)
             return false;
         Cfg.ResetBind(b);
@@ -640,15 +664,14 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
 
     if (!Rows.empty() && Rows[Selected].IsBind)
     {
-        // Bindings can only be changed for all games.
-        if (!GameKeyName.empty())
-            return action;
         const Bind b = Rows[Selected].BindId;
+        if (!BindChangeable(b))
+            return action;
         if (down & HidNpadButton_A)
             StartCapture(b);
-        else if ((down & HidNpadButton_X) && Cfg.GetBind(b))
+        else if ((down & HidNpadButton_X) && Cfg.GetBind(b, GameKeyName))
         {
-            Cfg.SetBind(b, 0);
+            SetBind(b, 0);
             action = Action::Changed;
         }
         else if ((down & HidNpadButton_Y) && ResetSelected())
@@ -814,7 +837,7 @@ void SettingsScreen::Tap(float x, float y, Action& action)
         // The selected row again: as A.
         if (Rows[index].IsBind)
         {
-            if (GameKeyName.empty())
+            if (BindChangeable(Rows[index].BindId))
                 StartCapture(Rows[index].BindId);
         }
         else if (Rows[index].IsMap)
@@ -925,7 +948,7 @@ SettingsScreen::Action SettingsScreen::UpdateCapture(u64 held, bool touching, fl
         if (!held)
         {
             Capture = CapturePhase::None;
-            Cfg.SetBind(CaptureBind, CaptureMask);
+            SetBind(CaptureBind, CaptureMask);
             RepeatFrames = 0;
             return Action::Changed;
         }
@@ -943,7 +966,7 @@ std::string SettingsScreen::BindHelp(Bind bind) const
     if (d.Hotkey)
     {
         help = T(d.Help);
-        if (GameKeyName.empty()) // only changed there
+        if (GameKeyName.empty()) // in a game, its value and that of all games are below
             help += std::string("\n") +
                     T("Press A and then the buttons together: the hotkey works while all of them are held. Its "
                       "buttons do not reach the DS while it does.");
@@ -987,7 +1010,7 @@ void SettingsScreen::DrawCapture(UiRender& ui)
         ui.Rect(x + 32, y + 178, (w - 64) * frac, 6, c.Accent, 3);
     }
 
-    const std::string now = TF("Now: %s", ButtonsLabel(Cfg.GetBind(CaptureBind), d.Hotkey).c_str());
+    const std::string now = TF("Now: %s", ButtonsLabel(Cfg.GetBind(CaptureBind, GameKeyName), d.Hotkey).c_str());
     Font.Draw(ui, x + 32, y + 204, now.c_str(), 15, c.Dim, FontWeight::Regular, w - 64 - 140);
 
     // Cancel, by touch (every button can be bound).
@@ -1016,7 +1039,8 @@ void SettingsScreen::Render(UiRender& ui)
     if (Shown == Level::Map)
     {
         DrawHeader(ui);
-        ButtonMap::DrawLarge(ui, Font, Cfg.GetBinds(), GripShown(), Cfg.Effective(GameKeyName), kHeaderH + 8, kFooterY - 14);
+        ButtonMap::DrawLarge(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), Cfg.Effective(GameKeyName),
+                             kHeaderH + 8, kFooterY - 14);
         DrawFooter(ui);
         return;
     }
@@ -1054,11 +1078,10 @@ void SettingsScreen::DrawHeader(UiRender& ui)
     {
         // The way back to the list, and where this is.
         Font.Draw(ui, 28, 22, kChevronLeft, 34, c.Accent, FontWeight::Medium);
-        // The buttons are the same for every game, but for the Guitar Grip's.
-        const bool map = Shown == Level::Map, own = !map || HasGuitarGrip(Value(SettingId::GbaSlot));
+        const bool map = Shown == Level::Map;
         const std::string dot = "  \xC2\xB7  ";
-        const std::string where = T("Settings") + (own ? dot + scope : "") + (map ? dot + CategoryName(SettingCategory::Input) : "");
-        Font.Draw(ui, 58, 16, where.c_str(), 15, own ? scopeInk : c.Dim, FontWeight::Regular, kHelpX - 58 - 24);
+        const std::string where = T("Settings") + dot + scope + (map ? dot + CategoryName(SettingCategory::Input) : "");
+        Font.Draw(ui, 58, 16, where.c_str(), 15, scopeInk, FontWeight::Regular, kHelpX - 58 - 24);
         Font.Draw(ui, 58, 38, map ? T("Button layout") : CategoryName((SettingCategory)Category), 24, c.Ink, FontWeight::Medium);
     }
     BackBox = {0, 0, 420, kHeaderH - 8};
@@ -1109,6 +1132,7 @@ void SettingsScreen::DrawHome(UiRender& ui)
 void SettingsScreen::DrawRows(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
+    const BindValues binds = Cfg.EffectiveBinds(GameKeyName);
     ui.PushClip(kRowsX, kRowsTop - 6, kRowsW, kRowsBottom - kRowsTop + 12);
     for (int i = 0; i < (int)Rows.size(); i++)
     {
@@ -1145,8 +1169,9 @@ void SettingsScreen::DrawRows(UiRender& ui)
         {
             const BindDef& b = Binding(r.BindId);
             name = T(b.Name);
-            value = ButtonsLabel(Cfg.GetBind(r.BindId), b.Hotkey);
-            disabled = !GameKeyName.empty();
+            value = ButtonsLabel(binds[(size_t)r.BindId], b.Hotkey);
+            disabled = !BindChangeable(r.BindId);
+            own = Cfg.OverridesBind(r.BindId, GameKeyName);
         }
         else
         {
@@ -1162,7 +1187,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
         if (own)
             ui.Rect(kRowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
         const bool choosable = r.IsSetting || r.IsGbaRom; // a value the row changes
-        const bool inherited = !GameKeyName.empty() && choosable && !own;
+        const bool inherited = !GameKeyName.empty() && (choosable || r.IsBind) && !own;
         const u32 ink = disabled ? c.Faint : c.Ink;
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
         if (r.IsGbaRom && !disabled && Cfg.GbaRom(GameKeyName).empty())
@@ -1274,8 +1299,8 @@ void SettingsScreen::DrawHelp(UiRender& ui)
     {
         title = T(Binding(r.BindId).Name);
         help = BindHelp(r.BindId);
-        if (!GameKeyName.empty())
-            disabled = T("The buttons are the same for every game: change them in Settings in the main menu.");
+        if (!BindChangeable(r.BindId))
+            disabled = T("This one applies to every game: change it in Settings in the main menu.");
     }
     else
     {
@@ -1296,19 +1321,32 @@ void SettingsScreen::DrawHelp(UiRender& ui)
         y = Font.DrawWrapped(ui, x, y + 12, w,
                              T("The game is running: this takes effect the next time it starts."), 16, c.Warn);
 
-    if (r.IsSetting && !GameKeyName.empty() && Setting(r.Id).PerGame)
+    if (!GameKeyName.empty() && (r.IsSetting ? Setting(r.Id).PerGame : r.IsBind && BindChangeable(r.BindId)))
     {
-        const SettingDef& d = Setting(r.Id);
+        std::string all, here;
+        bool own;
+        if (r.IsSetting)
+        {
+            const SettingDef& d = Setting(r.Id);
+            own = Overridden(r.Id);
+            all = LabelOf(d, Cfg.Get(r.Id), "");
+            here = LabelOf(d, Value(r.Id), GameKeyName);
+        }
+        else
+        {
+            const bool together = Binding(r.BindId).Hotkey;
+            own = Cfg.OverridesBind(r.BindId, GameKeyName);
+            all = ButtonsLabel(Cfg.GetBind(r.BindId), together);
+            here = ButtonsLabel(Cfg.GetBind(r.BindId, GameKeyName), together);
+        }
         y += 20;
         const float column = Font.ColumnAfter({T("All games"), T("This game")}, 16, 120);
         Font.Draw(ui, x, y, T("All games"), 16, c.Dim);
-        Font.Draw(ui, x + column, y, LabelOf(d, Cfg.Get(r.Id), "").c_str(), 16, c.Ink, FontWeight::Regular, w - column);
+        Font.Draw(ui, x + column, y, all.c_str(), 16, c.Ink, FontWeight::Regular, w - column);
         y += 30;
         Font.Draw(ui, x, y, T("This game"), 16, c.Dim);
-        const std::string own =
-            Overridden(r.Id) ? LabelOf(d, Value(r.Id), GameKeyName) : std::string(T("Same as all games"));
-        Font.Draw(ui, x + column, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular,
-                  w - column);
+        Font.Draw(ui, x + column, y, own ? here.c_str() : T("Same as all games"), 16, own ? c.Accent : c.Ink,
+                  FontWeight::Regular, w - column);
         y += 24;
     }
     HelpBottom = y;
@@ -1545,7 +1583,8 @@ void SettingsScreen::DrawButtons(UiRender& ui)
     Bind selected = r.IsBind ? r.BindId : Bind::Count;
     if (r.IsSetting && (r.Id == SettingId::FastForwardMode || r.Id == SettingId::FastForwardSpeed))
         selected = Bind::FastForward;
-    ButtonMap::DrawSmall(ui, Font, Cfg.GetBinds(), GripShown(), selected, kMapX, kMapTop, kMapW, kMapH);
+    ButtonMap::DrawSmall(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), selected, kMapX, kMapTop, kMapW,
+                         kMapH);
 }
 
 void SettingsScreen::DrawGripNote(UiRender& ui)
@@ -1567,7 +1606,7 @@ void SettingsScreen::DrawGripNote(UiRender& ui)
     const float h = told ? full : kPad + kTitleH + kGripH + 4, y = kFooterY - 8 - h;
     ui.Rect(x, y, w, h, c.Ground, 14);
     Font.Draw(ui, textX, y + kPad, T("The buttons change"), 17, c.Accent, FontWeight::Medium, textW);
-    ButtonMap::DrawGrip(ui, Font, Cfg.GetBinds(), textX, y + kPad + kTitleH + kGripH / 2 - 2, textW);
+    ButtonMap::DrawGrip(ui, Font, Cfg.EffectiveBinds(GameKeyName), textX, y + kPad + kTitleH + kGripH / 2 - 2, textW);
     if (told)
         Font.DrawWrapped(ui, textX, y + kPad + kTitleH + kGripH, textW, text, kSize, c.Ink);
     GripNoteTop = y;
@@ -1607,18 +1646,20 @@ void SettingsScreen::DrawFooter(UiRender& ui)
     {
         add("B", "Back", HidNpadButton_B);
         left = T(HasGuitarGrip(Value(SettingId::GbaSlot)) ? "With the Guitar Grip in the GBA slot."
-                                                          : "The buttons are the same for every game.");
+                 : GameKeyName.empty()                    ? "Settings for every game"
+                 : Cfg.OverridesBinds(GameKeyName)        ? "With buttons of this game's own."
+                                                          : "The same buttons as for all games.");
     }
     else if (!Rows.empty() && Rows[Selected].IsBind)
     {
-        if (GameKeyName.empty())
+        const Bind b = Rows[Selected].BindId;
+        if (BindChangeable(b))
         {
-            const Bind b = Rows[Selected].BindId;
             add("A", "Change", HidNpadButton_A);
-            if (Cfg.GetBind(b))
+            if (Cfg.GetBind(b, GameKeyName))
                 add("X", "Clear", HidNpadButton_X);
-            if (Cfg.GetBind(b) != Binding(b).Default)
-                add("Y", "Default", HidNpadButton_Y);
+            if (!GameKeyName.empty() ? Cfg.OverridesBind(b, GameKeyName) : Cfg.GetBind(b) != Binding(b).Default)
+                add("Y", GameKeyName.empty() ? "Default" : "Use all games", HidNpadButton_Y);
         }
         add("B", "Back", HidNpadButton_B);
     }

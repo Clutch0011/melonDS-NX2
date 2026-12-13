@@ -1107,8 +1107,8 @@ void GameMenu::Render(UiRender& ui)
     case Entry::Settings:
         DrawNote(ui, T("Settings"), T(Game.GameKey.empty()
                  ? "The settings of all games."
-                 : "This game's own settings: what you change applies to this game only. The buttons and the "
-                   "settings every game shares are in Settings in the main menu."));
+                 : "This game's own settings: what you change applies to this game only. The settings every "
+                   "game shares are in Settings in the main menu."));
         break;
     case Entry::CloseGame:
         DrawNote(ui, T("Close game"), T("Ends the game and goes back to the list. The game's save file stays; "

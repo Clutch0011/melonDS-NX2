@@ -581,6 +581,53 @@ void Config::SetBind(Bind id, u64 buttons)
     }
 }
 
+BindValues Config::EffectiveBinds(const std::string& game) const
+{
+    BindValues v = Binds;
+    if (game.empty())
+        return v;
+    if (auto it = Games.find(game); it != Games.end())
+        for (const auto& [id, buttons] : it->second.Binds)
+            v[(size_t)id] = buttons;
+    return v;
+}
+
+bool Config::OverridesBind(Bind id, const std::string& game) const
+{
+    auto it = game.empty() ? Games.end() : Games.find(game);
+    return it != Games.end() && it->second.Binds.count(id);
+}
+
+bool Config::OverridesBinds(const std::string& game) const
+{
+    auto it = game.empty() ? Games.end() : Games.find(game);
+    return it != Games.end() && !it->second.Binds.empty();
+}
+
+void Config::SetGameBind(Bind id, const std::string& game, u64 buttons)
+{
+    if (game.empty() || !BindPerGame(id))
+    {
+        SetBind(id, buttons);
+        return;
+    }
+    buttons &= Button::All;
+    auto& binds = Games[game].Binds;
+    auto it = binds.find(id);
+    if (it == binds.end() || it->second != buttons)
+    {
+        binds[id] = buttons;
+        Changed = true;
+    }
+}
+
+void Config::ClearGameBind(Bind id, const std::string& game)
+{
+    auto it = Games.find(game);
+    if (it != Games.end() && it->second.Binds.erase(id))
+        Changed = true;
+}
+
 SettingValues Config::Defaults()
 {
     SettingValues v {};
@@ -593,18 +640,18 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
 {
     const SettingDef* d = FindByKey(key);
     int v = 0;
-    if (!d && &section == &GlobalSection)
+    if (const BindDef* b = d ? nullptr : FindBindByKey(key))
     {
-        if (const BindDef* b = FindBindByKey(key))
-        {
-            u64 buttons = 0;
-            if (ButtonsFromText(value, buttons))
-                Binds[(size_t)b->Id] = buttons & Button::All;
-            else
-                LogPrint("config: line %d: \"%s\" is not a list of buttons for %s; using the default\n",
-                         line, value.c_str(), key.c_str());
-            return;
-        }
+        const bool global = &section == &GlobalSection;
+        u64 buttons = 0;
+        if (!ButtonsFromText(value, buttons))
+            LogPrint("config: line %d: \"%s\" is not a list of buttons for %s; using %s\n",
+                     line, value.c_str(), key.c_str(), global ? "the default" : "the one for all games");
+        else if (global)
+            Binds[(size_t)b->Id] = buttons & Button::All;
+        else if (BindPerGame(b->Id))
+            section.Binds[b->Id] = buttons & Button::All;
+        return;
     }
     if (key == kOldRotationKey)
     {
@@ -748,9 +795,13 @@ void Config::WriteSection(FILE* f, const Section& section, bool all) const
         else if (auto it = section.Values.find(d.Id); it != section.Values.end())
             fprintf(f, "%s = %s\n", d.Key, FormatValue(d, it->second).c_str());
     }
-    if (all)
-        for (const BindDef& b : kBinds)
+    for (const BindDef& b : kBinds)
+    {
+        if (all)
             fprintf(f, "%s = %s\n", b.Key, ButtonsToText(Binds[(size_t)b.Id]).c_str());
+        else if (auto it = section.Binds.find(b.Id); it != section.Binds.end())
+            fprintf(f, "%s = %s\n", b.Key, ButtonsToText(it->second).c_str());
+    }
     for (const auto& [key, value] : section.Extra)
         fprintf(f, "%s = %s\n", key.c_str(), value.c_str());
 }
@@ -839,7 +890,7 @@ bool Config::Save()
     WriteSection(f, GlobalSection, true);
     for (const auto& [name, section] : Games)
     {
-        if (section.Values.empty() && section.Extra.empty())
+        if (section.Values.empty() && section.Binds.empty() && section.Extra.empty())
             continue;
         fprintf(f, "\n[%s]\n", name.c_str());
         WriteSection(f, section, false);
@@ -942,9 +993,10 @@ void Config::ClearGame(SettingId id, const std::string& game)
 void Config::ClearGame(const std::string& game)
 {
     auto it = Games.find(game);
-    if (it != Games.end() && !it->second.Values.empty())
+    if (it != Games.end() && (!it->second.Values.empty() || !it->second.Binds.empty()))
     {
         it->second.Values.clear();
+        it->second.Binds.clear();
         Changed = true;
     }
     if (it != Games.end() && SetSectionExtra(it->second, kGbaRomKey, ""))
@@ -954,7 +1006,7 @@ void Config::ClearGame(const std::string& game)
 bool Config::HasGame(const std::string& game) const
 {
     auto it = Games.find(game);
-    return it != Games.end() && !it->second.Values.empty();
+    return it != Games.end() && (!it->second.Values.empty() || !it->second.Binds.empty());
 }
 
 std::string Config::GameKey(const char* gameCode, const std::string& romPath)

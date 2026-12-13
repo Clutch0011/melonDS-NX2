@@ -113,7 +113,8 @@ Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a
 | R Stick Click | Swap the large screen |
 | L Stick Click | Blow into the microphone (hold): the sound of blowing in place of the Switch's microphone |
 
-All buttons and hotkeys can be remapped in Settings > Input; its first row, Button layout, shows what every button does.
+All buttons and hotkeys can be remapped in Settings > Input, for all games or (except the in-game menu's) for one game in
+its own settings; the first row, Button layout, shows what every button does.
 
 ## Building
 
