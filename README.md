@@ -36,8 +36,9 @@ and play at full speed. DSi mode is experimental.
   access point melonAP goes out through the Switch's connection (libslirp). There is nothing to turn on: it starts when
   a game first goes online and stops when the game ends. Enter the server's DNS in the game's WFC connection settings: with an automatic DNS, names are looked up
   by the Switch's own DNS server (90DNS, for example, blocks Nintendo's names) and each lookup pauses the game for a
-  moment. DHCP, DNS, the WFC connection test and the TLS connection to the login server work; a whole online session
-  is not confirmed yet. Local multiplayer over the LAN is not supported yet. DSi-mode Wi-Fi is upstream's partial
+  moment. Checked with Pokémon Black 2: the login, the GTS, and the Wi-Fi Club and GTS Negotiations with a real DS. In
+  the Wi-Fi Club a request from the real DS did not reach the Switch; one sent from the Switch works. Local
+  multiplayer over the LAN is not supported yet. DSi-mode Wi-Fi is upstream's partial
   emulation: homebrew built with BlocksDS (DSWiFi 0.4.2) cannot connect in DSi mode, as in upstream, so use DS mode
 - **Microphone:** the DS hears the Switch's microphone while a game uses it, as melonDS on PC hears the computer's
   (Settings > Audio > Microphone; works docked too). The Switch takes steady noise out of its microphone, so a long
