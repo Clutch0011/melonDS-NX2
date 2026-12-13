@@ -196,6 +196,10 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
         if (!Context.GpuClockAvailable)
             return T("The GPU clock cannot be changed: the clock service did not open.");
         break;
+    case SettingId::OverlayDetails:
+        if (!Value(SettingId::Overlay))
+            return T("Turn the performance overlay on first.");
+        break;
     default:
         break;
     }

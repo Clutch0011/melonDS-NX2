@@ -467,8 +467,15 @@ int main(int argc, char* argv[])
     perf.SetClock(clock.Cpu.Check(), clock.Cpu.IsMax());
     perf.SetGpuClock(clock.Gpu.Check(), clock.Gpu.IsMax());
     Canvas overlay(1, 1);
-    bool showOverlay = true;
+    bool showOverlay = false, overlayDetails = false;
     bool overlayChanged = true;
+    Video::OverlayRoom overlayRoom;
+    auto drawOverlay = [&]()
+    {
+        overlayRoom = video.GetOverlayRoom();
+        perf.DrawOverlay(overlay, overlayDetails, overlayRoom.Width, overlayRoom.Height);
+        overlayChanged = true;
+    };
 
     Pacing pacing = Pacing::Vsync; // Video::Init set swap interval 1
     perf.SetPacing(PacingName(pacing));
@@ -657,6 +664,7 @@ int main(int argc, char* argv[])
             gpuMaxHeldBack = gpuHeldBack;
         }
         showOverlay = get(SettingId::Overlay) != 0;
+        overlayDetails = get(SettingId::OverlayDetails) != 0;
         // The language: System follows the console's. Japanese, Chinese and
         // Korean need the console's fonts for them (UiFont).
         static const Language kLanguageOf[] = {
@@ -694,8 +702,7 @@ int main(int argc, char* argv[])
         rumbleAmplitude = kRumbleAmplitude[std::clamp(get(SettingId::Rumble), 0, 2)];
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
-        perf.DrawOverlay(overlay, video.OverlayMaxWidth());
-        overlayChanged = true;
+        drawOverlay();
     };
     applySettings();
 
@@ -718,8 +725,7 @@ int main(int argc, char* argv[])
         perf.SetJIT(emu.JITEnabled());
         perf.SetRenderer(emu.RendererLabel(), emu.Renderer() != RendererKind::Software);
         perf.BeginSession(name);
-        perf.DrawOverlay(overlay, video.OverlayMaxWidth());
-        overlayChanged = true;
+        drawOverlay();
         lastFrameEnd = TimeUS();
         lastSwapUS = 0;
         gbaError = emu.TakeGbaNote();
@@ -1093,8 +1099,6 @@ int main(int argc, char* argv[])
             DisplaySettings display = video.GetDisplay(); // with the Swap screens hotkey's change
             display.Turn = tilt.Turn();
             video.SetDisplay(display);
-            perf.DrawOverlay(overlay, video.OverlayMaxWidth());
-            overlayChanged = true;
         }
 
         if (!inGame)
@@ -1529,6 +1533,9 @@ int main(int argc, char* argv[])
             audio.Push();
         }
 
+        // Turned, or with another layout, it has other room.
+        if (showOverlay && video.GetOverlayRoom() != overlayRoom)
+            drawOverlay();
         const Canvas* frameOverlay = showOverlay ? &overlay : nullptr;
         u64 syncUS = 0;
         if (pacing == Pacing::Smooth && !fastForward)
@@ -1583,8 +1590,7 @@ int main(int argc, char* argv[])
             report();
             power.Report(cpuMHz);
             perf.SetPower(power.OverlayText());
-            perf.DrawOverlay(overlay, video.OverlayMaxWidth());
-            overlayChanged = true;
+            drawOverlay();
         }
     }
 

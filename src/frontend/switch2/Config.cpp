@@ -211,8 +211,14 @@ std::vector<SettingDef> MakeSettings()
                  "system run the CPU and the GPU at half speed, so the GPU then stays at the system clock.",
                  true, kClockSystem, {"system", "max"}, {"System", "Maximum"}});
     s.push_back({S::Overlay, C::Performance, T::Toggle, "overlay", "Performance overlay",
-                 "Shows the frame rate and timings in the top-left corner during a game.",
-                 false, 1});
+                 "Shows the frame rate and the average and longest frame time in the top-left corner during a "
+                 "game. It is also under Display in the in-game menu.",
+                 true, 0});
+    s.push_back({S::OverlayDetails, C::Performance, T::Toggle, "overlay.details", "Detailed overlay",
+                 "Shows everything measured in the performance overlay: the parts of a frame, threads, clocks, "
+                 "battery, temperature and sound. With the Switch upright it stays in the space above the "
+                 "screens and leaves out what does not fit.",
+                 true, 0});
     s.push_back({S::FrameDelay, C::Performance, T::Choice, "frame_delay", "Frame delay",
                  "Reads your input as late as each frame allows, which shows it on screen a few "
                  "milliseconds sooner. Auto learns the time the frames leave free.",

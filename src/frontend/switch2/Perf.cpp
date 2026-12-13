@@ -65,7 +65,7 @@ constexpr double kRefreshUS = 1'000'000.0 / 60.0;
 constexpr u32 kOverlayBackground = 0xA0000000; // translucent black
 constexpr u32 kOverlayText = 0xFFFFFFFF;
 constexpr u32 kOverlayTextDim = 0xFFC8C8C8;
-constexpr int kOverlayPadding = 6;
+constexpr int kOverlayPadding = 6, kOverlayPaddingY = 2;
 
 double MS(u64 us)
 {
@@ -642,79 +642,150 @@ void PerfMonitor::LogModeIfChanged()
     LastPerformanceMode = performance;
 }
 
-void PerfMonitor::DrawOverlay(Canvas& canvas, int maxWidth) const
+void PerfMonitor::DrawOverlay(Canvas& canvas, bool details, int maxWidth, int maxHeight) const
 {
-    char lines[kOverlayLines][128];
-    int count;
+    // Each line by its parts, which stay whole where a line is broken.
+    std::vector<std::vector<std::string>> lines;
+    auto add = [&](const char* format, auto... values) {
+        char text[128];
+        snprintf(text, sizeof(text), format, values...);
+        lines.back().push_back(text);
+    };
+    auto line = [&]() { lines.emplace_back(); };
+    auto addPacing = [&]() { add("%s / %s%s / delay %s", Pacing, Queue, Interval == 1 ? "" : "  int0", Delay); };
+    auto addRenderer = [&]() {
+        if (JITOn)
+            add("%s", "jit");
+        if (RenderLabel[0] == 'g')
+            add("%s", RendererName.c_str());
+    };
+    // Where there is little height, shorter parts, and at the end what
+    // matters least: the names of settings.
+    const bool tight = maxHeight >= 0;
+
+    line();
     if (!HaveReport)
-    {
-        snprintf(lines[0], sizeof(lines[0]), "measuring...  pacing %s", Pacing);
-        count = 1;
-    }
+        add("%s", "measuring...");
     else
     {
-        char mainUse[16], coreUse[16];
-        FormatPercent(mainUse, sizeof(mainUse), MainThreadPercent);
-        FormatPercent(coreUse, sizeof(coreUse), CoreThreadPercent);
-
-        snprintf(lines[0], sizeof(lines[0]), "%.1f FPS   frame %.1f ms  max %.1f", FPS, FrameAvgMS, FrameMaxMS);
-        snprintf(lines[1], sizeof(lines[1]), "emu %.1f = cpu %.1f + %s %.1f + 3d wait %.1f",
-                 EmuAvgMS, CpuAvgMS, RenderLabel, Render2DAvgMS, Wait3DAvgMS);
-        snprintf(lines[2], sizeof(lines[2]), "swap %.1f  gpu %.1f  delay %.1f  sync %.1f/%.1f  slow %u  underrun %u",
-                 SwapAvgMS, GpuWaitAvgMS, DelayAvgMS, SyncAvgMS, SyncMaxMS, SlowFrames, Underruns);
-        snprintf(lines[3], sizeof(lines[3]), "main %s  core %s  %s / %s%s / delay %s  cpu %u%s  gpu %u%s%s%s%s", mainUse,
-                 coreUse, Pacing, Queue, Interval == 1 ? "" : "  int0", Delay, ClockMHz, ClockMax ? " max" : "",
-                 GpuClockMHz, GpuClockMax ? " max" : "", JITOn ? "  jit" : "",
-                 RenderLabel[0] == 'g' ? "  " : "", RenderLabel[0] == 'g' ? RendererName.c_str() : "");
-        count = 4;
-        if (!PowerText.empty())
-            snprintf(lines[count++], sizeof(lines[0]), "%s", PowerText.c_str());
-        if (HaveRate)
-            snprintf(lines[count++], sizeof(lines[0]), "queue %.1f / %.0f ms  rate %+.2f%%", LevelMS, TargetMS, AdjustPercent);
+        add("%.1f FPS", FPS);
+        add(details && !tight ? " frame %.1f ms" : "%.1f ms", FrameAvgMS);
+        add("max %.1f", FrameMaxMS);
+    }
+    if (HaveReport && details)
+    {
+        line();
+        if (tight)
+        {
+            add("emu %.1f = cpu %.1f", EmuAvgMS, CpuAvgMS);
+            add("+ %s %.1f", RenderLabel, Render2DAvgMS);
+            add("+ 3d wait %.1f", Wait3DAvgMS);
+        }
+        else
+            add("emu %.1f = cpu %.1f + %s %.1f + 3d wait %.1f", EmuAvgMS, CpuAvgMS, RenderLabel, Render2DAvgMS,
+                Wait3DAvgMS);
+        line();
+        add("swap %.1f", SwapAvgMS);
+        add("gpu %.1f", GpuWaitAvgMS);
+        add("delay %.1f", DelayAvgMS);
+        add("sync %.1f/%.1f", SyncAvgMS, SyncMaxMS);
+        add("slow %u", SlowFrames);
+        add("underrun %u", Underruns);
+        line();
+        char use[16];
+        FormatPercent(use, sizeof(use), MainThreadPercent);
+        add("main %s", use);
+        FormatPercent(use, sizeof(use), CoreThreadPercent);
+        add("core %s", use);
+        if (!tight)
+            addPacing();
+        add("cpu %u%s", ClockMHz, ClockMax ? " max" : "");
+        add("gpu %u%s", GpuClockMHz, GpuClockMax ? " max" : "");
+        if (!tight)
+            addRenderer();
+        if (!PowerText.empty()) // once measured
+        {
+            line();
+            for (size_t at = 0, end; at < PowerText.size(); at = end + 2)
+            {
+                end = std::min(PowerText.find("  ", at), PowerText.size());
+                add("%s", PowerText.substr(at, end - at).c_str());
+            }
+        }
+        if (HaveRate) // only in the vsync pacing
+        {
+            line();
+            add("queue %.1f / %.0f ms", LevelMS, TargetMS);
+            add("rate %+.2f%%", AdjustPercent);
+        }
+        if (tight)
+        {
+            line();
+            addRenderer();
+            addPacing();
+        }
     }
 
-    // A line too wide for the screen (portrait) goes on in the next one,
-    // from the last space that fits.
-    struct Row
+    struct Span
     {
         std::string Text;
         u32 Color;
     };
-    std::vector<Row> rows;
-    const int textMax = maxWidth - 2 * kOverlayPadding;
-    for (int i = 0; i < count; i++)
-    {
-        const u32 color = i == 0 ? kOverlayText : kOverlayTextDim;
-        std::string text = lines[i];
-        while (maxWidth > 0 && Canvas::TextWidth(text.c_str()) > textMax)
+    const char* const gap = "  ";
+    const int gapW = Canvas::TextWidth(gap);
+    const int textMax = maxWidth > 0 ? maxWidth - 2 * kOverlayPadding : INT32_MAX;
+    const int maxRows = maxHeight < 0 ? INT32_MAX
+                                      : std::max(1, (maxHeight - 2 * kOverlayPaddingY) / Canvas::kLineHeight);
+    std::vector<std::vector<Span>> rows;
+    int width;
+    auto arrange = [&](bool together) {
+        rows.clear();
+        width = 0;
+        int rowW = 0;
+        for (size_t i = 0; i < lines.size(); i++)
         {
-            const size_t first = text.find_first_not_of(' ');
-            size_t cut = text.rfind(' ');
-            while (cut != std::string::npos && cut > first &&
-                   Canvas::TextWidth(text.substr(0, cut).c_str()) > textMax)
-                cut = text.rfind(' ', cut - 1);
-            const size_t next = cut == std::string::npos ? cut : text.find_first_not_of(' ', cut);
-            if (next == std::string::npos || cut <= first)
-                break;
-            rows.push_back({text.substr(0, cut), color});
-            text = "  " + text.substr(next);
+            const u32 color = i == 0 ? kOverlayText : kOverlayTextDim;
+            bool newRow = !together || i == 0;
+            for (const std::string& part : lines[i])
+            {
+                const int w = Canvas::TextWidth(part.c_str());
+                if (newRow || rowW + gapW + w > textMax)
+                {
+                    rows.emplace_back();
+                    rows.back().push_back({part, color});
+                    rowW = w;
+                }
+                else
+                {
+                    rows.back().push_back({gap + part, color});
+                    rowW += gapW + w;
+                }
+                newRow = false;
+                if ((int)rows.size() <= maxRows)
+                    width = std::max(width, rowW);
+            }
         }
-        rows.push_back({text, color});
-    }
+    };
+    arrange(false);
+    if ((int)rows.size() > maxRows)
+        arrange(true);
+    if ((int)rows.size() > maxRows)
+        rows.resize(maxRows);
 
     // Fit the box to the text, in steps of 32 pixels so that the texture is
     // not reallocated for every small change.
-    int width = 0;
-    for (const Row& row : rows)
-        width = std::max(width, Canvas::TextWidth(row.Text.c_str()));
     width = (width + 2 * kOverlayPadding + 31) & ~31;
     if (maxWidth > 0)
         width = std::min(width, maxWidth);
-    canvas.Resize(width, (int)rows.size() * Canvas::kLineHeight + 4);
+    canvas.Resize(width, (int)rows.size() * Canvas::kLineHeight + 2 * kOverlayPaddingY);
 
     canvas.Clear(kOverlayBackground);
     for (size_t i = 0; i < rows.size(); i++)
-        canvas.DrawText(kOverlayPadding, 2 + (int)i * Canvas::kLineHeight, rows[i].Text.c_str(), rows[i].Color);
+    {
+        int x = kOverlayPadding;
+        for (const Span& span : rows[i])
+            x += canvas.DrawText(x, kOverlayPaddingY + (int)i * Canvas::kLineHeight, span.Text.c_str(), span.Color);
+    }
 }
 
 }

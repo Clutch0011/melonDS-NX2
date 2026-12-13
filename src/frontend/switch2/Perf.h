@@ -60,8 +60,6 @@ struct FrameTiming
 class PerfMonitor
 {
 public:
-    static constexpr int kOverlayLines = 6; // power only once measured, the rate only in the vsync pacing
-
     void BeginSession(const std::string& name);
     void EndSession();
 
@@ -117,8 +115,11 @@ public:
     void Report(const AudioStats& audio);
 
     // Draws the latest statistics for the overlay, resizing the canvas to
-    // fit; lines wider than maxWidth are broken (0: no limit).
-    void DrawOverlay(Canvas& canvas, int maxWidth) const;
+    // fit: one line, or with details all of them. Lines wider than maxWidth
+    // are broken; where they are higher than maxHeight (negative: no limit)
+    // they are put together, and the last of what still does not fit is left
+    // out.
+    void DrawOverlay(Canvas& canvas, bool details, int maxWidth, int maxHeight) const;
 
 private:
     struct Accum
