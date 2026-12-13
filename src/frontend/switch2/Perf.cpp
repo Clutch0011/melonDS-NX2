@@ -642,7 +642,7 @@ void PerfMonitor::LogModeIfChanged()
     LastPerformanceMode = performance;
 }
 
-void PerfMonitor::DrawOverlay(Canvas& canvas) const
+void PerfMonitor::DrawOverlay(Canvas& canvas, int maxWidth) const
 {
     char lines[kOverlayLines][128];
     int count;
@@ -673,17 +673,48 @@ void PerfMonitor::DrawOverlay(Canvas& canvas) const
             snprintf(lines[count++], sizeof(lines[0]), "queue %.1f / %.0f ms  rate %+.2f%%", LevelMS, TargetMS, AdjustPercent);
     }
 
+    // A line too wide for the screen (portrait) goes on in the next one,
+    // from the last space that fits.
+    struct Row
+    {
+        std::string Text;
+        u32 Color;
+    };
+    std::vector<Row> rows;
+    const int textMax = maxWidth - 2 * kOverlayPadding;
+    for (int i = 0; i < count; i++)
+    {
+        const u32 color = i == 0 ? kOverlayText : kOverlayTextDim;
+        std::string text = lines[i];
+        while (maxWidth > 0 && Canvas::TextWidth(text.c_str()) > textMax)
+        {
+            const size_t first = text.find_first_not_of(' ');
+            size_t cut = text.rfind(' ');
+            while (cut != std::string::npos && cut > first &&
+                   Canvas::TextWidth(text.substr(0, cut).c_str()) > textMax)
+                cut = text.rfind(' ', cut - 1);
+            const size_t next = cut == std::string::npos ? cut : text.find_first_not_of(' ', cut);
+            if (next == std::string::npos || cut <= first)
+                break;
+            rows.push_back({text.substr(0, cut), color});
+            text = "  " + text.substr(next);
+        }
+        rows.push_back({text, color});
+    }
+
     // Fit the box to the text, in steps of 32 pixels so that the texture is
     // not reallocated for every small change.
     int width = 0;
-    for (int i = 0; i < count; i++)
-        width = std::max(width, Canvas::TextWidth(lines[i]));
+    for (const Row& row : rows)
+        width = std::max(width, Canvas::TextWidth(row.Text.c_str()));
     width = (width + 2 * kOverlayPadding + 31) & ~31;
-    canvas.Resize(width, count * Canvas::kLineHeight + 4);
+    if (maxWidth > 0)
+        width = std::min(width, maxWidth);
+    canvas.Resize(width, (int)rows.size() * Canvas::kLineHeight + 4);
 
     canvas.Clear(kOverlayBackground);
-    for (int i = 0; i < count; i++)
-        canvas.DrawText(kOverlayPadding, 2 + i * Canvas::kLineHeight, lines[i], i == 0 ? kOverlayText : kOverlayTextDim);
+    for (size_t i = 0; i < rows.size(); i++)
+        canvas.DrawText(kOverlayPadding, 2 + (int)i * Canvas::kLineHeight, rows[i].Text.c_str(), rows[i].Color);
 }
 
 }

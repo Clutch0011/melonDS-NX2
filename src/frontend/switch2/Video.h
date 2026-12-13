@@ -27,6 +27,7 @@
 #include "frontend/glad/glad.h"
 #include "FlipProbe.h"
 #include "ScreenLayout.h"
+#include "View.h"
 
 namespace melonDS { class NDS; }
 
@@ -51,9 +52,10 @@ const char* LatencyKeyName(int key);
 // How the DS screens are laid out (the Display settings).
 struct DisplaySettings
 {
+    int Turn = 0;           // View::Turn, for the Switch held turned: all below is as the player sees it
     ScreenLayoutType Layout = screenLayout_Natural;
     ScreenSizing Sizing = screenSizing_Even; // screenSizing_Auto follows the game
-    ScreenRotation Rotation = screenRot_0Deg;
+    ScreenRotation Rotation = screenRot_0Deg; // the DS's pictures only
     int Gap = 0;            // pixels of the surface at 720p
     bool Swap = false;
     float AspectTop = 1.f;  // width relative to 4:3
@@ -63,7 +65,7 @@ struct DisplaySettings
 
     bool operator==(const DisplaySettings& o) const
     {
-        return Layout == o.Layout && Sizing == o.Sizing && Rotation == o.Rotation && Gap == o.Gap &&
+        return Turn == o.Turn && Layout == o.Layout && Sizing == o.Sizing && Rotation == o.Rotation && Gap == o.Gap &&
                Swap == o.Swap && AspectTop == o.AspectTop && AspectBottom == o.AspectBottom &&
                Integer == o.Integer && Linear == o.Linear;
     }
@@ -101,16 +103,17 @@ public:
 
     // Draws both DS screens of the console, then the overlay (when not
     // null) in the top-left corner, then drawUi with the UI renderer (when
-    // set: messages, later the in-game menu), and presents the frame. The
-    // overlay is uploaded again only when overlayChanged is set.
+    // set: messages), both turned with the screens, and presents the frame.
+    // The overlay is uploaded again only when overlayChanged is set.
     void PresentEmulator(melonDS::NDS& nds, const Canvas* overlay, bool overlayChanged,
                          UiRender* ui = nullptr, const std::function<void(UiRender&)>& drawUi = nullptr);
 
     // Draws the console's screens as they are (the game waits) and drawUi
     // over them, and presents the frame: the in-game menu. Not measured as
     // a frame of the game (no latency record); call WaitPrevious before it
-    // as for a game frame.
-    void PresentPaused(melonDS::NDS& nds, UiRender& ui, const std::function<void(UiRender&)>& draw);
+    // as for a game frame. turned: the UI turns with the screens
+    // (DisplaySettings::Turn), otherwise it is drawn in landscape.
+    void PresentPaused(melonDS::NDS& nds, UiRender& ui, bool turned, const std::function<void(UiRender&)>& draw);
 
     // Draws a frontend screen (the ROM browser), scaled to fit, and presents it.
     void PresentCanvas(const Canvas& canvas);
@@ -170,6 +173,10 @@ public:
     // and FrameQueue::Count more with the frame delay (LatencyKeyName).
     int LatencyKey() const { return (int)Queue + (Delay ? (int)FrameQueue::Count : 0); }
 
+    // The widest overlay (PresentEmulator) that fits the screen as it is
+    // turned, in pixels of the canvas; 0 before the first frame.
+    int OverlayMaxWidth() const;
+
     int Width() const { return SurfaceWidth; }
     int Height() const { return SurfaceHeight; }
 
@@ -195,8 +202,9 @@ private:
     bool ReadLayer(u64& freeSlots);
 
     void UploadCanvas(GLuint texture, int& texWidth, int& texHeight, const Canvas& canvas);
-    // Draws a texture over a rectangle in normalized device coordinates.
-    void DrawCanvasTexture(GLuint texture, float left, float bottom, float right, float top);
+    // Draws a texture over a rectangle in normalized device coordinates of
+    // the view.
+    void DrawCanvasTexture(GLuint texture, float left, float bottom, float right, float top, const View& view);
 
     EGLDisplay Display = EGL_NO_DISPLAY;
     EGLContext Context = EGL_NO_CONTEXT;
@@ -205,14 +213,14 @@ private:
 
     // DS screens: a 2-layer array texture (0 = top, 1 = bottom), as in Qt.
     GLuint ScreenProgram = 0;
-    GLint ScreenSizeLoc = -1, TransformLoc = -1;
+    GLint ScreenSizeLoc = -1, TransformLoc = -1, ScreenTurnLoc = -1;
     GLuint ScreenVertexBuffer = 0, ScreenVertexArray = 0;
     GLuint ScreenTexture = 0;
 
     // Frontend screens.
     GLuint CanvasProgram = 0;
     GLuint CanvasVertexArray = 0;
-    GLint CanvasRectLoc = -1;
+    GLint CanvasRectLoc = -1, CanvasTurnLoc = -1;
     GLuint CanvasTexture = 0;
     int CanvasTexWidth = 0, CanvasTexHeight = 0;
     GLuint OverlayTexture = 0;
@@ -264,13 +272,14 @@ private:
 
     ScreenLayout Layout;
     DisplaySettings Screens;
+    View ScreenView; // the surface with Screens.Turn, from UpdateLayout
     bool LayoutDirty = true;
     // Auto sizing: which screen the game shows its main picture on, from the
     // last three frames' POWCNT1 (as the Qt frontend guesses it).
     int MainScreenHistory[3] = {};
     ScreenSizing AutoSizing = screenSizing_Even;
     int NumScreens = 0;
-    float ScreenMatrix[kMaxScreenTransforms][6];
+    float ScreenMatrix[kMaxScreenTransforms][6]; // to pixels of ScreenView
     int ScreenKind[kMaxScreenTransforms];
 };
 

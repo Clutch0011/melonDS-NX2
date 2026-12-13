@@ -24,6 +24,7 @@
 #include <switch/types.h>
 
 #include "frontend/glad/glad.h"
+#include "View.h"
 
 namespace Switch2
 {
@@ -37,7 +38,8 @@ struct UiTexture
 // Draws the frontend screens with OpenGL, batched: rounded rectangles (a
 // distance field, so the edges stay smooth), outlines, images and text
 // glyphs. Coordinates are logical pixels of a 1280x720 screen, scaled to
-// the surface (1x on the handheld screen, 1.5x at 1080p).
+// the surface (1x at 720p, 1.5x at 1080p); of a 720x1280 one when drawn for
+// the Switch held in portrait (Begin's turn).
 class UiRender
 {
 public:
@@ -47,10 +49,15 @@ public:
     bool Init();
     void Shutdown();
 
-    // A frame on a surface of this size, in pixels. Draw calls in between
-    // are batched; End draws what is left.
-    void Begin(int surfaceWidth, int surfaceHeight);
+    // A frame on a surface of this size, in pixels, turned as View::Turn.
+    // Draw calls in between are batched; End draws what is left.
+    void Begin(int surfaceWidth, int surfaceHeight, int turn = 0);
     void End();
+
+    // The size of the screen drawn on now, in logical pixels: kWidth x
+    // kHeight, or the other way round in portrait.
+    float Width() const { return Screen.Tall() ? kHeight : kWidth; }
+    float Height() const { return Screen.Tall() ? kWidth : kHeight; }
 
     // Surface pixels per logical pixel.
     float Scale() const { return PixelScale; }
@@ -81,7 +88,7 @@ public:
 private:
     struct Vertex
     {
-        float X, Y;          // surface pixels
+        float X, Y;          // pixels of the view
         float U, V;
         u32 Color;           // R, G, B, A bytes
         float LocalX, LocalY; // from the rectangle's centre, pixels
@@ -97,14 +104,14 @@ private:
     void ApplyClip();
 
     GLuint Program = 0;
-    GLint ScreenLoc = -1;
+    GLint ScreenLoc = -1, TurnLoc = -1;
     GLuint VertexArray = 0, VertexBuffer = 0;
     GLuint WhiteTexture = 0;
     static constexpr int kLogoSize = 96;
     UiTexture LogoTexture;
     GLuint BoundTexture = 0;
 
-    int SurfaceWidth = 0, SurfaceHeight = 0;
+    View Screen;
     float PixelScale = 1.f;
 
     std::vector<Vertex> Batch;

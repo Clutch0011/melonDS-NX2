@@ -41,9 +41,11 @@ class UiFont;
 // Settings, Close game) and, on the right, the page of the selected entry:
 // the eight save state slots with their pictures, the cheat codes, a few
 // display settings (seen at once on the game behind), the GBA slot, or a
-// line about the entry. Controller
-// and touch. It does nothing to the console itself: Update returns what to
-// do, and the caller reports back (SetSlot, SetMessage...).
+// line about the entry. With the Switch held in portrait (Settings > Display
+// > Switch position) the list is at the bottom, over the game, and a page
+// takes the list's place while it is open. Controller and touch. It does
+// nothing to the console itself: Update returns what to do, and the caller
+// reports back (SetSlot, SetMessage...).
 class GameMenu
 {
 public:
@@ -101,6 +103,9 @@ public:
     void SetSlot(int slot, const SaveStates::SlotInfo& info);
     void SetUndo(bool available) { CanUndo = available; }
     void SetLid(bool closed) { LidClosed = closed; }
+    // The way the Switch is held (View::Turn): portrait has a shape of its
+    // own. A touch that began before the turn does nothing more.
+    void SetTurn(int turn);
     // A line in the footer for a few seconds ("Saved in slot 3").
     void SetMessage(const std::string& text, bool warn = false);
     // While set, the menu shows only this ("Saving in slot 3...") and takes
@@ -113,7 +118,7 @@ public:
     int SolarLevel() const { return Gba.Solar; }
 
     // One frame of input: buttons pressed and held, the touch in logical
-    // pixels (UiRender).
+    // pixels (UiRender), all as the player sees them (View, TurnDirections).
     Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
     // The slot of the last SaveSlot, LoadSlot or DeleteSlot.
     int Slot() const { return ActionSlot; }
@@ -162,6 +167,38 @@ private:
     // The slot index used for "Undo load" in the slot grid.
     static constexpr int kUndoCell = SaveStates::kSlots;
 
+    struct Box
+    {
+        float X = 0, Y = 0, W = 0, H = 0;
+        bool Has(float x, float y) const { return x >= X && x < X + W && y >= Y && y < Y + H; }
+    };
+
+    // Where everything is, in logical pixels of the screen as it is held
+    // now: for drawing and for touch.
+    struct Shape
+    {
+        bool Tall = false; // portrait
+        float W = 0, H = 0;
+        Box Panel;         // the entries, below the game's icon and title
+        float EntryTop = 0;
+        Box Card;          // the page
+        Box Footer;
+        float HintY = 0, MessageY = 0;
+        // The slot grid, and its Undo load: a row of its own below the
+        // grid, or (portrait) the cell after the last slot.
+        int Columns = 0;
+        float GridX = 0, GridY = 0, CellW = 0, CellStepX = 0;
+        Box Undo;
+        float CheatTop = 0, CheatBottom = 0;
+    };
+    Shape Layout(Entry page) const;
+    Shape Layout() const { return Layout(Selected); }
+    bool Portrait() const { return Turn & 1; }
+    // Whether the list is on screen, and the selected entry's page: both in
+    // landscape, one of them in portrait.
+    bool ListShown() const { return !Portrait() || FocusOn == Focus::Entries; }
+    bool PageShown() const { return !Portrait() || FocusOn == Focus::Page; }
+
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
@@ -189,6 +226,8 @@ private:
     Action ToggleCheat(int row);
     int CheatCount() const;
     bool ChangeDisplay(int row, int direction, bool wrap);
+    // Switch position, while Auto-rotate is on.
+    bool DisplayLocked(int row) const;
     int DisplayValue(SettingId id) const;
     bool CheatsOn() const;
     bool PageFocusable(Entry entry) const;
@@ -211,6 +250,7 @@ private:
     void DrawValueRow(UiRender& ui, float x, float y, float w, const char* name, const std::string& value,
                       bool selected, bool chevrons, u32 valueInk);
     void DrawNote(UiRender& ui, const char* title, const std::string& text);
+    void DrawCard(UiRender& ui, const Shape& s, const char* title);
     void DrawFooter(UiRender& ui);
     void DrawDialog(UiRender& ui);
     void DrawBusy(UiRender& ui);
@@ -223,6 +263,7 @@ private:
     SlotView Slots[SaveStates::kSlots];
     bool CanUndo = false;
     bool LidClosed = false;
+    int Turn = 0;
 
     Entry Selected = Entry::Continue;
     Focus FocusOn = Focus::Entries;
@@ -245,6 +286,7 @@ private:
     int RepeatFrames = 0;
     u64 PendingDown = 0;
     bool TouchWasDown = false;
+    bool TouchStale = false; // the touch began before a turn: ignored until it ends
     bool Dragging = false;
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
     std::vector<Hint> Hints;

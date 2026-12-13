@@ -116,8 +116,9 @@ public:
     bool ReportDue() const;
     void Report(const AudioStats& audio);
 
-    // Draws the latest statistics for the overlay, resizing the canvas to fit.
-    void DrawOverlay(Canvas& canvas) const;
+    // Draws the latest statistics for the overlay, resizing the canvas to
+    // fit; lines wider than maxWidth are broken (0: no limit).
+    void DrawOverlay(Canvas& canvas, int maxWidth) const;
 
 private:
     struct Accum

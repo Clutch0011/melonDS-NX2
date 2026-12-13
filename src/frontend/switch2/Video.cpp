@@ -50,8 +50,9 @@ constexpr u64 kSwapchainSlots = 0xFF;
 // Same drawing as the Qt frontend (src/frontend/qt_sdl/main_shaders.h):
 // vertices are in DS screen pixels and uTransform comes from ScreenLayout.
 const char* kScreenVS = R"(#version 330 core
-uniform vec2 uScreenSize;
+uniform vec2 uScreenSize; // of the view
 uniform mat2x3 uTransform;
+uniform mat2 uTurn; // View::Matrix
 
 layout(location = 0) in vec2 vPosition;
 layout(location = 1) in vec3 vTexcoord;
@@ -62,7 +63,7 @@ void main()
 {
     vec2 pos = vec3(vPosition, 1.0) * uTransform;
     pos = ((pos * 2.0) / uScreenSize) - 1.0;
-    gl_Position = vec4(pos.x, -pos.y, 0.0, 1.0);
+    gl_Position = vec4(uTurn * vec2(pos.x, -pos.y), 0.0, 1.0);
     fTexcoord = vTexcoord;
 }
 )";
@@ -83,13 +84,14 @@ void main()
 // 4-vertex strip without vertex buffers.
 const char* kCanvasVS = R"(#version 330 core
 uniform vec4 uRect; // left, bottom, right, top
+uniform mat2 uTurn; // View::Matrix
 
 out vec2 fTexcoord;
 
 void main()
 {
     vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
-    gl_Position = vec4(mix(uRect.xy, uRect.zw, corner), 0.0, 1.0);
+    gl_Position = vec4(uTurn * mix(uRect.xy, uRect.zw, corner), 0.0, 1.0);
     fTexcoord = vec2(corner.x, 1.0 - corner.y);
 }
 )";
@@ -112,6 +114,11 @@ void main()
 // (1x at 720p, 2x at 1080p) and kept this far from the corner.
 constexpr int kOverlayScaleStep = 540;
 constexpr int kOverlayMargin = 8;
+
+int OverlayScale(int surfaceHeight)
+{
+    return std::max(1, surfaceHeight / kOverlayScaleStep);
+}
 
 // Position (x, y) and texture coordinate (s, t, layer) of the two quads:
 // the top screen in layer 0, the bottom screen in layer 1.
@@ -504,10 +511,12 @@ bool Video::CreateResources()
     glUniform1i(glGetUniformLocation(ScreenProgram, "ScreenTex"), 0);
     ScreenSizeLoc = glGetUniformLocation(ScreenProgram, "uScreenSize");
     TransformLoc = glGetUniformLocation(ScreenProgram, "uTransform");
+    ScreenTurnLoc = glGetUniformLocation(ScreenProgram, "uTurn");
 
     glUseProgram(CanvasProgram);
     glUniform1i(glGetUniformLocation(CanvasProgram, "CanvasTex"), 0);
     CanvasRectLoc = glGetUniformLocation(CanvasProgram, "uRect");
+    CanvasTurnLoc = glGetUniformLocation(CanvasProgram, "uTurn");
 
     glGenBuffers(1, &ScreenVertexBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, ScreenVertexBuffer);
@@ -639,23 +648,37 @@ void Video::BeginFrame()
 
 void Video::UpdateLayout()
 {
+    ScreenView = {Screens.Turn, SurfaceWidth, SurfaceHeight};
     // The gap is set for the 720p screen: scaled with the surface.
     const int gap = Screens.Gap * SurfaceHeight / 720;
     const ScreenSizing sizing = Screens.Sizing == screenSizing_Auto ? AutoSizing : Screens.Sizing;
-    Layout.Setup(SurfaceWidth, SurfaceHeight,
-                 Screens.Layout, Screens.Rotation, sizing,
+    // Hybrid is for pictures that are wide on a wide view (or tall on a tall
+    // one). Otherwise even its large screen is smaller than both screens
+    // stacked: 720x540 in portrait at 1080p, against 1080x810 each.
+    ScreenLayoutType layout = Screens.Layout;
+    if (layout == screenLayout_Hybrid && ScreenView.Tall() != (Screens.Rotation % 2 == 1))
+        layout = screenLayout_Natural;
+    Layout.Setup(ScreenView.Width(), ScreenView.Height(),
+                 layout, Screens.Rotation, sizing,
                  gap, Screens.Integer, Screens.Swap,
                  Screens.AspectTop, Screens.AspectBottom);
     NumScreens = Layout.GetScreenTransforms(ScreenMatrix[0], ScreenKind);
     LayoutDirty = false;
 }
 
+int Video::OverlayMaxWidth() const
+{
+    const View view = {Screens.Turn, SurfaceWidth, SurfaceHeight};
+    return std::max(0, view.Width() - 2 * kOverlayMargin) / OverlayScale(SurfaceHeight);
+}
+
 void Video::SetDisplay(const DisplaySettings& display)
 {
     if (display == Screens)
         return;
-    if (display.Layout != Screens.Layout)
-        Log(LogLevel::Info, "Screen layout: %s\n", LayoutName(display.Layout));
+    if (display.Layout != Screens.Layout || display.Turn != Screens.Turn || display.Rotation != Screens.Rotation)
+        Log(LogLevel::Info, "Screen layout: %s, view turned %d, pictures turned %d\n", LayoutName(display.Layout),
+            display.Turn * 90, (int)display.Rotation * 90);
     Screens = display;
     LayoutDirty = true;
 }
@@ -836,6 +859,7 @@ bool Video::MapTouch(int& x, int& y)
 {
     if (LayoutDirty)
         return false;
+    ScreenView.FromSurface(x, y);
     return Layout.GetTouchCoords(x, y, false);
 }
 
@@ -851,11 +875,12 @@ void Video::UploadCanvas(GLuint texture, int& texWidth, int& texHeight, const Ca
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, texWidth, texHeight, GL_BGRA, GL_UNSIGNED_BYTE, canvas.Pixels());
 }
 
-void Video::DrawCanvasTexture(GLuint texture, float left, float bottom, float right, float top)
+void Video::DrawCanvasTexture(GLuint texture, float left, float bottom, float right, float top, const View& view)
 {
     glBindTexture(GL_TEXTURE_2D, texture);
     glUseProgram(CanvasProgram);
     glUniform4f(CanvasRectLoc, left, bottom, right, top);
+    glUniformMatrix2fv(CanvasTurnLoc, 1, GL_FALSE, view.Matrix());
     glBindVertexArray(CanvasVertexArray);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -891,21 +916,22 @@ void Video::PresentEmulator(NDS& nds, const Canvas* overlay, bool overlayChanged
         if (overlayChanged || OverlayTexWidth != overlay->Width() || OverlayTexHeight != overlay->Height())
             UploadCanvas(OverlayTexture, OverlayTexWidth, OverlayTexHeight, *overlay);
 
-        const int scale = std::max(1, SurfaceHeight / kOverlayScaleStep);
-        const float left = -1.f + 2.f * kOverlayMargin / SurfaceWidth;
-        const float top = 1.f - 2.f * kOverlayMargin / SurfaceHeight;
-        const float right = left + 2.f * OverlayTexWidth * scale / SurfaceWidth;
-        const float bottom = top - 2.f * OverlayTexHeight * scale / SurfaceHeight;
+        const int scale = OverlayScale(SurfaceHeight);
+        const int viewWidth = ScreenView.Width(), viewHeight = ScreenView.Height();
+        const float left = -1.f + 2.f * kOverlayMargin / viewWidth;
+        const float top = 1.f - 2.f * kOverlayMargin / viewHeight;
+        const float right = left + 2.f * OverlayTexWidth * scale / viewWidth;
+        const float bottom = top - 2.f * OverlayTexHeight * scale / viewHeight;
 
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        DrawCanvasTexture(OverlayTexture, left, bottom, right, top);
+        DrawCanvasTexture(OverlayTexture, left, bottom, right, top, ScreenView);
         glDisable(GL_BLEND);
     }
 
     if (ui && drawUi)
     {
-        ui->Begin(SurfaceWidth, SurfaceHeight);
+        ui->Begin(SurfaceWidth, SurfaceHeight, Screens.Turn);
         drawUi(*ui);
         ui->End();
     }
@@ -966,7 +992,8 @@ void Video::PresentEmulator(NDS& nds, const Canvas* overlay, bool overlayChanged
 void Video::DrawScreens(NDS& nds)
 {
     glUseProgram(ScreenProgram);
-    glUniform2f(ScreenSizeLoc, (float)SurfaceWidth, (float)SurfaceHeight);
+    glUniform2f(ScreenSizeLoc, (float)ScreenView.Width(), (float)ScreenView.Height());
+    glUniformMatrix2fv(ScreenTurnLoc, 1, GL_FALSE, ScreenView.Matrix());
 
     void* top = nullptr;
     void* bottom = nullptr;
@@ -1047,11 +1074,11 @@ bool Video::ReadTopScreen(NDS& nds, u8* out)
     return true;
 }
 
-void Video::PresentPaused(NDS& nds, UiRender& ui, const std::function<void(UiRender&)>& draw)
+void Video::PresentPaused(NDS& nds, UiRender& ui, bool turned, const std::function<void(UiRender&)>& draw)
 {
     BeginFrame();
     DrawScreens(nds);
-    ui.Begin(SurfaceWidth, SurfaceHeight);
+    ui.Begin(SurfaceWidth, SurfaceHeight, turned ? Screens.Turn : 0);
     draw(ui);
     ui.End();
     // A fence as for a game frame, so that WaitPrevious keeps the display's
@@ -1081,7 +1108,7 @@ void Video::PresentCanvas(const Canvas& canvas)
     int scale = std::max(1, std::min(SurfaceWidth / CanvasTexWidth, SurfaceHeight / CanvasTexHeight));
     float w = (float)(CanvasTexWidth * scale) / SurfaceWidth;
     float h = (float)(CanvasTexHeight * scale) / SurfaceHeight;
-    DrawCanvasTexture(CanvasTexture, -w, -h, w, h);
+    DrawCanvasTexture(CanvasTexture, -w, -h, w, h, View());
 
     eglSwapBuffers(Display, Surface);
 }

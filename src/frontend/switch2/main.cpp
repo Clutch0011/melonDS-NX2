@@ -57,11 +57,13 @@
 #include "SaveStates.h"
 #include "SettingsUi.h"
 #include "Theme.h"
+#include "Tilt.h"
 #include "UiFont.h"
 #include "UiRender.h"
 #include "UiSound.h"
 #include "Util.h"
 #include "Video.h"
+#include "View.h"
 
 using namespace Switch2;
 
@@ -103,15 +105,18 @@ const char* PacingName(Pacing pacing)
     }
 }
 
-// The settings as the parts of the frontend take them.
-DisplaySettings DisplayFrom(const SettingValues& v)
+// The settings as the parts of the frontend take them. autoTurn: for
+// Auto-rotate (Tilt::Turn).
+DisplaySettings DisplayFrom(const SettingValues& v, int autoTurn)
 {
     auto get = [&](SettingId id) { return v[(size_t)id]; };
     constexpr float kWide = (16.f / 9.f) / (4.f / 3.f);
     DisplaySettings d;
-    d.Layout = (ScreenLayoutType)get(SettingId::ScreenLayout);
+    static const ScreenLayoutType kLayouts[] = {screenLayout_Natural, screenLayout_Horizontal, screenLayout_Hybrid};
+    d.Turn = get(SettingId::AutoRotate) ? autoTurn : QuarterTurns(get(SettingId::SwitchPosition));
+    d.Layout = kLayouts[std::clamp(get(SettingId::ScreenLayout), 0, 2)];
     d.Sizing = (ScreenSizing)get(SettingId::ScreenSizing);
-    d.Rotation = (ScreenRotation)get(SettingId::ScreenRotation);
+    d.Rotation = (ScreenRotation)QuarterTurns(get(SettingId::GameRotation));
     d.Gap = ScreenGapPixels(get(SettingId::ScreenGap));
     d.Swap = get(SettingId::ScreenSwap) != 0;
     d.AspectTop = get(SettingId::AspectTop) == kAspect16x9 ? kWide : 1.f;
@@ -179,16 +184,18 @@ void EnsureWifiMac(Config& config)
 }
 
 // With the screens turned and Turn buttons too on, the D-pad and A, B, X, Y
-// turn with them, as in the Switch 1 port: kSource[rotation][key] is the key
-// whose button now presses it. keys is active-low, in melonDS's order (bit 0 = A, 1 = B,
-// 4 = Right, 5 = Left, 6 = Up, 7 = Down, 10 = X, 11 = Y).
+// turn with them: kSource[rotation][key] is the key whose button now presses
+// it, for pictures turned that many quarter turns clockwise on the Switch's
+// screen (at 270 degrees the DS's up is the Switch's left, so Left presses
+// Up). keys is active-low, in melonDS's order (bit 0 = A, 1 = B, 4 = Right,
+// 5 = Left, 6 = Up, 7 = Down, 10 = X, 11 = Y).
 u32 RotateDSKeys(u32 keys, int rotation)
 {
     static const int kSource[4][12] = {
         {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
-        {10, 0, 2, 3, 6, 7, 5, 4, 8, 9, 11, 1},
-        {11, 10, 2, 3, 5, 4, 7, 6, 8, 9, 1, 0},
         {1, 11, 2, 3, 7, 6, 4, 5, 8, 9, 0, 10},
+        {11, 10, 2, 3, 5, 4, 7, 6, 8, 9, 1, 0},
+        {10, 0, 2, 3, 6, 7, 5, 4, 8, 9, 11, 1},
     };
     if (rotation <= 0 || rotation > 3)
         return keys;
@@ -491,7 +498,9 @@ int main(int argc, char* argv[])
 
     bool inGame = false;
     std::string currentGame; // its Config::GameKey; empty for the firmware
-    int buttonRotation = 0;  // how far the D-pad and buttons turn: the screens' rotation with Turn buttons too, else 0
+    Tilt tilt;               // for Auto-rotate
+    bool rotateButtons = false; // Turn buttons too: the D-pad and buttons turn as far as the DS's pictures
+    int menuTurn = 0;        // the same for the D-pad in the in-game menu, as the menu itself (View::Turn)
     Controls controls;
     bool fastForward = false;     // this frame
     int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
@@ -564,7 +573,7 @@ int main(int argc, char* argv[])
         }
         else
             w = font.Measure(text.c_str(), 20, FontWeight::Medium) + 48;
-        const float x = UiRender::kWidth - 24 - w, y = 24;
+        const float x = r.Width() - 24 - w, y = 24;
         r.Rect(x, y, w, 52, fade(c.Panel & 0xF0FFFFFF), 26);
         font.Draw(r, x + 24, y + 13, text.c_str(), 20, fade(c.Ink), FontWeight::Medium);
     };
@@ -669,8 +678,9 @@ int main(int argc, char* argv[])
             font.SetLanguage(language);
             LogPrint("lang: %s\n", LanguageName(language));
         }
-        video.SetDisplay(DisplayFrom(v));
-        buttonRotation = get(SettingId::RotateButtons) ? get(SettingId::ScreenRotation) : 0;
+        tilt.SetActive(get(SettingId::AutoRotate) != 0);
+        video.SetDisplay(DisplayFrom(v, tilt.Turn()));
+        rotateButtons = get(SettingId::RotateButtons) != 0;
         controls.SetBindings(config.GetBinds(), get(SettingId::FastForwardMode) == kFastForwardToggle);
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
@@ -680,7 +690,7 @@ int main(int argc, char* argv[])
         rumbleAmplitude = kRumbleAmplitude[std::clamp(get(SettingId::Rumble), 0, 2)];
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
-        perf.DrawOverlay(overlay);
+        perf.DrawOverlay(overlay, video.OverlayMaxWidth());
         overlayChanged = true;
     };
     applySettings();
@@ -704,7 +714,7 @@ int main(int argc, char* argv[])
         perf.SetJIT(emu.JITEnabled());
         perf.SetRenderer(emu.RendererLabel(), emu.Renderer() != RendererKind::Software);
         perf.BeginSession(name);
-        perf.DrawOverlay(overlay);
+        perf.DrawOverlay(overlay, video.OverlayMaxWidth());
         overlayChanged = true;
         lastFrameEnd = TimeUS();
         lastSwapUS = 0;
@@ -1037,6 +1047,17 @@ int main(int argc, char* argv[])
         const u64 down = input.Down();
         const u64 held = input.Held();
 
+        // Auto-rotate.
+        tilt.Update();
+        if (tilt.Active() && inGame && tilt.Turn() != video.GetDisplay().Turn)
+        {
+            DisplaySettings display = video.GetDisplay(); // with the Swap screens hotkey's change
+            display.Turn = tilt.Turn();
+            video.SetDisplay(display);
+            perf.DrawOverlay(overlay, video.OverlayMaxWidth());
+            overlayChanged = true;
+        }
+
         if (!inGame)
         {
             // Touch in the UI's logical pixels.
@@ -1118,9 +1139,13 @@ int main(int argc, char* argv[])
         {
             int touchX = 0, touchY = 0;
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+            menu.SetTurn(video.GetDisplay().Turn);
             auto present = [&]()
             {
-                video.PresentPaused(*emu.GetNDS(), ui, [&](UiRender& r)
+                menu.SetTurn(video.GetDisplay().Turn); // a setting may have turned it
+                // The settings and the GBA ROM list are laid out for
+                // landscape only.
+                video.PresentPaused(*emu.GetNDS(), ui, !inSettings && !inGbaPicker, [&](UiRender& r)
                 {
                     if (inSettings)
                         settings.Render(r);
@@ -1226,7 +1251,17 @@ int main(int argc, char* argv[])
             if (menuButtons && menuFrames > 6 && (held & menuButtons) == menuButtons && (down & menuButtons))
                 action = GameMenu::Action::Continue;
             else
-                action = menu.Update(down, held, touching, (float)touchX, (float)touchY);
+            {
+                // The menu turns with the Switch, and so do touch and, with
+                // Turn buttons too, the directions: not while one is held,
+                // which may be the one that just changed the position.
+                const int turn = video.GetDisplay().Turn;
+                View{turn, (int)UiRender::kWidth, (int)UiRender::kHeight}.FromSurface(touchX, touchY);
+                if (!(held & kPadDirections))
+                    menuTurn = rotateButtons ? turn : 0;
+                action = menu.Update(TurnDirections(down, menuTurn), TurnDirections(held, menuTurn), touching,
+                                     (float)touchX, (float)touchY);
+            }
 
             switch (action)
             {
@@ -1400,6 +1435,8 @@ int main(int argc, char* argv[])
         else if (fastForward)
             measureFastForward(); // where it started in the loop: whole turns only
 
+        const DisplaySettings& shown = video.GetDisplay();
+        const int buttonRotation = rotateButtons ? (shown.Turn + (int)shown.Rotation) % 4 : 0;
         u32 keys = RotateDSKeys(ctl.DSKeys, buttonRotation);
 
         int touchX = 0, touchY = 0;
@@ -1494,7 +1531,7 @@ int main(int argc, char* argv[])
             report();
             power.Report(cpuMHz);
             perf.SetPower(power.OverlayText());
-            perf.DrawOverlay(overlay);
+            perf.DrawOverlay(overlay, video.OverlayMaxWidth());
             overlayChanged = true;
         }
     }
@@ -1510,6 +1547,8 @@ int main(int argc, char* argv[])
     trace.Step("stop the game");
     stopGame();
     rumble.Stop();
+    trace.Step("motion sensors");
+    tilt.Shutdown();
     trace.Step("stop the probes");
     micProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process

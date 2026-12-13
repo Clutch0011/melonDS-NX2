@@ -176,6 +176,10 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
         if (Value(SettingId::Console) == kConsoleDSi)
             return T("The DSi has no GBA slot: set Console to DS first.");
         break;
+    case SettingId::SwitchPosition:
+        if (Value(SettingId::AutoRotate))
+            return T("Turn Auto-rotate off first.");
+        break;
     case SettingId::RenderScale:
         if (Value(SettingId::Renderer) == kRendererSoftware)
             return T("The software renderer draws at the DS's own resolution: choose OpenGL first.");
@@ -1030,6 +1034,8 @@ void SettingsScreen::DrawRows(UiRender& ui)
             raw = Value(r.Id);
             value = LabelOf(d, raw, GameKeyName);
             disabled = !DisabledReason(r.Id).empty();
+            if (r.Id == SettingId::SwitchPosition && Value(SettingId::AutoRotate))
+                value = T("Auto");
             own = Overridden(r.Id);
             type = d.Type;
         }

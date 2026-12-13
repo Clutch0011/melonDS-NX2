@@ -34,6 +34,7 @@ namespace
 
 const char* kVertexShader = R"(#version 330 core
 uniform vec2 uScreen;
+uniform mat2 uTurn; // View::Matrix
 
 layout(location = 0) in vec2 aPosition;
 layout(location = 1) in vec2 aTexcoord;
@@ -51,7 +52,7 @@ flat out vec3 vParams;
 void main()
 {
     vec2 ndc = aPosition / uScreen * 2.0 - 1.0;
-    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+    gl_Position = vec4(uTurn * vec2(ndc.x, -ndc.y), 0.0, 1.0);
     vTexcoord = aTexcoord;
     vColor = aColor;
     vLocal = aLocal;
@@ -150,6 +151,7 @@ bool UiRender::Init()
     glUseProgram(Program);
     glUniform1i(glGetUniformLocation(Program, "uTexture"), 0);
     ScreenLoc = glGetUniformLocation(Program, "uScreen");
+    TurnLoc = glGetUniformLocation(Program, "uTurn");
 
     glGenVertexArrays(1, &VertexArray);
     glBindVertexArray(VertexArray);
@@ -189,10 +191,9 @@ void UiRender::Shutdown()
     VertexBuffer = VertexArray = WhiteTexture = Program = 0;
 }
 
-void UiRender::Begin(int surfaceWidth, int surfaceHeight)
+void UiRender::Begin(int surfaceWidth, int surfaceHeight, int turn)
 {
-    SurfaceWidth = surfaceWidth;
-    SurfaceHeight = surfaceHeight;
+    Screen = {turn, surfaceWidth, surfaceHeight};
     PixelScale = std::min(surfaceWidth / kWidth, surfaceHeight / kHeight);
 
     glViewport(0, 0, surfaceWidth, surfaceHeight);
@@ -204,7 +205,8 @@ void UiRender::Begin(int surfaceWidth, int surfaceHeight)
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
     glUseProgram(Program);
-    glUniform2f(ScreenLoc, (float)surfaceWidth, (float)surfaceHeight);
+    glUniform2f(ScreenLoc, (float)Screen.Width(), (float)Screen.Height());
+    glUniformMatrix2fv(TurnLoc, 1, GL_FALSE, Screen.Matrix());
     glBindVertexArray(VertexArray);
     glBindBuffer(GL_ARRAY_BUFFER, VertexBuffer);
     glActiveTexture(GL_TEXTURE0);
@@ -341,10 +343,11 @@ void UiRender::ApplyClip()
         glDisable(GL_SCISSOR_TEST);
         return;
     }
-    const ClipRect& c = Clips.back();
+    ClipRect c = Clips.back();
+    Screen.RectToSurface(c.X, c.Y, c.W, c.H);
     glEnable(GL_SCISSOR_TEST);
     // GL counts rows from the bottom.
-    glScissor(c.X, SurfaceHeight - (c.Y + c.H), c.W, c.H);
+    glScissor(c.X, Screen.SurfaceHeight - (c.Y + c.H), c.W, c.H);
 }
 
 UiTexture UiRender::CreateTexture(int width, int height, const u8* rgba, bool nearest)
