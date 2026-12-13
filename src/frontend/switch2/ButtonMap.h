@@ -38,21 +38,23 @@ namespace ButtonMap
 enum class Grip
 {
     Out,      // a game without it in the GBA slot: they do nothing as such
-    In,       // a game with it: they have its colors and no DS key, as in the game (Controls)
+    In,       // a game with it: they are the grip's and no DS keys, as in the game (Controls)
     AllGames, // not told, but a button that is only the grip's does not say "None"
 };
 
 // In the settings' help panel, in this box. selected: its buttons are lit
-// (Bind::Count for none); with one of the Guitar Grip's for all games, small
-// discs in its colors are on its buttons, beside what those do.
+// (Bind::Count for none). Small discs in the Guitar Grip's colors are on its
+// buttons for a game that has it, and for all games while one of them is
+// selected.
 void DrawSmall(UiRender& ui, UiFont& font, const BindValues& binds, Grip grip, Bind selected, float x, float y,
                float w, float h);
 
 // On the whole width of the screen, from y to bottom, with room for longer
 // names and for buttons that do more than one thing. values: how Fast-forward
-// works is told next to its button.
-void DrawLarge(UiRender& ui, UiFont& font, const BindValues& binds, Grip grip, const SettingValues& values, float y,
-               float bottom);
+// works is told next to its button. lit: the buttons held, lit with what they
+// do, and a hotkey of several buttons while all of its are.
+void DrawLarge(UiRender& ui, UiFont& font, const BindValues& binds, Grip grip, const SettingValues& values, u64 lit,
+               float y, float bottom);
 
 // The Guitar Grip's four buttons side by side in this width, their middles at
 // y: each one's color and the Switch buttons that press it.

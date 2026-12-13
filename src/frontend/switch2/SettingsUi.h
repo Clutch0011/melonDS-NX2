@@ -128,6 +128,8 @@ private:
     bool HasGuitarGrip(int slot) const;
     ButtonMap::Grip GripShown() const; // on the pictures of the buttons
     bool Changeable() const; // the selected row is a setting that can change
+    bool BindChangeable(Bind bind) const; // here; Menu is for all games only
+    void SetBind(Bind bind, u64 buttons); // for all games or this one
     bool Change(int direction, bool wrap); // the selected row; true if it changed
     bool Activate(); // A on the selected row; true if a value changed
     bool ResetSelected();
@@ -185,6 +187,7 @@ private:
     std::vector<Row> Rows;
 
     int RepeatFrames = 0;
+    u64 Held = 0; // the buttons, for Level::Map
     u64 PendingDown = 0;
     bool TouchWasDown = false;
     bool Dragging = false;

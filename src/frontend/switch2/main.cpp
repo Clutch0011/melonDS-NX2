@@ -674,7 +674,7 @@ int main(int argc, char* argv[])
         tilt.SetActive(get(SettingId::AutoRotate) != 0);
         video.SetDisplay(DisplayFrom(v, tilt.Turn()));
         rotateButtons = get(SettingId::RotateButtons) != 0;
-        controls.SetBindings(config.GetBinds(), get(SettingId::FastForwardMode) == kFastForwardToggle);
+        controls.SetBindings(config.EffectiveBinds(inGame ? currentGame : ""), get(SettingId::FastForwardMode) == kFastForwardToggle);
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
         emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
