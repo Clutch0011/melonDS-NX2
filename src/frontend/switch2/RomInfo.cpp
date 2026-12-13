@@ -402,6 +402,20 @@ void RomInfoCache::Enqueue(const std::string& path, bool front)
     condvarWakeOne(&Wake);
 }
 
+std::string RomInfoCache::PathOfCode(const std::string& code)
+{
+    if (!Started)
+        return "";
+
+    std::string found; // the first by name, the same each time
+    mutexLock(&Lock);
+    for (const auto& [path, entry] : Entries)
+        if (entry.Info.Valid && !entry.Info.IsZip && code == entry.Info.GameCode && (found.empty() || path < found))
+            found = path;
+    mutexUnlock(&Lock);
+    return found;
+}
+
 bool RomInfoCache::Get(const std::string& path, RomInfo& out)
 {
     if (!Started)

@@ -8,6 +8,8 @@ have exactly its English keys. For every table this checks:
   - no key missing or extra (against LangKorean.inc), no key twice;
   - the printf conversions (%s, %d, %.0f, %zu, ...) of the translation are
     those of the English text, in the same order; %% is free;
+  - the [ ] and { } marks (colored parts, see UiFont::Marks) are those of the
+    English text, in the same order;
   - no empty translation;
   - every T("...") / TF("...") literal in the frontend's sources that has a
     word in it is a key.
@@ -127,6 +129,8 @@ def main():
             if conversions(key) != conversions(text):
                 errors.append("line %d: conversions %s, the English has %s: %r"
                               % (number, conversions(text), conversions(key), key))
+            if re.findall(r"[][{}]", key) != re.findall(r"[][{}]", text):
+                errors.append("line %d: [ ] and { } are not those of the English: %r" % (number, key))
             if language != REFERENCE and text == key and re.search(r"[a-z]{4}", key):
                 warnings.append("line %d: same as the English: %r" % (number, key))
         for key in ref_keys:

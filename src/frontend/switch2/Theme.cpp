@@ -49,6 +49,8 @@ const Palette kDark = {
     .Warn      = 0xFFF2C14E,
     .Folder    = 0xFFF2C14E,
     .IconTile  = 0xFF332B2D,
+    .Path      = 0xFF7CC4F5,
+    .New       = 0xFF7ED389,
 };
 
 const Palette kLight = {
@@ -68,6 +70,8 @@ const Palette kLight = {
     .Warn      = 0xFF825700,
     .Folder    = 0xFFC98A00,
     .IconTile  = 0xFFE0D6D7,
+    .Path      = 0xFF0B5C9E,
+    .New       = 0xFF1C6E30,
 };
 
 bool IsDark = true;

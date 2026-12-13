@@ -425,18 +425,18 @@ float UiFont::ColumnAfter(std::initializer_list<const char*> labels, float size,
 }
 
 float UiFont::DrawWrapped(UiRender& ui, float x, float y, float width, const char* text, float size, u32 color,
-                          FontWeight weight)
+                          FontWeight weight, const Marks* marks)
 {
-    return Wrap(&ui, x, y, width, text, size, color, weight);
+    return Wrap(&ui, x, y, width, text, size, color, weight, marks);
 }
 
-float UiFont::WrappedHeight(float width, const char* text, float size, FontWeight weight)
+float UiFont::WrappedHeight(float width, const char* text, float size, FontWeight weight, const Marks* marks)
 {
-    return Wrap(nullptr, 0, 0, width, text, size, 0, weight);
+    return Wrap(nullptr, 0, 0, width, text, size, 0, weight, marks);
 }
 
 float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text, float size, u32 color,
-                   FontWeight weight)
+                   FontWeight weight, const Marks* marks)
 {
     // Greedy, piece by piece: a piece is a word, or a CJK character with the
     // punctuation that must stay with it. A paragraph break leaves half a
@@ -444,6 +444,9 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
     const float lineH = LineHeight(size) * 1.15f;
     const float spaceW = Measure(" ", size, weight);
     std::string line, piece;
+    // The mark of each byte of the two: 0, '[' or '{'.
+    std::string lineMarks, pieceMarks;
+    char mark = 0;
     float lineW = 0;
     bool spaceBefore = false;   // the piece being built follows a space
     bool lineHasPiece = false;
@@ -451,9 +454,10 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
     auto newLine = [&]() {
         // The line fits; the slack keeps rounding from cutting it.
         if (ui)
-            Draw(*ui, x, y, line.c_str(), size, color, weight, width + 0.5f);
+            DrawLine(*ui, x, y, line.c_str(), size, color, weight, width + 0.5f, marks, lineMarks.c_str());
         y += lineH;
         line.clear();
+        lineMarks.clear();
         lineW = 0;
         lineHasPiece = false;
     };
@@ -469,6 +473,7 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
         else if (lineHasPiece && spaceBefore)
         {
             line += ' ';
+            lineMarks += lineMarks.back();
             lineW += spaceW;
         }
         if (lineW + pieceW > width)
@@ -482,6 +487,7 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
                 if (lineHasPiece && lineW + w > width)
                     newLine();
                 line += ch;
+                lineMarks.append(pieceMarks, start - piece.c_str(), ch.size());
                 lineW += w;
                 lineHasPiece = true;
             }
@@ -489,10 +495,12 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
         else
         {
             line += piece;
+            lineMarks += pieceMarks;
             lineW += pieceW;
             lineHasPiece = true;
         }
         piece.clear();
+        pieceMarks.clear();
         spaceBefore = false;
     };
 
@@ -519,6 +527,12 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
             s++;
             continue;
         }
+        if (marks && strchr("[]{}", *s))
+        {
+            mark = *s == '[' || *s == '{' ? *s : 0;
+            s++;
+            continue;
+        }
         const char* start = s;
         const u32 c = NextCodepoint(s);
         const bool cjk = IsCjk(c);
@@ -534,6 +548,7 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
                 flushPiece();
         }
         piece.append(start, s);
+        pieceMarks.append(s - start, mark);
         breakAfter = cjk && !NoLineEnd(c);
     }
     return y;
@@ -541,6 +556,12 @@ float UiFont::Wrap(UiRender* ui, float x, float y, float width, const char* text
 
 float UiFont::Draw(UiRender& ui, float x, float y, const char* text, float size, u32 color,
                    FontWeight weight, float maxWidth)
+{
+    return DrawLine(ui, x, y, text, size, color, weight, maxWidth, nullptr, nullptr);
+}
+
+float UiFont::DrawLine(UiRender& ui, float x, float y, const char* text, float size, u32 color,
+                       FontWeight weight, float maxWidth, const Marks* marks, const char* byteMarks)
 {
     const int px = PixelSize(size);
     if (px <= 0 || !text)
@@ -562,6 +583,7 @@ float UiFont::Draw(UiRender& ui, float x, float y, const char* text, float size,
     const float baseline = roundf(y * Scale + Ascent * scale);
     const float startX = roundf(x * Scale);
     float pen = startX;
+    u32 ink = color;
 
     auto put = [&](int face, u32 c) {
         const Glyph* g = GetGlyph(&ui, face, c, px);
@@ -571,13 +593,18 @@ float UiFont::Draw(UiRender& ui, float x, float y, const char* text, float size,
         {
             const float gx = roundf(pen) + g->X0;
             const float gy = baseline + g->Y0;
-            ui.Glyph(Atlas, gx / Scale, gy / Scale, g->W / Scale, g->H / Scale, g->U0, g->V0, g->U1, g->V1, color);
+            ui.Glyph(Atlas, gx / Scale, gy / Scale, g->W / Scale, g->H / Scale, g->U0, g->V0, g->U1, g->V1, ink);
         }
         pen += g->Advance;
     };
 
     for (const char* s = text; *s && *s != '\n';)
     {
+        if (marks)
+        {
+            const char m = byteMarks[s - text];
+            ink = m == '[' ? marks->Square : m == '{' ? marks->Curly : color;
+        }
         u32 c = NextCodepoint(s);
         int face = FaceFor(c, weight);
         if (face < 0)

@@ -19,6 +19,7 @@
 // melonDS for Nintendo Switch 2 (ounce-devkit). The main thread runs the
 // ROM list or the emulator, one frame per loop; audio has its own thread.
 
+#include <algorithm>
 #include <memory>
 #include <stdio.h>
 #include <string.h>
@@ -61,6 +62,7 @@
 #include "UiFont.h"
 #include "UiRender.h"
 #include "UiSound.h"
+#include "UpdateNotice.h"
 #include "Util.h"
 #include "Video.h"
 #include "View.h"
@@ -397,6 +399,8 @@ int main(int argc, char* argv[])
     // Before the video: the output resolution is chosen at startup.
     Config config;
     config.Load();
+    if (config.FromOldFile())
+        config.Save(); // in today's form at once; the window below tells about it
     EnsureWifiMac(config);
     const bool output720 = config.Get(SettingId::OutputResolution) == kOutput720p;
 
@@ -942,6 +946,37 @@ int main(int argc, char* argv[])
         menuFrames = 0;
         inMenu = true;
     };
+    // What the update from 2.0 or before changed, with the games' titles as
+    // the library shows them.
+    auto openNotice = [&](UpdateNotice& notice)
+    {
+        const std::vector<Config::MovedRotation>& moved = config.MovedRotations();
+        std::vector<RomInfo> infos(moved.size()); // the icons, until Open has them
+        std::vector<UpdateNotice::Row> rows;
+        for (size_t i = 0; i < moved.size(); i++)
+        {
+            const Config::MovedRotation& m = moved[i];
+            UpdateNotice::Row row;
+            row.Degrees = m.Degrees;
+            row.Position = m.Position;
+            row.Layout = m.Layout;
+            row.Title = m.Game.empty() ? T("All games") : m.Game.substr(5); // without "game:" or "file:"
+            if (!m.Game.compare(0, 5, "game:"))
+            {
+                if (const std::string path = roms.PathOfCode(row.Title); !path.empty())
+                {
+                    row.Title = library->GameTitle(path, &infos[i]);
+                    row.Icon = infos[i].HasIcon ? infos[i].Icon : nullptr;
+                }
+            }
+            rows.push_back(std::move(row));
+        }
+        // All games first, as they come, then by title.
+        std::sort(rows.begin() + (!moved.empty() && moved[0].Game.empty()), rows.end(),
+                  [](const UpdateNotice::Row& a, const UpdateNotice::Row& b) { return a.Title < b.Title; });
+        LogPrint("notice: the rotation settings have moved, %zu shown\n", rows.size());
+        notice.Open(rows);
+    };
     auto closeMenu = [&]()
     {
         inMenu = false;
@@ -1000,6 +1035,10 @@ int main(int argc, char* argv[])
     MicProbe micProbe;
     if (const std::string mode = config.Extra("debug.mic_probe"); mode == "1" || mode == "blow")
         micProbe.Start(mode);
+
+    UpdateNotice notice(font);
+    if (config.FromOldFile())
+        openNotice(notice);
 
     LogPrint("startup: done, main loop\n");
     LogSetImmediate(false); // the writer thread from here on (see Log.h)
@@ -1063,6 +1102,19 @@ int main(int argc, char* argv[])
             // Touch in the UI's logical pixels.
             int touchX = 0, touchY = 0;
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+
+            // Once after an update from 2.0 or before, over the library.
+            if (notice.IsOpen())
+            {
+                if (notice.Update(down, held, touching, (float)touchX, (float)touchY))
+                    notice.Close();
+                video.PresentUi(ui, [&](UiRender& r)
+                {
+                    library->Render(r);
+                    notice.Render(r);
+                });
+                continue;
+            }
 
             auto drawLibrary = [&](UiRender& r)
             {
@@ -1568,6 +1620,7 @@ int main(int argc, char* argv[])
     roms.Stop();
     trace.Step("in-game menu");
     menu.Close();
+    notice.Close();
     trace.Step("library");
     library.reset();
     trace.Step("fonts");

@@ -41,7 +41,8 @@ namespace
 constexpr const char* kFileName = "config.ini";
 constexpr const char* kTempName = "config.ini.tmp";
 constexpr const char* kGbaRomKey = "gba.rom"; // Config::GbaRom
-constexpr const char* kOldRotationKey = "screen.rotation"; // up to 2.0, see MoveOldRotation
+// Every file up to 2.0 has it, none since: see MoveOldRotation.
+constexpr const char* kOldRotationKey = "screen.rotation";
 
 const int kGapPixels[] = {0, 1, 8, 16, 32, 64, 90, 128};
 
@@ -602,6 +603,7 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
     }
     if (key == kOldRotationKey)
     {
+        OldFile = true;
         static const char* const kOld[] = {"0", "90", "180", "270"};
         for (int i = 0; i < 4; i++)
             if (value == kOld[i])
@@ -624,7 +626,6 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
             if (!strcasecmp(value.c_str(), kNames[i]))
             {
                 section.OldLayout = kLayouts[i]; // MoveOldRotation puts it into Values
-                section.OldNames = i < 2;
                 return;
             }
         }
@@ -652,11 +653,11 @@ void Config::MoveOldRotation()
         }
     };
 
-    bool old = false;
     const int globalRotation = std::max(GlobalSection.OldRotation, 0);
     const int globalLayout = std::max(GlobalSection.OldLayout, 0);
     const int globalSeen = seen(globalLayout, globalRotation);
-    auto move = [&](Section& s, bool global) {
+    auto move = [&](const std::string& game, Section& s) {
+        const bool global = game.empty();
         const int rotation = s.OldRotation >= 0 ? s.OldRotation : globalRotation;
         const int layout = seen(s.OldLayout >= 0 ? s.OldLayout : globalLayout, rotation);
         if (s.OldLayout >= 0 || (!global && layout != globalSeen))
@@ -667,14 +668,17 @@ void Config::MoveOldRotation()
         // in landscape for a game played sideways, or on a turned monitor.
         if (s.OldRotation > 0 && (global || globalRotation == 0))
             s.Values[SettingId::AutoRotate] = 0;
-        old = old || s.OldRotation >= 0 || s.OldNames;
+        // For the notice: turned here (or back to 0 for this game), or a
+        // layout of its own that the rotation of all games gives another name.
+        const bool turned = s.OldRotation > 0 || (s.OldRotation == 0 && !global && globalRotation);
+        if (turned || (s.OldLayout >= 0 && layout != seen(s.OldLayout, 0)))
+            Moved.push_back({game, rotation * 90, ChoiceOfTurns(rotation), layout});
         s.OldRotation = s.OldLayout = -1;
-        s.OldNames = false;
     };
-    move(GlobalSection, true);
+    move("", GlobalSection);
     for (auto& [name, section] : Games)
-        move(section, false);
-    if (old)
+        move(name, section);
+    if (OldFile)
     {
         LogPrint("config: the screen rotation of 2.0 and before is now the Switch position\n");
         Changed = true;
@@ -688,6 +692,8 @@ void Config::Load()
     GlobalSection = Section();
     Games.clear();
     Others.clear();
+    Moved.clear();
+    OldFile = false;
     Changed = false;
 
     // A crash between removing config.ini and renaming the new file into

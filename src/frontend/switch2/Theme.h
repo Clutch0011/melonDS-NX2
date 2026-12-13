@@ -43,6 +43,8 @@ struct Palette
     u32 Warn;      // errors and destructive choices
     u32 Folder;    // folder icons
     u32 IconTile;  // behind ROM icons
+    u32 Path;      // where a setting is, within a text ("Settings > Display")
+    u32 New;       // what is new, within a text
 };
 
 // Follows the system's theme (System Settings > Themes: Basic White or
