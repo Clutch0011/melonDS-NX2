@@ -262,6 +262,13 @@ bool SettingsScreen::HasGuitarGrip(int slot) const
     return (slot == kGbaAuto ? AutoGbaAddon(GameKeyName) : slot) == kGbaGuitar;
 }
 
+ButtonMap::Grip SettingsScreen::GripShown() const
+{
+    if (GameKeyName.empty())
+        return ButtonMap::Grip::AllGames;
+    return HasGuitarGrip(Value(SettingId::GbaSlot)) ? ButtonMap::Grip::In : ButtonMap::Grip::Out;
+}
+
 void SettingsScreen::BuildRows()
 {
     Rows.clear();
@@ -1009,8 +1016,7 @@ void SettingsScreen::Render(UiRender& ui)
     if (Shown == Level::Map)
     {
         DrawHeader(ui);
-        ButtonMap::DrawLarge(ui, Font, Cfg.GetBinds(), HasGuitarGrip(Value(SettingId::GbaSlot)), Cfg.Effective(GameKeyName),
-                             kHeaderH + 8, kFooterY - 14);
+        ButtonMap::DrawLarge(ui, Font, Cfg.GetBinds(), GripShown(), Cfg.Effective(GameKeyName), kHeaderH + 8, kFooterY - 14);
         DrawFooter(ui);
         return;
     }
@@ -1539,8 +1545,7 @@ void SettingsScreen::DrawButtons(UiRender& ui)
     Bind selected = r.IsBind ? r.BindId : Bind::Count;
     if (r.IsSetting && (r.Id == SettingId::FastForwardMode || r.Id == SettingId::FastForwardSpeed))
         selected = Bind::FastForward;
-    ButtonMap::DrawSmall(ui, Font, Cfg.GetBinds(), HasGuitarGrip(Value(SettingId::GbaSlot)), selected, kMapX, kMapTop,
-                         kMapW, kMapH);
+    ButtonMap::DrawSmall(ui, Font, Cfg.GetBinds(), GripShown(), selected, kMapX, kMapTop, kMapW, kMapH);
 }
 
 void SettingsScreen::DrawGripNote(UiRender& ui)

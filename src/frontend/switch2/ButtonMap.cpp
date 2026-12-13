@@ -116,21 +116,30 @@ u32 GripColor(Bind b)
     return kGripColors[(int)b - (int)Bind::GuitarGreen];
 }
 
-// What the buttons do in the game: with the Guitar Grip in the GBA slot its
-// buttons do not reach the DS, without it they are not the grip's.
-BindValues InGame(BindValues binds, bool grip)
+// What the pictures show the buttons do: with the Guitar Grip in the GBA
+// slot its buttons do not reach the DS, without it they are not the grip's.
+BindValues InGame(BindValues binds, Grip grip)
 {
     u64 own = 0;
     for (int i = (int)Bind::GuitarGreen; i <= (int)Bind::GuitarBlue; i++)
     {
         own |= binds[i];
-        if (!grip)
+        if (grip != Grip::In)
             binds[i] = 0;
     }
-    if (grip)
+    if (grip == Grip::In)
         for (int i = 0; i < kDSKeyCount; i++)
             binds[i] &= ~own;
     return binds;
+}
+
+// The color of the grip's button that one of these is; 0 for none.
+u32 GripOn(const BindValues& binds, u64 buttons)
+{
+    for (int i = (int)Bind::GuitarGreen; i <= (int)Bind::GuitarBlue; i++)
+        if (binds[i] & buttons)
+            return GripColor((Bind)i);
+    return 0;
 }
 
 // What one button does.
@@ -252,8 +261,9 @@ void AddGroup(std::vector<Line>& lines, const BindValues& binds, const Group& gr
 
 // The lines of one Joy-Con from top to bottom. small: without the four
 // buttons that show their DS key on the picture.
-std::vector<Line> Lines(const BindValues& binds, bool left, const SettingValues* values, bool small)
+std::vector<Line> Lines(const BindValues& allBinds, Grip grip, bool left, const SettingValues* values, bool small)
 {
+    const BindValues binds = InGame(allBinds, grip);
     std::vector<Line> lines;
     auto add = [&](u64 button) { lines.push_back(LineOf(binds, button, values)); };
     add(left ? Button::ZL : Button::ZR);
@@ -268,6 +278,11 @@ std::vector<Line> Lines(const BindValues& binds, bool left, const SettingValues*
     // As they are on the Joy-Cons' sides, from the top.
     add(left ? Button::LeftSL : Button::RightSR);
     add(left ? Button::LeftSR : Button::RightSL);
+    // Only the grip's: nothing for most games, but "None" would deny it.
+    if (grip == Grip::AllGames)
+        for (Line& line : lines)
+            if (!line.Used && GripOn(allBinds, line.Buttons))
+                line.Text.clear();
     return lines;
 }
 
@@ -310,6 +325,29 @@ void Ring(UiRender& ui, float x, float y, float radius, float thickness, u32 col
     ui.Outline(x - radius, y - radius, radius * 2, radius * 2, color, radius, thickness);
 }
 
+// The grip's color beside what a button does without it: a small disc, set
+// off from what is below it.
+void GripDisc(UiRender& ui, float x, float y, float radius, u32 color, u32 ground)
+{
+    Disc(ui, x, y, radius * 1.3f, ground);
+    Disc(ui, x, y, radius, color);
+}
+
+// The Guitar Grip's colors with its name: the width, or drawn from x with
+// its middle at y.
+float GripLegend(UiRender& ui, UiFont& font, float size, bool draw, float x = 0, float y = 0, u32 color = 0)
+{
+    const float disc = size * 0.86f, pitch = size * 1.14f, textX = pitch * 3 + disc + size / 2;
+    const char* name = T("Guitar Grip");
+    if (draw)
+    {
+        for (int i = 0; i < 4; i++)
+            Disc(ui, x + pitch * i + disc / 2, y, disc / 2, kGripColors[i]);
+        font.Draw(ui, x + textX, y - font.LineHeight(size) / 2, name, size, color, FontWeight::Medium);
+    }
+    return textX + font.Measure(name, size, FontWeight::Medium);
+}
+
 // The width of a Joy-Con of height h, in whole surface pixels.
 float WidthOf(const UiRender& ui, float h)
 {
@@ -317,8 +355,10 @@ float WidthOf(const UiRender& ui, float h)
 }
 
 // A Joy-Con of height h with its body's top left at x, y (on whole surface
-// pixels). The buttons of lit have the accent color.
-void DrawJoyCon(UiRender& ui, UiFont& font, float x, float y, float h, bool left, const BindValues& binds, u64 lit)
+// pixels). The buttons of lit have the accent color; with grip, the Guitar
+// Grip's buttons in it have their GripDisc.
+void DrawJoyCon(UiRender& ui, UiFont& font, float x, float y, float h, bool left, const BindValues& binds, u64 lit,
+                const BindValues* grip = nullptr)
 {
     const Palette& c = Theme::Colors();
     const float k = h / kUnits, w = WidthOf(ui, h);
@@ -392,7 +432,11 @@ void DrawJoyCon(UiRender& ui, UiFont& font, float x, float y, float h, bool left
             u32 gripColor = 0;
             const u32 what = KeyLabel(binds, group.Buttons[i], gripColor);
             if (!gripColor)
+            {
                 label(bx, by, what, on ? c.AccentInk : kKeyInk);
+                if (const u32 color = grip ? GripOn(*grip, group.Buttons[i]) : 0)
+                    GripDisc(ui, bx + 11.5f * k, by - 11.5f * k, 5 * k, color, kBody);
+            }
             else
             {
                 if (on)
@@ -415,8 +459,12 @@ void DrawJoyCon(UiRender& ui, UiFont& font, float x, float y, float h, bool left
         const float d = 9.5f * k;
         const float at[4][2] = {{0, -d}, {0, d}, {-d, 0}, {d, 0}};
         for (int i = 0; i < 4; i++)
+        {
             if (lit & group.Buttons[i])
                 label(cx + at[i][0], cy + at[i][1], arrows[i], c.Accent);
+            if (const u32 color = grip ? GripOn(*grip, group.Buttons[i]) : 0)
+                GripDisc(ui, cx + at[i][0] * 2.4f, cy + at[i][1] * 2.4f, 5 * k, color, kKey);
+        }
     };
     if (left)
     {
@@ -483,13 +531,16 @@ void DrawBeside(UiRender& ui, UiFont& font, float x, float y, float width, bool 
 
 }
 
-void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip, Bind selected, float x, float y,
+void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip, Bind selected, float x, float y,
                float w, float h)
 {
     const Palette& c = Theme::Colors();
     const float scale = ui.Scale();
     auto snap = [&](float v) { return roundf(v * scale) / scale; };
     const BindValues binds = InGame(allBinds, grip);
+    // For all games the grip's colors are there while one of its rows is
+    // selected.
+    const bool discs = grip == Grip::AllGames && IsGrip(selected);
     // The grip's rows light their buttons without it too.
     const u64 lit = selected == Bind::Count ? 0 : (IsGrip(selected) ? allBinds : binds)[(size_t)selected];
 
@@ -500,13 +551,13 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
     constexpr float kClear = 12, kMargin = 8; // for the shoulder buttons; at the panel's sides
     const float jw = WidthOf(ui, kHeight), middle = x + w / 2;
     const float top = snap(y + 26), leftX = snap(middle - kGap / 2 - jw), rightX = snap(middle + kGap / 2);
-    DrawJoyCon(ui, font, leftX, top, kHeight, true, binds, lit);
-    DrawJoyCon(ui, font, rightX, top, kHeight, false, binds, lit);
+    DrawJoyCon(ui, font, leftX, top, kHeight, true, binds, lit, discs ? &allBinds : nullptr);
+    DrawJoyCon(ui, font, rightX, top, kHeight, false, binds, lit, discs ? &allBinds : nullptr);
 
     for (int side = 0; side < 2; side++)
     {
         const bool left = side == 0;
-        const std::vector<Line> lines = Lines(binds, left, nullptr, true);
+        const std::vector<Line> lines = Lines(allBinds, grip, left, nullptr, true);
         const float iconX = left ? leftX - kClear - kInk - 2 : rightX + jw + kClear + kInk + 2;
         const float textX = left ? iconX - kInk - 5 : iconX + kInk + 5;
         const float room = left ? textX - x - kMargin : x + w - kMargin - textX;
@@ -516,13 +567,17 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
             const float lineY = top + i * 33.f;
             const bool on = lit & line.Buttons;
             font.DrawCentered(ui, iconX, lineY, line.Icon, kIcon, on ? c.Accent : c.Ink);
+            // A group's are on the picture.
+            const bool one = !(line.Buttons & (line.Buttons - 1));
+            if (const u32 color = discs && one ? GripOn(allBinds, line.Buttons) : 0)
+                GripDisc(ui, iconX + 11, lineY - 9, 3.6f, color, c.Ground);
             DrawBeside(ui, font, textX, lineY, room, left, line.Text, 14, 11, 2,
                        on ? c.Accent : line.Used ? c.Ink : c.Dim, FontWeight::Regular);
         }
     }
 
-    // The hotkeys of several buttons, as many as fit on three lines; the
-    // selected one is always there.
+    // The hotkeys of several buttons, and below them what the grip's colors
+    // are: as many as fit on three lines. The selected one is always there.
     constexpr float kSize = 14, kStep = 21, kBetween = 22, kAfter = 7;
     struct Entry
     {
@@ -531,17 +586,6 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
         float KeysW, W;
     };
     std::vector<Entry> entries;
-    // The Guitar Grip first: its colors, as on its buttons.
-    constexpr float kColor = 12, kPitch = 16;
-    u64 gripButtons = 0;
-    for (int i = (int)Bind::GuitarGreen; i <= (int)Bind::GuitarBlue; i++)
-        gripButtons |= binds[i];
-    if (gripButtons)
-    {
-        Entry e = {Bind::GuitarGreen, "", T("Guitar Grip"), kPitch * 3 + kColor, 0};
-        e.W = e.KeysW + kAfter + font.Measure(e.Name.c_str(), kSize, FontWeight::Medium);
-        entries.push_back(e);
-    }
     for (Bind b : Combos(binds))
     {
         Entry e = {b, ButtonsLabel(binds[(size_t)b], true), T(Binding(b).Name), 0, 0};
@@ -549,13 +593,17 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
         e.W = e.KeysW + kAfter + font.Measure(e.Name.c_str(), kSize, FontWeight::Medium);
         entries.push_back(e);
     }
+    const bool legend = (discs || grip == Grip::In) && GripOn(allBinds, Button::All);
+    if (legend)
+        entries.push_back({Bind::GuitarGreen, "", "", 0, GripLegend(ui, font, kSize, false)});
     const float room = w - 2 * kMargin;
+    bool apart = legend; // the grip on a line of its own, when there is one left
     auto flow = [&]() {
         std::vector<std::vector<const Entry*>> rows;
         float used = 0;
         for (const Entry& e : entries)
         {
-            if (rows.empty() || used + kBetween + e.W > room)
+            if (rows.empty() || used + kBetween + e.W > room || (apart && IsGrip(e.Id)))
             {
                 rows.emplace_back();
                 used = -kBetween;
@@ -568,6 +616,12 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
     std::vector<std::vector<const Entry*>> rows = flow();
     if (rows.size() > 3)
     {
+        apart = false;
+        rows = flow();
+    }
+    if (rows.size() > 3)
+    {
+        std::stable_partition(entries.begin(), entries.end(), [&](const Entry& e) { return IsGrip(e.Id); });
         std::stable_partition(entries.begin(), entries.end(), [&](const Entry& e) { return e.Id == selected; });
         rows = flow();
         rows.resize(3);
@@ -584,19 +638,20 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
         {
             const bool on = e->Id == selected || (IsGrip(e->Id) && IsGrip(selected));
             if (IsGrip(e->Id))
-                for (int i = 0; i < 4; i++)
-                    Disc(ui, entryX + kPitch * i + kColor / 2, rowY + font.LineHeight(kSize) / 2, kColor / 2, kGripColors[i]);
+                GripLegend(ui, font, kSize, true, entryX, rowY + font.LineHeight(kSize) / 2, on ? c.Accent : c.Ink);
             else
+            {
                 font.Draw(ui, entryX, rowY, e->Keys.c_str(), kSize, on ? c.Accent : c.Dim);
-            font.Draw(ui, entryX + e->KeysW + kAfter, rowY, e->Name.c_str(), kSize, on ? c.Accent : c.Ink,
-                      FontWeight::Medium, room - e->KeysW - kAfter);
+                font.Draw(ui, entryX + e->KeysW + kAfter, rowY, e->Name.c_str(), kSize, on ? c.Accent : c.Ink,
+                          FontWeight::Medium, room - e->KeysW - kAfter);
+            }
             entryX += e->W + kBetween;
         }
         rowY += kStep;
     }
 }
 
-void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip, const SettingValues& values, float y,
+void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip, const SettingValues& values, float y,
                float bottom)
 {
     const Palette& c = Theme::Colors();
@@ -618,7 +673,7 @@ void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, bool grip
     for (int side = 0; side < 2; side++)
     {
         const bool left = side == 0;
-        const std::vector<Line> lines = Lines(binds, left, &values, false);
+        const std::vector<Line> lines = Lines(allBinds, grip, left, &values, false);
         // Closer together when buttons of a group have a line each.
         const float step = std::min(54.f, (bandY - 24 - firstY) / (lines.size() - 1));
         const float k = std::max(0.7f, step / 54);

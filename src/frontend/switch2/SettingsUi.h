@@ -25,6 +25,7 @@
 
 #include <switch/types.h>
 
+#include "ButtonMap.h"
 #include "Config.h"
 #include "Emulator.h"
 
@@ -125,6 +126,7 @@ private:
     // With slot as the GBA slot's value, this game has the Guitar Grip in it,
     // whose buttons then do nothing else (false for all games).
     bool HasGuitarGrip(int slot) const;
+    ButtonMap::Grip GripShown() const; // on the pictures of the buttons
     bool Changeable() const; // the selected row is a setting that can change
     bool Change(int direction, bool wrap); // the selected row; true if it changed
     bool Activate(); // A on the selected row; true if a value changed
