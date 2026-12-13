@@ -103,6 +103,8 @@ public:
     void SetSlot(int slot, const SaveStates::SlotInfo& info);
     void SetUndo(bool available) { CanUndo = available; }
     void SetLid(bool closed) { LidClosed = closed; }
+    // The shape for the way the Switch is held (View::Tall).
+    void SetPortrait(bool portrait);
     // A line in the footer for a few seconds ("Saved in slot 3").
     void SetMessage(const std::string& text, bool warn = false);
     // While set, the menu shows only this ("Saving in slot 3...") and takes
@@ -190,7 +192,7 @@ private:
     };
     Shape Layout(Entry page) const;
     Shape Layout() const { return Layout(Selected); }
-    bool Portrait() const;
+    bool Portrait() const { return Tall; }
     // Whether the list is on screen, and the selected entry's page: both in
     // landscape, one of them in portrait.
     bool ListShown() const { return !Portrait() || FocusOn == Focus::Entries; }
@@ -258,6 +260,7 @@ private:
     SlotView Slots[SaveStates::kSlots];
     bool CanUndo = false;
     bool LidClosed = false;
+    bool Tall = false;
 
     Entry Selected = Entry::Continue;
     Focus FocusOn = Focus::Entries;

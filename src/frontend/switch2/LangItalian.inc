@@ -19,7 +19,7 @@ const Entry kItalian[] = {
     {"Cheats", "Trucchi"},
     {"Runs the enabled Action Replay codes of the game's cheat file: the .mch file next to the ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.", "Esegue i codici Action Replay attivati nel file dei trucchi del gioco: il file .mch accanto alla ROM, nel formato di melonDS per PC. Scegli i codici dal menu durante il gioco."},
     {"Switch position", "Posizione della console"},
-    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. The game list and Settings stay in landscape.", "Come tieni la console. In verticale il gioco, il touch screen, il menu di gioco e i messaggi ruotano di conseguenza, e ogni schermo del DS è largo quanto quello della console. L’elenco dei giochi e le Impostazioni restano in orizzontale."},
+    {"How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch as you turn it, but not upside down and not on a TV. The game list and Settings stay in landscape.", "Come tieni la console. In verticale il gioco, il touch screen, il menu di gioco e i messaggi ruotano di conseguenza, e ogni schermo del DS è largo quanto quello della console. Auto segue la console quando la giri, ma non capovolta né sulla TV. L’elenco dei giochi e le Impostazioni restano in orizzontale."},
     {"Landscape", "Orizzontale"},
     {"Portrait, left side up", "Verticale, lato sinistro in alto"},
     {"Portrait, right side up", "Verticale, lato destro in alto"},

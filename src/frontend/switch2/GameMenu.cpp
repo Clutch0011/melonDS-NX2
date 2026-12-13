@@ -167,9 +167,14 @@ int GameMenu::DisplayValue(SettingId id) const
     return Game.GameKey.empty() ? Cfg.Get(id) : Cfg.Get(id, Game.GameKey);
 }
 
-bool GameMenu::Portrait() const
+void GameMenu::SetPortrait(bool portrait)
 {
-    return QuarterTurns(DisplayValue(SettingId::SwitchPosition)) & 1;
+    if (portrait == Tall)
+        return;
+    Tall = portrait;
+    // The list of codes has another height now.
+    KeepCheatVisible();
+    CheatScroll = CheatScrollTarget;
 }
 
 GameMenu::Shape GameMenu::Layout(Entry page) const

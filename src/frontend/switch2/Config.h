@@ -173,14 +173,19 @@ enum FastForwardSpeedChoice { kFastForward2x, kFastForward3x, kFastForward4x, kF
 // SwitchPosition: how the console is held; the game, touch, the in-game menu
 // and the messages turn with it. GameRotation: the DS's pictures only, for
 // games played with the DS held sideways.
-enum SwitchPositionChoice { kPositionLandscape, kPositionLeftUp, kPositionRightUp, kPositionUpsideDown };
+enum SwitchPositionChoice { kPositionAuto, kPositionLandscape, kPositionLeftUp, kPositionRightUp, kPositionUpsideDown };
 enum GameRotationChoice { kGameUpright, kGameLeft, kGameRight, kGame180 };
-// Either of them in quarter turns clockwise on the Switch's screen, the
-// values of ScreenRotation (ScreenLayout.h) and View::Turn.
-inline int QuarterTurns(int choice)
+// In quarter turns clockwise on the Switch's screen, the values of
+// ScreenRotation (ScreenLayout.h) and View::Turn. autoTurn: for Auto, from
+// the motion sensor (Tilt::Turn).
+inline int GameTurns(int rotation)
 {
     static const int kTurns[4] = {0, 3, 1, 2};
-    return kTurns[choice & 3];
+    return kTurns[rotation & 3];
+}
+inline int PositionTurns(int position, int autoTurn)
+{
+    return position == kPositionAuto ? autoTurn : GameTurns(position - kPositionLandscape);
 }
 // ScreenLayout: as the player sees the screens. Stacked is ScreenLayout.h's
 // natural layout: with the game turned left or right, the screens stand side

@@ -49,6 +49,7 @@ void Input::Update()
     ButtonsHeld = padGetButtons(&Pad);
 
     HidTouchScreenState state = {};
+    WasTouching = Touching;
     Touching = false;
     if (hidGetTouchScreenStates(&state, 1) && state.count > 0)
     {

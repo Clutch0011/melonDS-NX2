@@ -98,10 +98,11 @@ std::vector<SettingDef> MakeSettings()
     // -------------------------------------------------------------- Display
     s.push_back({S::SwitchPosition, C::Display, T::Choice, "screen.position", "Switch position",
                  "How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are "
-                 "turned to match, and each DS screen is as wide as the Switch's screen. The game list and "
-                 "Settings stay in landscape.",
-                 true, kPositionLandscape, {"landscape", "left_up", "right_up", "upside_down"},
-                 {"Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
+                 "turned to match, and each DS screen is as wide as the Switch's screen. Auto follows the Switch "
+                 "as you turn it, but not upside down and not on a TV. The game list and Settings stay in "
+                 "landscape.",
+                 true, kPositionLandscape, {"auto", "landscape", "left_up", "right_up", "upside_down"},
+                 {"Auto", "Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
                  "How the two DS screens are arranged, as you see them. Hybrid shows one screen large and both "
                  "small beside it; where it would only make the screens smaller, as in portrait, they are "
@@ -647,8 +648,8 @@ void Config::MoveOldRotation()
         }
     };
     auto position = [](int rotation) {
-        int choice = 0;
-        while (QuarterTurns(choice) != rotation)
+        int choice = kPositionLandscape;
+        while (PositionTurns(choice, -1) != rotation)
             choice++;
         return choice;
     };
