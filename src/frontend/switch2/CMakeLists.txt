@@ -138,7 +138,7 @@ set(MELONDS_NX2_VERSION "2.0")
 # "Base"); update both when merging upstream. melonDS's own version number
 # (MELONDS_VERSION, 1.1) stays at its last release between releases, so the
 # About page and the log name this commit instead.
-set(MELONDS_NX2_UPSTREAM "361ffa95")
+set(MELONDS_NX2_UPSTREAM "068ef390")
 target_compile_definitions(melonDS-NX2 PRIVATE
     "MELONDS_NX2_VERSION=\"${MELONDS_NX2_VERSION}\""
     "MELONDS_NX2_UPSTREAM=\"${MELONDS_NX2_UPSTREAM}\"")

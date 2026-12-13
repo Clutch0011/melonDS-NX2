@@ -17,7 +17,7 @@ This is an unofficial fork and is not affiliated with the melonDS team.
 ## Status
 
 Current version: **2.0**, based on upstream melonDS `master` at commit
-[361ffa95](https://github.com/melonDS-emu/melonDS/commit/361ffa9501b631d53d7150fe57dec40a8341f664) (2026-11-18), which is
+[068ef390](https://github.com/melonDS-emu/melonDS/commit/068ef39083b4983819ee4ee25c748ff4be59f049) (2026-12-10), which is
 newer than the melonDS 1.1 release. melonDS NX2's version numbers are its own.
 
 Tested on a real Switch 2 (firmware 23.0.1) in handheld and docked mode. Commercial games such as Pokémon Black boot
