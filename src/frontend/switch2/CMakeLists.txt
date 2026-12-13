@@ -20,6 +20,7 @@ set(SOURCES_SWITCH2
     SettingsUi.cpp
     Config.cpp
     Controls.cpp
+    Display.cpp
     RomInfo.cpp
     Theme.cpp
     Tilt.cpp

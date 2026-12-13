@@ -24,6 +24,7 @@
 
 #include <switch.h>
 
+#include "Display.h"
 #include "GbaAuto.h"
 #include "Lang.h"
 #include "Theme.h"
@@ -61,6 +62,12 @@ constexpr float kRowStep = 62;
 constexpr float kRowX = kRowsX + 16; // the row's fill
 constexpr float kRowW = kRowsW - 32;
 constexpr float kValueRight = kRowX + kRowW - 20;
+// The picture of the screens in the help panel (DrawPreview): below the
+// longest help of its settings in every language (333).
+constexpr float kPreviewX = kHelpX + 20;
+constexpr float kPreviewW = kHelpW - 40;
+constexpr float kPreviewTop = 352;
+constexpr float kPreviewH = kFooterY - 16 - kPreviewTop;
 // Pop-ups under a row.
 constexpr float kItemH = 46;
 constexpr float kPopupPad = 6;
@@ -93,6 +100,41 @@ constexpr u64 kCaptureTimeoutMS = 10000;
 
 const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
 const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
+
+// The settings DrawPreview shows, and Turn buttons too, so that the picture
+// stays while the cursor moves over them.
+bool InPreview(SettingId id)
+{
+    return id >= SettingId::AutoRotate && id <= SettingId::IntegerScaling;
+}
+
+// Where the DS screens are on the view, in its pixels.
+struct PlacedScreen
+{
+    bool Bottom;
+    float X, Y, W, H;
+    bool operator==(const PlacedScreen& o) const
+    {
+        return Bottom == o.Bottom && X == o.X && Y == o.Y && W == o.W && H == o.H;
+    }
+};
+std::vector<PlacedScreen> PlaceScreens(const DisplaySettings& display, const View& view, ScreenSizing autoSizing)
+{
+    ScreenLayout layout;
+    SetupLayout(layout, display, view, autoSizing);
+    float m[kMaxScreenTransforms][6];
+    int kind[kMaxScreenTransforms];
+    const int n = layout.GetScreenTransforms(m[0], kind);
+    std::vector<PlacedScreen> out;
+    for (int i = 0; i < n; i++)
+    {
+        // Two opposite corners of the DS screen, turned by quarter turns.
+        const float x0 = m[i][4], y0 = m[i][5];
+        const float x1 = 256 * m[i][0] + 192 * m[i][2] + x0, y1 = 256 * m[i][1] + 192 * m[i][3] + y0;
+        out.push_back({kind[i] == 1, std::min(x0, x1), std::min(y0, y1), fabsf(x1 - x0), fabsf(y1 - y0)});
+    }
+    return out;
+}
 
 // A small triangle pointing down: a choice opens a list.
 void DrawCaret(UiRender& ui, float x, float y, u32 color)
@@ -937,6 +979,7 @@ void SettingsScreen::Render(UiRender& ui)
     DrawFooter(ui);
     if (PopupKind != Popup::None)
         DrawPopup(ui);
+    DrawPreview(ui); // over the pop-up's dimming
     if (Capture != CapturePhase::None)
         DrawCapture(ui);
 }
@@ -1211,6 +1254,114 @@ void SettingsScreen::DrawHelp(UiRender& ui)
             Overridden(r.Id) ? LabelOf(d, Value(r.Id), GameKeyName) : std::string(T("Same as all games"));
         Font.Draw(ui, x + column, y, own.c_str(), 16, Overridden(r.Id) ? c.Accent : c.Ink, FontWeight::Regular,
                   w - column);
+        y += 24;
+    }
+    HelpBottom = y;
+}
+
+void SettingsScreen::DrawPreview(UiRender& ui)
+{
+    if (Shown != Level::Category || Rows.empty() || !Rows[Selected].IsSetting || !InPreview(Rows[Selected].Id))
+        return;
+
+    // In the list of a choice, what the highlighted value would give.
+    SettingValues values = Cfg.Effective(GameKeyName);
+    if (PopupKind == Popup::Choice)
+        values[(size_t)Rows[Selected].Id] = PopupValue;
+
+    const Palette& c = Theme::Colors();
+    ui.Rect(kPreviewX, kPreviewTop, kPreviewW, kPreviewH, c.Ground, 14);
+
+    // With Auto-rotate both ways to hold the Switch, else the one chosen.
+    struct Held
+    {
+        int Turn;
+        std::string Caption;
+    };
+    std::vector<Held> held;
+    if (values[(size_t)SettingId::AutoRotate])
+        held = {{QuarterTurns(kPositionLandscape), T("Landscape")}, {QuarterTurns(kPositionLeftUp), T("Portrait")}};
+    else
+    {
+        const int position = values[(size_t)SettingId::SwitchPosition];
+        held = {{QuarterTurns(position), Setting(SettingId::SwitchPosition).Label(position)}};
+    }
+
+    constexpr float kEdge = 4, kGap = 30, kCaptionH = 26, kNoteH = 22;
+    const bool wide = held.size() == 1 && !(held[0].Turn & 1);
+    const float length = wide ? 296 : 180; // of the Switch's screen, its long side
+    const float breadth = length * 9 / 16;
+    const float grip = length * 0.11f; // a Joy-Con
+    const float totalL = length + 2 * (kEdge + grip), totalB = breadth + 2 * kEdge;
+
+    float row = kGap * (held.size() - 1);
+    for (const Held& h : held)
+        row += h.Turn & 1 ? totalB : totalL;
+    float left = kPreviewX + (kPreviewW - row) / 2;
+    const int surfaceW = (int)lroundf(UiRender::kWidth * ui.Scale());
+    const int surfaceH = (int)lroundf(UiRender::kHeight * ui.Scale());
+    bool depends = false; // Auto sizing: the game would change the picture
+
+    for (const Held& h : held)
+    {
+        const bool tall = h.Turn & 1;
+        const float w = tall ? totalB : totalL, hh = tall ? totalL : totalB;
+        const float top = kPreviewTop + (kPreviewH - kNoteH - hh - kCaptionH) / 2 + 4;
+
+        // The console, from its own top left as held in landscape.
+        auto part = [&](float x, float y, float pw, float ph, u32 color, float radius) {
+            switch (h.Turn & 3)
+            {
+            case 1: ui.Rect(left + y, top + totalL - x - pw, ph, pw, color, radius); break;
+            case 2: ui.Rect(left + totalL - x - pw, top + totalB - y - ph, pw, ph, color, radius); break;
+            case 3: ui.Rect(left + totalB - y - ph, top + x, ph, pw, color, radius); break;
+            default: ui.Rect(left + x, top + y, pw, ph, color, radius); break;
+            }
+        };
+        const float stick = grip * 0.5f;
+        part(0, 0, totalL, totalB, c.Line, 10);
+        part((grip - stick) / 2, totalB * 0.2f, stick, stick, c.Faint, stick / 2);
+        part(totalL - (grip + stick) / 2, totalB * 0.55f, stick, stick, c.Faint, stick / 2);
+        part(grip - 2, 0, 3, totalB, c.Path, 0);
+        part(totalL - grip - 1, 0, 3, totalB, c.Accent, 0);
+        part(grip + 1, 0, length + 2 * kEdge - 2, totalB, 0xFF302C2D, 0);
+        part(grip + kEdge, kEdge, length, breadth, 0xFF000000, 0);
+
+        // The DS screens, upright for the player.
+        const DisplaySettings display = DisplayFrom(values, h.Turn);
+        const View view = {h.Turn, surfaceW, surfaceH};
+        const std::vector<PlacedScreen> screens = PlaceScreens(display, view, screenSizing_EmphTop);
+        depends |= display.Sizing == screenSizing_Auto && screens != PlaceScreens(display, view, screenSizing_Even);
+        const float scale = length / surfaceW;
+        const float x0 = left + (tall ? kEdge : grip + kEdge), y0 = top + (tall ? grip + kEdge : kEdge);
+        for (const PlacedScreen& s : screens)
+        {
+            const float x = x0 + s.X * scale, y = y0 + s.Y * scale, sw = s.W * scale, sh = s.H * scale;
+            ui.Rect(x, y, sw, sh, s.Bottom ? 0xFF96601C : 0xFF3A6BA3);
+            ui.Outline(x, y, sw, sh, 0x80000000, 0, 1);
+            const char* name = s.Bottom ? T("Bottom") : T("Top");
+            for (const float size : {13.f, 11.f}) // the larger one that fits, if any
+            {
+                const float nw = Font.Measure(name, size, FontWeight::Medium);
+                if (nw + 4 > sw || size + 5 > sh)
+                    continue;
+                Font.Draw(ui, x + (sw - nw) / 2, y + sh / 2 - size * 0.7f, name, size, 0xFFFFFFFF, FontWeight::Medium);
+                break;
+            }
+        }
+
+        const float cw = std::min(kPreviewW - 24, Font.Measure(h.Caption.c_str(), 14));
+        Font.Draw(ui, left + (w - cw) / 2, top + hh + 6, h.Caption.c_str(), 14, c.Dim, FontWeight::Regular,
+                  kPreviewW - 24);
+        left += w + kGap;
+    }
+
+    if (depends)
+    {
+        const char* note = T("Auto: here with the main picture on the top screen");
+        const float nw = std::min(kPreviewW - 24, Font.Measure(note, 13));
+        Font.Draw(ui, kPreviewX + (kPreviewW - nw) / 2, kPreviewTop + kPreviewH - 26, note, 13, c.Dim,
+                  FontWeight::Regular, kPreviewW - 24);
     }
 }
 

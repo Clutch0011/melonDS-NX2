@@ -192,7 +192,7 @@ inline int ChoiceOfTurns(int turns)
     return kChoices[turns & 3];
 }
 // ScreenLayout: as the player sees the screens in landscape; in portrait they
-// are stacked (Video::UpdateLayout). Stacked is ScreenLayout.h's natural
+// are stacked (SetupLayout). Stacked is ScreenLayout.h's natural
 // layout: with the game turned left or right, the screens stand side by side,
 // as on a DS held that way.
 enum LayoutChoice { kLayoutStacked, kLayoutSideBySide, kLayoutHybrid };
