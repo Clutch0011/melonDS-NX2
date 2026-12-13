@@ -173,9 +173,17 @@ public:
     // and FrameQueue::Count more with the frame delay (LatencyKeyName).
     int LatencyKey() const { return (int)Queue + (Delay ? (int)FrameQueue::Count : 0); }
 
-    // The widest overlay (PresentEmulator) that fits the screen as it is
-    // turned, in pixels of the canvas; 0 before the first frame.
-    int OverlayMaxWidth() const;
+    // The room for the overlay (PresentEmulator) with the screens as they
+    // are now, in pixels of the canvas: the width of the screen as it is
+    // turned and, in portrait, the height of the free space above the DS
+    // screens (otherwise NoLimit). Empty before the first frame.
+    struct OverlayRoom
+    {
+        static constexpr int NoLimit = -1;
+        int Width = 0, Height = NoLimit;
+        bool operator!=(const OverlayRoom& o) const { return Width != o.Width || Height != o.Height; }
+    };
+    OverlayRoom GetOverlayRoom();
 
     int Width() const { return SurfaceWidth; }
     int Height() const { return SurfaceHeight; }
@@ -274,6 +282,7 @@ private:
     DisplaySettings Screens;
     View ScreenView; // the surface with Screens.Turn, from UpdateLayout
     bool LayoutDirty = true;
+    int SpaceAbove = 0; // of the screens, in pixels of ScreenView
     // Auto sizing: which screen the game shows its main picture on, from the
     // last three frames' POWCNT1 (as the Qt frontend guesses it).
     int MainScreenHistory[3] = {};

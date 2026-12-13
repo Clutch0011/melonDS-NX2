@@ -71,6 +71,7 @@ enum class SettingId
     CpuClock,
     GpuClock,
     Overlay,
+    OverlayDetails,
     FrameDelay,
     Pacing,
     FrameQueue,

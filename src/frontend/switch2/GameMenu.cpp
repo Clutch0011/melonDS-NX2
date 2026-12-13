@@ -52,7 +52,7 @@ constexpr float kPageTop = 92; // from the card's top to its rows
 // The display page leaves the middle free, where the screens usually are.
 constexpr float kDisplayW = 400;
 constexpr float kRowH = 56, kRowStep = 62;
-constexpr float kDisplayStep = 58; // its rows, closer together: they are many
+constexpr float kDisplayRowH = 48, kDisplayStep = 51; // its rows, lower and closer together: they are many
 constexpr float kThumbH = 146, kGridRowStep = 210, kUndoH = 48;
 constexpr float kCheatRowH = 52, kCheatRowStep = 58, kCheatHeaderH = 40;
 
@@ -71,7 +71,7 @@ const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
 
 const SettingId kDisplayRows[] = {SettingId::AutoRotate, SettingId::SwitchPosition, SettingId::ScreenLayout,
                                   SettingId::ScreenSizing, SettingId::ScreenSwap, SettingId::GameRotation,
-                                  SettingId::RotateButtons};
+                                  SettingId::RotateButtons, SettingId::Overlay};
 constexpr int kDisplayCount = sizeof(kDisplayRows) / sizeof(kDisplayRows[0]);
 
 u32 WithAlpha(u32 color, u32 alpha)
@@ -1006,7 +1006,7 @@ void GameMenu::Tap(float x, float y, Action& action)
         if (y < top)
             return;
         const int index = (int)floorf((y - top) / kDisplayStep);
-        if (index < 0 || index >= kDisplayCount || y - top - index * kDisplayStep >= kRowH)
+        if (index < 0 || index >= kDisplayCount || y - top - index * kDisplayStep >= kDisplayRowH)
             return;
         if (FocusOn == Focus::Page && index == DisplaySel)
         {
@@ -1418,19 +1418,19 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
         const bool selected = focused && i == DisplaySel && !Prompt.Open;
         if (selected)
         {
-            ui.Rect(rowX, y, rowW, kRowH, c.Selection, 12);
-            ui.Outline(rowX - 3, y - 3, rowW + 6, kRowH + 6, c.Accent, 15, 3);
+            ui.Rect(rowX, y, rowW, kDisplayRowH, c.Selection, 12);
+            ui.Outline(rowX - 3, y - 3, rowW + 6, kDisplayRowH + 6, c.Accent, 15, 3);
         }
         const bool own = perGame && Cfg.Overrides(id, Game.GameKey);
         if (own)
-            ui.Rect(rowX + 8, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
+            ui.Rect(rowX + 8, y + kDisplayRowH / 2 - 3, 6, 6, c.Accent, 3);
         const int v = DisplayValue(id);
         const u32 valueInk = locked ? c.Faint : (perGame && !own) ? c.Dim : c.Accent;
 
         float valueLeft;
         if (d.Type == SettingType::Toggle)
         {
-            DrawToggle(ui, right, y, kRowH, v != 0, perGame && !own);
+            DrawToggle(ui, right, y, kDisplayRowH, v != 0, perGame && !own);
             valueLeft = right - 50;
         }
         else
@@ -1440,19 +1440,19 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
             if (selected && !locked)
             {
                 vx -= Font.Measure(kChevronRight, 22, FontWeight::Medium);
-                Font.Draw(ui, vx, y + 13, kChevronRight, 22, c.Accent, FontWeight::Medium);
+                Font.Draw(ui, vx, y + 9, kChevronRight, 22, c.Accent, FontWeight::Medium);
                 vx -= 10;
             }
             vx -= Font.Measure(value.c_str(), 16, FontWeight::Medium);
-            Font.Draw(ui, vx, y + 18, value.c_str(), 16, valueInk, FontWeight::Medium);
+            Font.Draw(ui, vx, y + 14, value.c_str(), 16, valueInk, FontWeight::Medium);
             if (selected && !locked)
             {
                 vx -= 10 + Font.Measure(kChevronLeft, 22, FontWeight::Medium);
-                Font.Draw(ui, vx, y + 13, kChevronLeft, 22, c.Accent, FontWeight::Medium);
+                Font.Draw(ui, vx, y + 9, kChevronLeft, 22, c.Accent, FontWeight::Medium);
             }
             valueLeft = vx;
         }
-        Font.Draw(ui, rowX + 20, y + 17, T(d.Name), 17, locked ? c.Faint : c.Ink, FontWeight::Regular,
+        Font.Draw(ui, rowX + 20, y + 13, T(d.Name), 17, locked ? c.Faint : c.Ink, FontWeight::Regular,
                   std::max(40.f, valueLeft - rowX - 20 - 10));
     }
 

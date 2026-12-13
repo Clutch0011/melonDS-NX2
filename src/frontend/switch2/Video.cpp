@@ -663,13 +663,24 @@ void Video::UpdateLayout()
                  gap, Screens.Integer, Screens.Swap,
                  Screens.AspectTop, Screens.AspectBottom);
     NumScreens = Layout.GetScreenTransforms(ScreenMatrix[0], ScreenKind);
+    float top = (float)ScreenView.Height();
+    for (int i = 0; i < NumScreens; i++)
+        for (const float x : {0.f, 256.f})
+            for (const float y : {0.f, 192.f})
+                top = std::min(top, x * ScreenMatrix[i][1] + y * ScreenMatrix[i][3] + ScreenMatrix[i][5]);
+    SpaceAbove = std::max(0, (int)top);
     LayoutDirty = false;
 }
 
-int Video::OverlayMaxWidth() const
+Video::OverlayRoom Video::GetOverlayRoom()
 {
-    const View view = {Screens.Turn, SurfaceWidth, SurfaceHeight};
-    return std::max(0, view.Width() - 2 * kOverlayMargin) / OverlayScale(SurfaceHeight);
+    if (!SurfaceWidth || !SurfaceHeight)
+        return {};
+    if (LayoutDirty)
+        UpdateLayout();
+    const int scale = OverlayScale(SurfaceHeight);
+    return {std::max(0, ScreenView.Width() - 2 * kOverlayMargin) / scale,
+            ScreenView.Tall() ? SpaceAbove / scale : OverlayRoom::NoLimit};
 }
 
 void Video::SetDisplay(const DisplaySettings& display)
@@ -918,8 +929,11 @@ void Video::PresentEmulator(NDS& nds, const Canvas* overlay, bool overlayChanged
 
         const int scale = OverlayScale(SurfaceHeight);
         const int viewWidth = ScreenView.Width(), viewHeight = ScreenView.Height();
+        // Closer to the edge where the space above the screens is full.
+        const int marginY = !ScreenView.Tall() ? kOverlayMargin
+                            : std::clamp((SpaceAbove - OverlayTexHeight * scale) / 2, 0, kOverlayMargin);
         const float left = -1.f + 2.f * kOverlayMargin / viewWidth;
-        const float top = 1.f - 2.f * kOverlayMargin / viewHeight;
+        const float top = 1.f - 2.f * marginY / viewHeight;
         const float right = left + 2.f * OverlayTexWidth * scale / viewWidth;
         const float bottom = top - 2.f * OverlayTexHeight * scale / viewHeight;
 
