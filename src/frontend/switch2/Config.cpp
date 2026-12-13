@@ -305,8 +305,8 @@ const BindDef kBinds[] = {
      "With a solar sensor in the GBA slot: one step less light on the sensor.",
      0, true},
     {Bind::GuitarGreen, "bind.guitar_green", "Guitar Grip green",
-     "The Guitar Grip's buttons, while it is in the GBA slot (Guitar Hero: On Tour). Its buttons then do "
-     "nothing else in the game.",
+     "The buttons used while the Guitar Grip is in the GBA slot (Guitar Hero: On Tour). Meanwhile they do "
+     "nothing else. You can set several buttons: any one of them works.",
      Button::Left, false},
     {Bind::GuitarRed, "bind.guitar_red", "Guitar Grip red", "", Button::Up, false},
     {Bind::GuitarYellow, "bind.guitar_yellow", "Guitar Grip yellow", "", Button::Right, false},

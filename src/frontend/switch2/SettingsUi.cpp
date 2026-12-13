@@ -970,15 +970,14 @@ std::string SettingsScreen::BindHelp(Bind bind) const
         help = T(d.Help);
         if (GameKeyName.empty()) // in a game, its value and that of all games are below
             help += std::string("\n") +
-                    T("Press A and then the buttons together: the hotkey works while all of them are held. Its "
-                      "buttons do not reach the DS while it does.");
+                    T("If you set several buttons, hold all of them together. They do not reach the DS while the "
+                      "hotkey works.");
     }
-    else
-        help = TF("The Switch buttons that press %s. Press A and then one button, or several together: any of "
-                  "them presses it.", T(d.Name));
     // Only in some games: the picture leaves them out in the others.
-    if (bind >= Bind::GuitarGreen && bind <= Bind::GuitarBlue)
-        help = T(Binding(Bind::GuitarGreen).Help) + (GameKeyName.empty() ? "\n" + help : "");
+    else if (bind >= Bind::GuitarGreen && bind <= Bind::GuitarBlue)
+        help = T(Binding(Bind::GuitarGreen).Help);
+    else
+        help = TF("The Switch button for %s. You can set several buttons: any one of them works.", T(d.Name));
     return help; // what else uses the buttons is on the picture (DrawButtons)
 }
 
