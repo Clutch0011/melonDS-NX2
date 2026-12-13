@@ -19,6 +19,7 @@
 #include "UiRender.h"
 
 #include <algorithm>
+#include <math.h>
 #include <stddef.h>
 
 #include "Log.h"
@@ -264,6 +265,14 @@ void UiRender::Quad(float x, float y, float w, float h, float u0, float v0, floa
         v.Color = c;
         v.LocalX = v.X - (px + pw * 0.5f);
         v.LocalY = v.Y - (py + ph * 0.5f);
+        const float dx = v.X - TurnX, dy = v.Y - TurnY;
+        switch (DrawTurn)
+        {
+        case 1: v.X = TurnX - dy; v.Y = TurnY + dx; break;
+        case 2: v.X = TurnX - dx; v.Y = TurnY - dy; break;
+        case 3: v.X = TurnX + dy; v.Y = TurnY - dx; break;
+        default: break;
+        }
         v.HalfW = halfW;
         v.HalfH = halfH;
         v.Radius = r;
@@ -307,6 +316,13 @@ void UiRender::Glyph(GLuint atlas, float x, float y, float w, float h,
 {
     UseTexture(atlas);
     Quad(x, y, w, h, u0, v0, u1, v1, color, 0.f, 0.f, ModeGlyph, 0.f);
+}
+
+void UiRender::SetTurn(int turns, float x, float y)
+{
+    DrawTurn = turns & 3;
+    TurnX = roundf(x * PixelScale);
+    TurnY = roundf(y * PixelScale);
 }
 
 void UiRender::PushClip(float x, float y, float w, float h)

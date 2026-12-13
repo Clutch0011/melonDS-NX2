@@ -1339,13 +1339,19 @@ void SettingsScreen::DrawPreview(UiRender& ui)
             const float x = x0 + s.X * scale, y = y0 + s.Y * scale, sw = s.W * scale, sh = s.H * scale;
             ui.Rect(x, y, sw, sh, s.Bottom ? 0xFF96601C : 0xFF3A6BA3);
             ui.Outline(x, y, sw, sh, 0x80000000, 0, 1);
+            // The name stands as the DS's picture does (Game rotation).
             const char* name = s.Bottom ? T("Bottom") : T("Top");
+            const bool sideways = display.Rotation & 1;
+            const float along = sideways ? sh : sw, across = sideways ? sw : sh;
+            const float cx = x + sw / 2, cy = y + sh / 2;
             for (const float size : {13.f, 11.f}) // the larger one that fits, if any
             {
                 const float nw = Font.Measure(name, size, FontWeight::Medium);
-                if (nw + 4 > sw || size + 5 > sh)
+                if (nw + 4 > along || size + 5 > across)
                     continue;
-                Font.Draw(ui, x + (sw - nw) / 2, y + sh / 2 - size * 0.7f, name, size, 0xFFFFFFFF, FontWeight::Medium);
+                ui.SetTurn(display.Rotation, cx, cy);
+                Font.Draw(ui, cx - nw / 2, cy - size * 0.7f, name, size, 0xFFFFFFFF, FontWeight::Medium);
+                ui.SetTurn(0);
                 break;
             }
         }
