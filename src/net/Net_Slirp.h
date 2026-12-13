@@ -39,7 +39,20 @@ namespace melonDS
 class Net_Slirp : public NetDriver
 {
 public:
-    explicit Net_Slirp(const Platform::SendPacketCallback& callback) noexcept;
+    // The host's own address on its network, in host byte order (IP 0: not
+    // known). With it, the DS gets that address from DHCP instead of one
+    // that exists only behind libslirp: games tell it to the other players,
+    // and two DSes behind the same router connect to each other's directly.
+    struct HostNetwork
+    {
+        u32 IP = 0;
+        u32 Mask = 0;
+        u32 Gateway = 0;
+    };
+
+    explicit Net_Slirp(const Platform::SendPacketCallback& callback) noexcept
+        : Net_Slirp(callback, HostNetwork()) {}
+    Net_Slirp(const Platform::SendPacketCallback& callback, const HostNetwork& host) noexcept;
     Net_Slirp(const Net_Slirp&) = delete;
     Net_Slirp& operator=(const Net_Slirp&) = delete;
     Net_Slirp(Net_Slirp&& other) noexcept;
@@ -55,6 +68,8 @@ private:
     static int SlirpCbAddPoll(int fd, int events, void* opaque) noexcept;
     static ssize_t SlirpCbSendPacket(const void* buf, size_t len, void* opaque) noexcept;
     void HandleDNSFrame(u8* data, int len) noexcept;
+    bool HandleARPFrame(const u8* data, int len) noexcept;
+    int PatchDHCPReply(const u8* data, int len, u8* out) const noexcept;
 
     Platform::SendPacketCallback Callback;
     pollfd PollList[PollListMax] {};
@@ -62,6 +77,7 @@ private:
     FIFO<u32, (0x8000 >> 2)> RXBuffer {};
     u32 IPv4ID = 0;
     Slirp* Ctx = nullptr;
+    HostNetwork Host; // IP 0: the DS is on libslirp's own network
 };
 }
 #endif // NET_SLIRP_H

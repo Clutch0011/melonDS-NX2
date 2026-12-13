@@ -55,7 +55,9 @@ melonDS::Net& DSNet();
 // main loop stops it when the game ends. Takes the sockets. EnsureInternet
 // returns whether it is on; after a failed start it is not tried again
 // before StopInternet. It starts even when the Switch itself is not
-// connected (nifm), with a notice.
+// connected (nifm), with a notice. The DS gets the Switch's own address on
+// its network: games tell it to players behind the same router, who then
+// connect to it directly.
 bool EnsureInternet();
 void StopInternet();
 bool InternetOn();
@@ -72,7 +74,8 @@ InternetNotice TakeInternetNotice();
 // The DS's frames through melonAP while the internet is on (Platform's
 // Net_* calls, main thread), with the time each call took; Recv with len 0
 // is a check that found nothing. Counted for a log line a second; DHCP,
-// DNS, new TCP connections and resets are described in the log.
+// DNS, new TCP connections and resets, the other ends of UDP and the
+// commands with which games arrange a match are described in the log.
 void NoteInternetSend(const u8* frame, int len, u64 us);
 void NoteInternetRecv(const u8* frame, int len, u64 us);
 
