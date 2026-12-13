@@ -44,9 +44,10 @@ enum class SettingId
     Cheats,
     GbaSlot,
     // Display
+    SwitchPosition,
     ScreenLayout,
     ScreenSizing,
-    ScreenRotation,
+    GameRotation,
     RotateButtons,
     ScreenGap,
     ScreenSwap,
@@ -169,8 +170,23 @@ enum RendererChoice { kRendererSoftware, kRendererOpenGL };
 constexpr int kMaxRenderScale = 4;
 // FastForwardSpeed: 2x, 3x, 4x, or as fast as each frame's time allows.
 enum FastForwardSpeedChoice { kFastForward2x, kFastForward3x, kFastForward4x, kFastForwardMax };
-// ScreenLayout, ScreenSizing and ScreenRotation use the order of
-// ScreenLayoutType, ScreenSizing and ScreenRotation (ScreenLayout.h);
+// SwitchPosition: how the console is held; the game, touch, the in-game menu
+// and the messages turn with it. GameRotation: the DS's pictures only, for
+// games played with the DS held sideways.
+enum SwitchPositionChoice { kPositionLandscape, kPositionLeftUp, kPositionRightUp, kPositionUpsideDown };
+enum GameRotationChoice { kGameUpright, kGameLeft, kGameRight, kGame180 };
+// Either of them in quarter turns clockwise on the Switch's screen, the
+// values of ScreenRotation (ScreenLayout.h) and View::Turn.
+inline int QuarterTurns(int choice)
+{
+    static const int kTurns[4] = {0, 3, 1, 2};
+    return kTurns[choice & 3];
+}
+// ScreenLayout: as the player sees the screens. Stacked is ScreenLayout.h's
+// natural layout: with the game turned left or right, the screens stand side
+// by side, as on a DS held that way.
+enum LayoutChoice { kLayoutStacked, kLayoutSideBySide, kLayoutHybrid };
+// ScreenSizing uses the order of ScreenSizing (ScreenLayout.h);
 // Pacing that of the Pacing enum in main.cpp; FrameQueue that of FrameQueue
 // (Video.h); AudioLatency that of Audio::kTargets.
 
@@ -296,6 +312,10 @@ private:
         std::map<SettingId, int> Values;
         // Lines of this section that are not known settings, kept in order.
         std::vector<std::pair<std::string, std::string>> Extra;
+        // The layout as read, and the one rotation there was up to 2.0
+        // (ScreenLayoutType and ScreenRotation): see MoveOldRotation.
+        int OldLayout = -1, OldRotation = -1;
+        bool OldNames = false; // the layout by a name of 2.0
     };
 
     void ParseLine(Section& section, const std::string& key, const std::string& value, int line);
@@ -304,6 +324,11 @@ private:
     static std::string SectionExtra(const Section& section, const std::string& key);
     bool SetSectionExtra(Section& section, const std::string& key, const std::string& value);
     void WriteSection(FILE* f, const Section& section, bool all) const;
+    // Up to 2.0, screen.rotation turned the screens and the layout went by
+    // the Switch's own sides: puts both into today's settings so that the
+    // screens stay where they were (only with vertical at 90 or 270 degrees,
+    // two small screens side by side, the two change places).
+    void MoveOldRotation();
 
     SettingValues Global = Defaults();
     BindValues Binds = DefaultBinds();

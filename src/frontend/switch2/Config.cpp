@@ -29,6 +29,7 @@
 #include "Archive.h"
 #include "Lang.h"
 #include "Log.h"
+#include "ScreenLayout.h"
 #include "Util.h"
 
 namespace Switch2
@@ -40,6 +41,7 @@ namespace
 constexpr const char* kFileName = "config.ini";
 constexpr const char* kTempName = "config.ini.tmp";
 constexpr const char* kGbaRomKey = "gba.rom"; // Config::GbaRom
+constexpr const char* kOldRotationKey = "screen.rotation"; // up to 2.0, see MoveOldRotation
 
 const int kGapPixels[] = {0, 1, 8, 16, 32, 64, 90, 128};
 
@@ -94,24 +96,33 @@ std::vector<SettingDef> MakeSettings()
                   "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip"}});
 
     // -------------------------------------------------------------- Display
+    s.push_back({S::SwitchPosition, C::Display, T::Choice, "screen.position", "Switch position",
+                 "How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are "
+                 "turned to match, and each DS screen is as wide as the Switch's screen. The game list and "
+                 "Settings stay in landscape.",
+                 true, kPositionLandscape, {"landscape", "left_up", "right_up", "upside_down"},
+                 {"Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
-                 "How the two DS screens are arranged. Natural keeps the top screen above the bottom "
-                 "one, also when rotated; Hybrid shows one screen large and both small beside it.",
-                 true, 0, {"natural", "vertical", "horizontal", "hybrid"},
-                 {"Natural", "Vertical", "Side by side", "Hybrid"}});
+                 "How the two DS screens are arranged, as you see them. Hybrid shows one screen large and both "
+                 "small beside it; where it would only make the screens smaller, as in portrait, they are "
+                 "stacked instead.",
+                 true, kLayoutStacked, {"stacked", "horizontal", "hybrid"},
+                 {"Stacked", "Side by side", "Hybrid"}});
     s.push_back({S::ScreenSizing, C::Display, T::Choice, "screen.sizing", "Sizing",
                  "How the space is shared between the screens. Auto makes the screen the game draws its "
                  "main picture on larger, and both even when it shows 3D on both.",
                  true, 0, {"even", "top", "bottom", "auto", "top_only", "bottom_only"},
                  {"Even", "Emphasise top", "Emphasise bottom", "Auto", "Top only", "Bottom only"}});
-    s.push_back({S::ScreenRotation, C::Display, T::Choice, "screen.rotation", "Rotation",
-                 "Turns the DS screens, for holding the Switch upright. Touch follows, and with Turn buttons "
-                 "too (below) the D-pad and A, B, X and Y as well. The menus stay as they are.",
-                 true, 0, {"0", "90", "180", "270"},
-                 {"0\xC2\xB0", "90\xC2\xB0", "180\xC2\xB0", "270\xC2\xB0"}});
+    s.push_back({S::GameRotation, C::Display, T::Choice, "screen.game_rotation", "Game rotation",
+                 "Turns the DS's pictures only, for games played with the DS held sideways like a book. Left "
+                 "puts the touch screen on the right, Right puts it on the left. The menus stay as they are. To "
+                 "hold the Switch itself upright, use Switch position.",
+                 true, kGameUpright, {"off", "left", "right", "180"},
+                 {"Off", "Left", "Right", "180\xC2\xB0"}});
     s.push_back({S::RotateButtons, C::Display, T::Toggle, "screen.rotate_buttons", "Turn buttons too",
                  "Turns the D-pad and A, B, X and Y with the screens, so that up on the D-pad is up as you "
-                 "hold the Switch turned. When off, they work as with the Switch held normally.",
+                 "hold the Switch turned, with the Joy-Con attached. In the in-game menu the D-pad turns, and A, "
+                 "B, X and Y stay as printed on the buttons. When off, they work as with the Switch held normally.",
                  true, 0});
     s.push_back({S::ScreenGap, C::Display, T::Choice, "screen.gap", "Screen gap",
                  "Space between the two screens, in pixels of the Switch's screen.",
@@ -584,10 +595,34 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
             return;
         }
     }
+    if (key == kOldRotationKey)
+    {
+        static const char* const kOld[] = {"0", "90", "180", "270"};
+        for (int i = 0; i < 4; i++)
+            if (value == kOld[i])
+                section.OldRotation = i;
+        return;
+    }
     if (!d)
     {
         section.Extra.push_back({key, value});
         return;
+    }
+    if (d->Id == SettingId::ScreenLayout)
+    {
+        // The first two names are those of 2.0 and before for "stacked".
+        static const char* const kNames[] = {"natural", "vertical", "horizontal", "hybrid", "stacked"};
+        static const int kLayouts[] = {screenLayout_Natural, screenLayout_Vertical, screenLayout_Horizontal,
+                                       screenLayout_Hybrid, screenLayout_Natural};
+        for (int i = 0; i < 5; i++)
+        {
+            if (!strcasecmp(value.c_str(), kNames[i]))
+            {
+                section.OldLayout = kLayouts[i]; // MoveOldRotation puts it into Values
+                section.OldNames = i < 2;
+                return;
+            }
+        }
     }
     if (!ParseValue(*d, value, v))
     {
@@ -596,6 +631,51 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
         return;
     }
     section.Values[d->Id] = v;
+}
+
+void Config::MoveOldRotation()
+{
+    // The layout as seen with the console turned by the rotation: up to 2.0,
+    // vertical and horizontal were meant on the Switch's own screen.
+    auto seen = [](int layout, int rotation) {
+        switch (layout)
+        {
+        case screenLayout_Vertical: return rotation & 1 ? kLayoutSideBySide : kLayoutStacked;
+        case screenLayout_Horizontal: return rotation & 1 ? kLayoutStacked : kLayoutSideBySide;
+        case screenLayout_Hybrid: return kLayoutHybrid;
+        default: return kLayoutStacked;
+        }
+    };
+    auto position = [](int rotation) {
+        int choice = 0;
+        while (QuarterTurns(choice) != rotation)
+            choice++;
+        return choice;
+    };
+
+    bool old = false;
+    const int globalRotation = std::max(GlobalSection.OldRotation, 0);
+    const int globalLayout = std::max(GlobalSection.OldLayout, 0);
+    const int globalSeen = seen(globalLayout, globalRotation);
+    auto move = [&](Section& s, bool global) {
+        const int rotation = s.OldRotation >= 0 ? s.OldRotation : globalRotation;
+        const int layout = seen(s.OldLayout >= 0 ? s.OldLayout : globalLayout, rotation);
+        if (s.OldLayout >= 0 || (!global && layout != globalSeen))
+            s.Values[SettingId::ScreenLayout] = layout;
+        if (s.OldRotation >= 0)
+            s.Values[SettingId::SwitchPosition] = position(s.OldRotation);
+        old = old || s.OldRotation >= 0 || s.OldNames;
+        s.OldRotation = s.OldLayout = -1;
+        s.OldNames = false;
+    };
+    move(GlobalSection, true);
+    for (auto& [name, section] : Games)
+        move(section, false);
+    if (old)
+    {
+        LogPrint("config: the screen rotation of 2.0 and before is now the Switch position\n");
+        Changed = true;
+    }
 }
 
 void Config::Load()
@@ -658,6 +738,7 @@ void Config::Load()
     }
     fclose(f);
 
+    MoveOldRotation();
     for (const auto& [id, value] : GlobalSection.Values)
         if (AllowedForAllGames(id, value))
             Global[(size_t)id] = value;

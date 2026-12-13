@@ -42,28 +42,17 @@ namespace Switch2
 namespace
 {
 
-// Layout, in logical pixels of the 1280x720 screen.
+// Sizes, in logical pixels; where things are: GameMenu::Layout.
 constexpr float kPanelW = 340;
-constexpr float kFooterY = 664;
-constexpr float kFooterH = 56;
 constexpr float kEntryTop = 120;
 constexpr float kEntryStep = 56;
 constexpr float kEntryH = 48;
-constexpr float kCardX = 364, kCardY = 24, kCardW = 892, kCardH = 616;
+constexpr float kMargin = 24; // around the page's card
+constexpr float kPageTop = 92; // from the card's top to its rows
 // The display page leaves the middle free, where the screens usually are.
-constexpr float kDisplayX = 856, kDisplayW = 400;
+constexpr float kDisplayW = 400;
 constexpr float kRowH = 56, kRowStep = 62;
-
-// The slot grid.
-constexpr int kColumns = 4;
-constexpr float kGridX = kCardX + 28, kGridY = kCardY + 92;
-constexpr float kCellW = 194, kThumbH = 146, kCellGap = 20, kGridRowStep = 210;
-constexpr float kUndoY = kGridY + 2 * kGridRowStep + 4, kUndoH = 48;
-constexpr float kGridW = kColumns * kCellW + (kColumns - 1) * kCellGap;
-
-// The cheat list.
-constexpr float kCheatTop = kCardY + 92;
-constexpr float kCheatBottom = kCardY + kCardH - 84;
+constexpr float kThumbH = 146, kGridRowStep = 210, kUndoH = 48;
 constexpr float kCheatRowH = 52, kCheatRowStep = 58, kCheatHeaderH = 40;
 
 constexpr int kRepeatDelay = 15;
@@ -79,8 +68,8 @@ constexpr u64 kRight = HidNpadButton_Right | HidNpadButton_StickLRight;
 const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
 const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
 
-const SettingId kDisplayRows[] = {SettingId::ScreenLayout, SettingId::ScreenSizing, SettingId::ScreenRotation,
-                                  SettingId::RotateButtons, SettingId::ScreenSwap};
+const SettingId kDisplayRows[] = {SettingId::SwitchPosition, SettingId::ScreenLayout, SettingId::ScreenSizing,
+                                  SettingId::ScreenSwap, SettingId::GameRotation, SettingId::RotateButtons};
 constexpr int kDisplayCount = sizeof(kDisplayRows) / sizeof(kDisplayRows[0]);
 
 u32 WithAlpha(u32 color, u32 alpha)
@@ -176,6 +165,69 @@ bool GameMenu::CheatsOn() const
 int GameMenu::DisplayValue(SettingId id) const
 {
     return Game.GameKey.empty() ? Cfg.Get(id) : Cfg.Get(id, Game.GameKey);
+}
+
+bool GameMenu::Portrait() const
+{
+    return QuarterTurns(DisplayValue(SettingId::SwitchPosition)) & 1;
+}
+
+GameMenu::Shape GameMenu::Layout(Entry page) const
+{
+    Shape s;
+    s.Tall = Portrait();
+    s.W = s.Tall ? UiRender::kHeight : UiRender::kWidth;
+    s.H = s.Tall ? UiRender::kWidth : UiRender::kHeight;
+
+    // Portrait: the footer's message has a line of its own above the hints.
+    const float footerH = s.Tall ? 92 : 56;
+    s.Footer = {0, s.H - footerH, s.W, footerH};
+    s.HintY = s.Footer.Y + (s.Tall ? 50 : 15);
+    s.MessageY = s.Footer.Y + (s.Tall ? 14 : 17);
+
+    const float entriesH = kEntryTop + (int)Entry::Count * kEntryStep;
+    if (s.Tall)
+        s.Panel = {0, s.Footer.Y - entriesH, s.W, entriesH};
+    else
+        s.Panel = {0, 0, kPanelW, s.Footer.Y};
+    s.EntryTop = s.Panel.Y + kEntryTop;
+
+    // Below the codes, about the selected one: more lines in portrait.
+    const float cheatAboutH = s.Tall ? 128 : 84;
+    if (s.Tall)
+    {
+        // At the bottom, as high as the page needs, so that the game shows
+        // above it.
+        float h = 0;
+        switch (page)
+        {
+        case Entry::SaveStates: h = kPageTop + 3 * kGridRowStep + 8; break;
+        case Entry::Cheats: h = std::clamp(kPageTop + CheatContentHeight() + 8 + cheatAboutH, 400.f, 1000.f); break;
+        case Entry::Display: h = kPageTop + kDisplayCount * kRowStep + 120; break;
+        case Entry::GbaSlot: h = 620; break;
+        default: break;
+        }
+        s.Card = {kMargin, s.Footer.Y - kMargin - h, s.W - 2 * kMargin, h};
+    }
+    else if (page == Entry::Display)
+        s.Card = {s.W - kMargin - kDisplayW, kMargin, kDisplayW, kPageTop + kDisplayCount * kRowStep + 150};
+    else
+        s.Card = {kPanelW + kMargin, kMargin, s.W - kPanelW - 2 * kMargin, s.Footer.Y - 2 * kMargin};
+
+    s.GridX = s.Card.X + 28;
+    s.GridY = s.Card.Y + kPageTop;
+    s.Columns = s.Tall ? 3 : 4;
+    s.CellW = s.Tall ? 193 : 194;
+    const float gridW = s.Card.W - 56;
+    s.CellStepX = s.CellW + (gridW - s.Columns * s.CellW) / (s.Columns - 1);
+    if (s.Tall)
+        s.Undo = {s.GridX + 2 * s.CellStepX, s.GridY + 2 * kGridRowStep, s.CellW, kThumbH};
+    else
+        s.Undo = {s.GridX, s.GridY + 2 * kGridRowStep + 4, gridW, kUndoH};
+
+    s.CheatTop = s.Card.Y + kPageTop;
+    s.CheatBottom = s.Card.Y + s.Card.H - cheatAboutH;
+    return s;
 }
 
 bool GameMenu::PageFocusable(Entry entry) const
@@ -348,7 +400,8 @@ void GameMenu::BuildCheatRows()
 
 float GameMenu::CheatViewHeight() const
 {
-    return kCheatBottom - kCheatTop;
+    const Shape s = Layout(Entry::Cheats);
+    return s.CheatBottom - s.CheatTop;
 }
 
 float GameMenu::CheatContentHeight() const
@@ -617,36 +670,40 @@ GameMenu::Action GameMenu::UpdateStates(u64 down, u64 nav)
         return Action::None;
     }
 
+    const bool tall = Portrait();
+    const int columns = Layout().Columns;
     if (SlotSel == kUndoCell)
     {
+        // In portrait it is the grid's last cell.
         if (nav & kUp)
-            SlotSel = kColumns + kColumns - 1;
+            SlotSel = tall ? kUndoCell - columns : SaveStates::kSlots - 1;
         else if (nav & kLeft)
-            FocusOn = Focus::Entries;
+        {
+            if (tall)
+                SlotSel = kUndoCell - 1;
+            else
+                FocusOn = Focus::Entries;
+        }
         else if ((down & HidNpadButton_A) && CanUndo)
             return Action::UndoLoad;
         return Action::None;
     }
 
-    const int col = SlotSel % kColumns, row = SlotSel / kColumns;
+    const int col = SlotSel % columns, row = SlotSel / columns;
     if (nav & kLeft)
     {
-        if (col == 0)
-            FocusOn = Focus::Entries;
-        else
+        // Back to the list on the left; in portrait only B closes the page.
+        if (col > 0)
             SlotSel--;
+        else if (!tall)
+            FocusOn = Focus::Entries;
     }
-    else if ((nav & kRight) && col < kColumns - 1)
+    else if ((nav & kRight) && col < columns - 1)
         SlotSel++;
     else if ((nav & kUp) && row > 0)
-        SlotSel -= kColumns;
+        SlotSel -= columns;
     else if (nav & kDown)
-    {
-        if (row == 0)
-            SlotSel += kColumns;
-        else
-            SlotSel = kUndoCell;
-    }
+        SlotSel = std::min(SlotSel + columns, tall && row == 2 ? SlotSel : kUndoCell);
     if (SlotSel == kUndoCell)
         return Action::None;
 
@@ -684,7 +741,7 @@ GameMenu::Action GameMenu::UpdateStates(u64 down, u64 nav)
 
 GameMenu::Action GameMenu::UpdateCheats(u64 down, u64 nav)
 {
-    if (down & (HidNpadButton_B | kLeft))
+    if (down & (HidNpadButton_B | (Portrait() ? 0 : kLeft)))
     {
         FocusOn = Focus::Entries;
         return Action::None;
@@ -744,7 +801,11 @@ GameMenu::Action GameMenu::UpdateGba(u64 down, u64 nav)
 
     const GbaRow row = GbaRowAt(GbaSel);
     if (nav & kLeft)
-        return row == GbaRow::Rom ? LeaveGba() : ChangeGba(GbaSel, -1, false);
+    {
+        if (row == GbaRow::Rom)
+            return Portrait() ? Action::None : LeaveGba();
+        return ChangeGba(GbaSel, -1, false);
+    }
     if (nav & kRight)
         return row == GbaRow::Rom ? Action::None : ChangeGba(GbaSel, 1, false);
     if (down & HidNpadButton_A)
@@ -792,8 +853,10 @@ void GameMenu::HandleTouch(bool touching, float x, float y, Action& action)
     else if (touching && TouchWasDown)
     {
         // The cheat list scrolls by dragging.
-        const bool inList = Selected == Entry::Cheats && !Prompt.Open && TouchStartX >= kCardX &&
-                            TouchStartX < kCardX + kCardW && TouchStartY >= kCheatTop && TouchStartY < kCheatBottom;
+        const Shape s = Layout();
+        const bool inList = Selected == Entry::Cheats && PageShown() && !Prompt.Open &&
+                            s.Card.Has(TouchStartX, TouchStartY) && TouchStartY >= s.CheatTop &&
+                            TouchStartY < s.CheatBottom;
         if (inList)
         {
             if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
@@ -841,10 +904,11 @@ void GameMenu::Tap(float x, float y, Action& action)
         return;
     }
 
-    if (x < kPanelW && y < kFooterY)
+    const Shape s = Layout();
+    if (ListShown() && s.Panel.Has(x, y))
     {
-        const int index = (int)floorf((y - kEntryTop) / kEntryStep);
-        if (index >= 0 && index < (int)Entry::Count && y - kEntryTop - index * kEntryStep < kEntryH)
+        const int index = (int)floorf((y - s.EntryTop) / kEntryStep);
+        if (index >= 0 && index < (int)Entry::Count && y - s.EntryTop - index * kEntryStep < kEntryH)
         {
             // Leaving the GBA page after a change asks about a reset first.
             if (Selected == Entry::GbaSlot && FocusOn == Focus::Page && Gba.Inserted != GbaAtEntry)
@@ -859,6 +923,8 @@ void GameMenu::Tap(float x, float y, Action& action)
         return;
     }
 
+    if (!PageShown() || !s.Card.Has(x, y))
+        return;
     switch (Selected)
     {
     case Entry::SaveStates:
@@ -867,16 +933,16 @@ void GameMenu::Tap(float x, float y, Action& action)
             return;
         for (int i = 0; i < SaveStates::kSlots; i++)
         {
-            const float cx = kGridX + (i % kColumns) * (kCellW + kCellGap);
-            const float cy = kGridY + (i / kColumns) * kGridRowStep;
-            if (x >= cx && x < cx + kCellW && y >= cy && y < cy + kThumbH + 50)
+            const float cx = s.GridX + (i % s.Columns) * s.CellStepX;
+            const float cy = s.GridY + (i / s.Columns) * kGridRowStep;
+            if (x >= cx && x < cx + s.CellW && y >= cy && y < cy + kThumbH + 50)
             {
                 SlotSel = i;
                 FocusOn = Focus::Page;
                 return;
             }
         }
-        if (x >= kGridX && x < kGridX + kGridW && y >= kUndoY && y < kUndoY + kUndoH)
+        if (s.Undo.Has(x, y))
         {
             SlotSel = kUndoCell;
             FocusOn = Focus::Page;
@@ -887,9 +953,9 @@ void GameMenu::Tap(float x, float y, Action& action)
     }
     case Entry::Cheats:
     {
-        if (!Game.HasROM || x < kCardX || x >= kCardX + kCardW || y < kCheatTop || y >= kCheatBottom)
+        if (!Game.HasROM || y < s.CheatTop || y >= s.CheatBottom)
             return;
-        const float offset = y - kCheatTop + CheatScroll;
+        const float offset = y - s.CheatTop + CheatScroll;
         for (int i = 0; i < (int)CheatRows.size(); i++)
         {
             const CheatRow& r = CheatRows[i];
@@ -905,8 +971,8 @@ void GameMenu::Tap(float x, float y, Action& action)
     }
     case Entry::Display:
     {
-        const float top = kCardY + 92;
-        if (x < kDisplayX || x >= kDisplayX + kDisplayW || y < top)
+        const float top = s.Card.Y + kPageTop;
+        if (y < top)
             return;
         const int index = (int)floorf((y - top) / kRowStep);
         if (index < 0 || index >= kDisplayCount || y - top - index * kRowStep >= kRowH)
@@ -925,8 +991,8 @@ void GameMenu::Tap(float x, float y, Action& action)
     }
     case Entry::GbaSlot:
     {
-        const float top = kCardY + 92;
-        if (!GbaUsable() || x < kCardX || x >= kCardX + kCardW || y < top)
+        const float top = s.Card.Y + kPageTop;
+        if (!GbaUsable() || y < top)
             return;
         const int index = (int)floorf((y - top) / kRowStep);
         if (index < 0 || index >= GbaRowCount() || y - top - index * kRowStep >= kRowH)
@@ -958,21 +1024,26 @@ void GameMenu::Render(UiRender& ui)
 
     // The paused game shows through, dimmer; less so on the display page,
     // whose settings change it.
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, Selected == Entry::Display ? 0x50000000 : 0xA8000000);
+    ui.Rect(0, 0, ui.Width(), ui.Height(), Selected == Entry::Display ? 0x50000000 : 0xA8000000);
 
+    const bool page = PageShown();
     switch (Selected)
     {
     case Entry::SaveStates:
-        DrawStates(ui, FocusOn == Focus::Page);
+        if (page)
+            DrawStates(ui, FocusOn == Focus::Page);
         break;
     case Entry::Cheats:
-        DrawCheats(ui, FocusOn == Focus::Page);
+        if (page)
+            DrawCheats(ui, FocusOn == Focus::Page);
         break;
     case Entry::Display:
-        DrawDisplay(ui, FocusOn == Focus::Page);
+        if (page)
+            DrawDisplay(ui, FocusOn == Focus::Page);
         break;
     case Entry::GbaSlot:
-        DrawGba(ui, FocusOn == Focus::Page);
+        if (page)
+            DrawGba(ui, FocusOn == Focus::Page);
         break;
     case Entry::Continue:
         DrawNote(ui, T("Continue"), T("Back to the game. B and the Menu hotkey also continue."));
@@ -1000,7 +1071,8 @@ void GameMenu::Render(UiRender& ui)
         break;
     }
 
-    DrawEntries(ui);
+    if (ListShown())
+        DrawEntries(ui);
     DrawFooter(ui);
     if (Prompt.Open)
         DrawDialog(ui);
@@ -1011,21 +1083,22 @@ void GameMenu::Render(UiRender& ui)
 void GameMenu::DrawEntries(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, kPanelW, kFooterY, WithAlpha(c.Sidebar, 0xF4));
+    const Shape g = Layout();
+    ui.Rect(g.Panel.X, g.Panel.Y, g.Panel.W, g.Panel.H, WithAlpha(c.Sidebar, 0xF4));
 
     // The game: icon, title, and that it waits.
-    const float iconSize = 64, ix = 20, iy = 22;
+    const float iconSize = 64, ix = 20, iy = g.Panel.Y + 22;
     ui.Rect(ix, iy, iconSize, iconSize, c.IconTile, 10);
     if (Icon.Id)
         ui.Image(Icon, ix, iy, iconSize, iconSize);
-    const float tx = ix + iconSize + 16, tw = kPanelW - tx - 16;
+    const float tx = ix + iconSize + 16, tw = g.Panel.W - tx - 16;
     Font.Draw(ui, tx, iy + 8, Game.Title.c_str(), 19, c.Ink, FontWeight::Medium, tw);
     Font.Draw(ui, tx, iy + 38, Game.Detail.c_str(), 14, c.Dim, FontWeight::Regular, tw);
-    ui.Rect(20, 104, kPanelW - 40, 1, c.Line);
+    ui.Rect(20, g.Panel.Y + 104, g.Panel.W - 40, 1, c.Line);
 
     for (int i = 0; i < (int)Entry::Count; i++)
     {
-        const float x = 16, w = kPanelW - 32, y = kEntryTop + i * kEntryStep;
+        const float x = 16, w = g.Panel.W - 32, y = g.EntryTop + i * kEntryStep;
         const bool current = i == (int)Selected;
         const bool focused = current && FocusOn == Focus::Entries && !Prompt.Open;
         if (focused)
@@ -1064,6 +1137,13 @@ void GameMenu::DrawEntries(UiRender& ui)
             break;
         }
         float right = x + w - 18;
+        // In portrait the page is not beside the list: the entry opens it.
+        if (g.Tall && PageFocusable((Entry)i))
+        {
+            right -= Font.Measure(kChevronRight, 22, FontWeight::Medium);
+            Font.Draw(ui, right, y + 9, kChevronRight, 22, current ? c.Accent : c.Faint, FontWeight::Medium);
+            right -= 12;
+        }
         if (!value.empty())
         {
             const float vw = Font.Measure(value.c_str(), 15);
@@ -1082,74 +1162,96 @@ void GameMenu::DrawEntries(UiRender& ui)
 void GameMenu::DrawNote(UiRender& ui, const char* title, const std::string& text)
 {
     const Palette& c = Theme::Colors();
-    const float x = kCardX, w = kCardW;
-    ui.Rect(x, kCardY, w, 150, WithAlpha(c.Panel, 0xF4), 18);
-    Font.Draw(ui, x + 28, kCardY + 24, title, 22, c.Ink, FontWeight::Medium, w - 56);
-    Font.DrawWrapped(ui, x + 28, kCardY + 66, w - 56, text.c_str(), 16, c.Dim);
+    const Shape g = Layout();
+    Box note = g.Card;
+    note.H = 150;
+    if (g.Tall)
+    {
+        // Right above the list.
+        note.H = 66 + Font.WrappedHeight(note.W - 56, text.c_str(), 16) + 24;
+        note.Y = g.Panel.Y - kMargin - note.H;
+    }
+    ui.Rect(note.X, note.Y, note.W, note.H, WithAlpha(c.Panel, 0xF4), 18);
+    Font.Draw(ui, note.X + 28, note.Y + 24, title, 22, c.Ink, FontWeight::Medium, note.W - 56);
+    Font.DrawWrapped(ui, note.X + 28, note.Y + 66, note.W - 56, text.c_str(), 16, c.Dim);
+}
+
+void GameMenu::DrawCard(UiRender& ui, const Shape& g, const char* title)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(g.Card.X, g.Card.Y, g.Card.W, g.Card.H, WithAlpha(c.Panel, 0xF4), 18);
+    Font.Draw(ui, g.Card.X + 28, g.Card.Y + 24, title, 22, c.Ink, FontWeight::Medium, g.Card.W - 56);
 }
 
 void GameMenu::DrawStates(UiRender& ui, bool focused)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(kCardX, kCardY, kCardW, kCardH, WithAlpha(c.Panel, 0xF4), 18);
-    Font.Draw(ui, kCardX + 28, kCardY + 24, T("Save states"), 22, c.Ink, FontWeight::Medium);
+    const Shape g = Layout();
+    DrawCard(ui, g, T("Save states"));
 
     if (!Game.HasROM)
     {
-        Font.DrawWrapped(ui, kCardX + 28, kCardY + 66, kCardW - 56,
+        Font.DrawWrapped(ui, g.Card.X + 28, g.Card.Y + 66, g.Card.W - 56,
                          T("Save states are kept next to a game's ROM; the firmware has none."), 16, c.Dim);
         return;
     }
 
     std::string where = TF("%s to .ml8", Game.StateName.c_str());
-    Font.Draw(ui, kCardX + 28, kCardY + 56, where.c_str(), 14, c.Dim, FontWeight::Regular, kCardW - 56);
+    Font.Draw(ui, g.Card.X + 28, g.Card.Y + 56, where.c_str(), 14, c.Dim, FontWeight::Regular, g.Card.W - 56);
 
     for (int i = 0; i < SaveStates::kSlots; i++)
     {
         const SlotView& s = Slots[i];
-        const float x = kGridX + (i % kColumns) * (kCellW + kCellGap);
-        const float y = kGridY + (i / kColumns) * kGridRowStep;
+        const float x = g.GridX + (i % g.Columns) * g.CellStepX;
+        const float y = g.GridY + (i / g.Columns) * kGridRowStep;
         const bool selected = focused && SlotSel == i && !Prompt.Open;
 
         if (s.Exists && s.Picture.Id)
         {
-            ui.Image(s.Picture, x, y, kCellW, kThumbH);
+            ui.Image(s.Picture, x, y, g.CellW, kThumbH);
         }
         else if (s.Exists)
         {
-            ui.Rect(x, y, kCellW, kThumbH, c.IconTile, 8);
+            ui.Rect(x, y, g.CellW, kThumbH, c.IconTile, 8);
             const char* text = T("No picture");
-            const float tw = std::min(kCellW - 12, Font.Measure(text, 14));
-            Font.Draw(ui, x + (kCellW - tw) / 2, y + kThumbH / 2 - 9, text, 14, c.Faint, FontWeight::Regular,
-                      kCellW - 12);
+            const float tw = std::min(g.CellW - 12, Font.Measure(text, 14));
+            Font.Draw(ui, x + (g.CellW - tw) / 2, y + kThumbH / 2 - 9, text, 14, c.Faint, FontWeight::Regular,
+                      g.CellW - 12);
         }
         else
         {
-            ui.Outline(x, y, kCellW, kThumbH, c.Line, 8, 2);
+            ui.Outline(x, y, g.CellW, kThumbH, c.Line, 8, 2);
             const char* text = T("Empty");
-            const float tw = std::min(kCellW - 12, Font.Measure(text, 15));
-            Font.Draw(ui, x + (kCellW - tw) / 2, y + kThumbH / 2 - 10, text, 15, c.Faint, FontWeight::Regular,
-                      kCellW - 12);
+            const float tw = std::min(g.CellW - 12, Font.Measure(text, 15));
+            Font.Draw(ui, x + (g.CellW - tw) / 2, y + kThumbH / 2 - 10, text, 15, c.Faint, FontWeight::Regular,
+                      g.CellW - 12);
         }
         if (selected)
-            ui.Outline(x - 4, y - 4, kCellW + 8, kThumbH + 8, c.Accent, 10, 3);
+            ui.Outline(x - 4, y - 4, g.CellW + 8, kThumbH + 8, c.Accent, 10, 3);
 
         const std::string label = TF("Slot %d", i + 1);
         Font.Draw(ui, x + 2, y + kThumbH + 8, label.c_str(), 15, selected ? c.Accent : c.Ink, FontWeight::Medium);
         const std::string when = s.Exists ? FormatWhen(s.SavedAt) : "";
         Font.Draw(ui, x + 2, y + kThumbH + 30, s.Exists ? (when.empty() ? T("Saved") : when.c_str()) : "", 14, c.Dim,
-                  FontWeight::Regular, kCellW - 4);
+                  FontWeight::Regular, g.CellW - 4);
     }
 
     // Undo load.
     const bool undoSelected = focused && SlotSel == kUndoCell && !Prompt.Open;
-    ui.Rect(kGridX, kUndoY, kGridW, kUndoH, undoSelected ? c.Selection : c.Active, 12);
+    const Box& u = g.Undo;
+    ui.Rect(u.X, u.Y, u.W, u.H, undoSelected ? c.Selection : c.Active, 12);
     if (undoSelected)
-        ui.Outline(kGridX - 3, kUndoY - 3, kGridW + 6, kUndoH + 6, c.Accent, 14, 3);
-    Font.Draw(ui, kGridX + 22, kUndoY + 13,
-              T(CanUndo ? "Undo load: back to where the game was before the last load"
-                        : "Undo load: nothing loaded yet"),
-              17, CanUndo ? c.Ink : c.Faint, FontWeight::Regular, kGridW - 44);
+        ui.Outline(u.X - 3, u.Y - 3, u.W + 6, u.H + 6, c.Accent, 14, 3);
+    const char* undo = T(CanUndo ? "Undo load: back to where the game was before the last load"
+                                 : "Undo load: nothing loaded yet");
+    const u32 undoInk = CanUndo ? c.Ink : c.Faint;
+    if (g.Tall)
+    {
+        const float h = Font.WrappedHeight(u.W - 28, undo, 14);
+        Font.DrawWrapped(ui, u.X + 14, u.Y + std::max(8.f, (u.H - h) / 2), u.W - 28, undo, 14, undoInk);
+    }
+    else
+        Font.Draw(ui, u.X + 22, u.Y + 13, undo, 17, undoInk, FontWeight::Regular, u.W - 44);
 }
 
 void GameMenu::DrawToggle(UiRender& ui, float right, float y, float h, bool on, bool dim)
@@ -1164,28 +1266,28 @@ void GameMenu::DrawToggle(UiRender& ui, float right, float y, float h, bool on, 
 void GameMenu::DrawCheats(UiRender& ui, bool focused)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(kCardX, kCardY, kCardW, kCardH, WithAlpha(c.Panel, 0xF4), 18);
-    Font.Draw(ui, kCardX + 28, kCardY + 24, T("Cheats"), 22, c.Ink, FontWeight::Medium);
+    const Shape g = Layout();
+    DrawCard(ui, g, T("Cheats"));
 
     if (!Game.HasROM)
     {
-        Font.DrawWrapped(ui, kCardX + 28, kCardY + 66, kCardW - 56, T("Cheats belong to a game; the firmware has none."),
+        Font.DrawWrapped(ui, g.Card.X + 28, g.Card.Y + 66, g.Card.W - 56, T("Cheats belong to a game; the firmware has none."),
                          16, c.Dim);
         return;
     }
     const std::string fileLine = Game.Cheats ? Game.CheatName : TF("%s: no file yet", Game.CheatName.c_str());
-    Font.Draw(ui, kCardX + 28, kCardY + 56, fileLine.c_str(), 14, c.Dim, FontWeight::Regular, kCardW - 56);
+    Font.Draw(ui, g.Card.X + 28, g.Card.Y + 56, fileLine.c_str(), 14, c.Dim, FontWeight::Regular, g.Card.W - 56);
 
     const bool on = CheatsOn();
-    const float rowX = kCardX + 16, rowW = kCardW - 32, right = rowX + rowW - 20;
-    ui.PushClip(kCardX, kCheatTop - 6, kCardW, CheatViewHeight() + 12);
+    const float rowX = g.Card.X + 16, rowW = g.Card.W - 32, right = rowX + rowW - 20;
+    ui.PushClip(g.Card.X, g.CheatTop - 6, g.Card.W, CheatViewHeight() + 12);
     for (int i = 0; i < (int)CheatRows.size(); i++)
     {
         const CheatRow& r = CheatRows[i];
-        const float y = kCheatTop + r.Y - CheatScroll;
-        if (y + r.H < kCheatTop - 6)
+        const float y = g.CheatTop + r.Y - CheatScroll;
+        if (y + r.H < g.CheatTop - 6)
             continue;
-        if (y > kCheatBottom)
+        if (y > g.CheatBottom)
             break;
         if (r.Type == CheatRow::Header)
         {
@@ -1232,13 +1334,13 @@ void GameMenu::DrawCheats(UiRender& ui, bool focused)
     if (content > view)
     {
         const float barH = std::max(40.f, view * view / content);
-        const float barY = kCheatTop + (view - barH) * (CheatScroll / (content - view));
-        ui.Rect(kCardX + kCardW - 10, kCheatTop, 4, view, c.Line, 2);
-        ui.Rect(kCardX + kCardW - 10, barY, 4, barH, c.Faint, 2);
+        const float barY = g.CheatTop + (view - barH) * (CheatScroll / (content - view));
+        ui.Rect(g.Card.X + g.Card.W - 10, g.CheatTop, 4, view, c.Line, 2);
+        ui.Rect(g.Card.X + g.Card.W - 10, barY, 4, barH, c.Faint, 2);
     }
 
     // About the selected row.
-    ui.Rect(kCardX + 28, kCheatBottom + 10, kCardW - 56, 1, c.Line);
+    ui.Rect(g.Card.X + 28, g.CheatBottom + 10, g.Card.W - 56, 1, c.Line);
     std::string about;
     if (CheatSel >= 0 && CheatSel < (int)CheatRows.size())
     {
@@ -1262,18 +1364,17 @@ void GameMenu::DrawCheats(UiRender& ui, bool focused)
                 about = std::string(T("Cheats are off (the first row).")) + " " + about;
         }
     }
-    Font.DrawWrapped(ui, kCardX + 28, kCheatBottom + 22, kCardW - 56, about.c_str(), 15, c.Dim);
+    Font.DrawWrapped(ui, g.Card.X + 28, g.CheatBottom + 22, g.Card.W - 56, about.c_str(), 15, c.Dim);
 }
 
 void GameMenu::DrawDisplay(UiRender& ui, bool focused)
 {
     const Palette& c = Theme::Colors();
-    const float x = kDisplayX, w = kDisplayW;
-    const float h = 92 + kDisplayCount * kRowStep + 150;
-    ui.Rect(x, kCardY, w, h, WithAlpha(c.Panel, 0xF4), 18);
-    Font.Draw(ui, x + 24, kCardY + 24, T("Display"), 22, c.Ink, FontWeight::Medium);
+    const Shape g = Layout();
+    DrawCard(ui, g, T("Display"));
+    const float x = g.Card.X, w = g.Card.W;
     const bool perGame = !Game.GameKey.empty();
-    Font.Draw(ui, x + 24, kCardY + 56, T(perGame ? "For this game" : "For all games"), 14,
+    Font.Draw(ui, x + 28, g.Card.Y + 56, T(perGame ? "For this game" : "For all games"), 14,
               perGame ? c.Accent : c.Dim);
 
     const float rowX = x + 12, rowW = w - 24, right = rowX + rowW - 16;
@@ -1281,7 +1382,7 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
     {
         const SettingId id = kDisplayRows[i];
         const SettingDef& d = Setting(id);
-        const float y = kCardY + 92 + i * kRowStep;
+        const float y = g.Card.Y + kPageTop + i * kRowStep;
         const bool selected = focused && i == DisplaySel && !Prompt.Open;
         if (selected)
         {
@@ -1323,12 +1424,12 @@ void GameMenu::DrawDisplay(UiRender& ui, bool focused)
                   std::max(40.f, valueLeft - rowX - 20 - 10));
     }
 
-    const float ty = kCardY + 92 + kDisplayCount * kRowStep + 12;
+    const float ty = g.Card.Y + kPageTop + kDisplayCount * kRowStep + 12;
     const char* text = T(perGame
         ? "Seen at once on the game behind. The dots mark this game's own values; Y goes back to the value of "
           "all games. The rest is in Settings."
         : "Seen at once on the game behind. The rest is in Settings.");
-    Font.DrawWrapped(ui, x + 24, ty, w - 48, text, 14, c.Dim);
+    Font.DrawWrapped(ui, x + 28, ty, w - 56, text, 14, c.Dim);
 }
 
 void GameMenu::DrawValueRow(UiRender& ui, float x, float y, float w, const char* name, const std::string& value,
@@ -1367,26 +1468,26 @@ void GameMenu::DrawValueRow(UiRender& ui, float x, float y, float w, const char*
 void GameMenu::DrawGba(UiRender& ui, bool focused)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(kCardX, kCardY, kCardW, kCardH, WithAlpha(c.Panel, 0xF4), 18);
-    Font.Draw(ui, kCardX + 28, kCardY + 24, T("GBA slot"), 22, c.Ink, FontWeight::Medium);
+    const Shape g = Layout();
+    DrawCard(ui, g, T("GBA slot"));
     if (!GbaUsable())
     {
-        Font.DrawWrapped(ui, kCardX + 28, kCardY + 66, kCardW - 56,
+        Font.DrawWrapped(ui, g.Card.X + 28, g.Card.Y + 66, g.Card.W - 56,
                          Gba.Available
                              ? T("The GBA slot is set for each game; in the DS menu it is empty.")
                              : T("The DSi has no GBA slot. Set Console to DS in Settings > Emulation to use one."),
                          16, c.Dim);
         return;
     }
-    Font.Draw(ui, kCardX + 28, kCardY + 56, T("For this game"), 14, c.Accent);
+    Font.Draw(ui, g.Card.X + 28, g.Card.Y + 56, T("For this game"), 14, c.Accent);
 
-    const float rowX = kCardX + 16, rowW = kCardW - 32;
+    const float rowX = g.Card.X + 16, rowW = g.Card.W - 32;
     const int choice = GbaChoice();
     const bool own = Cfg.Overrides(SettingId::GbaSlot, Game.GameKey);
     const int rows = GbaRowCount();
     for (int i = 0; i < rows; i++)
     {
-        const float y = kCardY + 92 + i * kRowStep;
+        const float y = g.Card.Y + kPageTop + i * kRowStep;
         const bool selected = focused && i == GbaSel && !Prompt.Open;
         switch (GbaRowAt(i))
         {
@@ -1412,8 +1513,8 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     }
 
     // What the slot holds now, or why not.
-    float ty = kCardY + 92 + rows * kRowStep + 10;
-    ui.Rect(kCardX + 28, ty, kCardW - 56, 1, c.Line);
+    float ty = g.Card.Y + kPageTop + rows * kRowStep + 10;
+    ui.Rect(g.Card.X + 28, ty, g.Card.W - 56, 1, c.Line);
     ty += 16;
     std::string state;
     u32 ink = c.Ink;
@@ -1426,13 +1527,13 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
         state = T("In the slot: nothing");
     else
         state = TF("In the slot: %s", Gba.Inserted.c_str());
-    ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, state.c_str(), 17, ink) + 12;
+    ty = Font.DrawWrapped(ui, g.Card.X + 28, ty, g.Card.W - 56, state.c_str(), 17, ink) + 12;
 
     // Auto has its own help, then that of the add-on it puts in.
     int shown = choice;
     if (choice == kGbaAuto)
     {
-        ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56,
+        ty = Font.DrawWrapped(ui, g.Card.X + 28, ty, g.Card.W - 56,
                               T("Puts in the add-on this game is known to use: the Rumble Pak, the Memory Expansion "
                                 "Pak or the Guitar Grip. For other games the slot stays empty; a solar sensor or a "
                                 "GBA game you choose yourself."),
@@ -1471,16 +1572,17 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
         break;
     }
     if (*help)
-        ty = Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56, T(help), 15, c.Dim) + 10;
-    Font.DrawWrapped(ui, kCardX + 28, ty, kCardW - 56,
+        ty = Font.DrawWrapped(ui, g.Card.X + 28, ty, g.Card.W - 56, T(help), 15, c.Dim) + 10;
+    Font.DrawWrapped(ui, g.Card.X + 28, ty, g.Card.W - 56,
                      T("Most games look at the GBA slot only when they start: reset after a change."), 15, c.Dim);
 }
 
 void GameMenu::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, kFooterY, UiRender::kWidth, kFooterH, WithAlpha(c.Sidebar, 0xF4));
-    ui.Rect(0, kFooterY, UiRender::kWidth, 1, c.Line);
+    const Shape g = Layout();
+    ui.Rect(0, g.Footer.Y, g.Footer.W, g.Footer.H, WithAlpha(c.Sidebar, 0xF4));
+    ui.Rect(0, g.Footer.Y, g.Footer.W, 1, c.Line);
 
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
@@ -1539,39 +1641,41 @@ void GameMenu::DrawFooter(UiRender& ui)
         add("B", "Continue", HidNpadButton_B);
     }
 
-    float right = UiRender::kWidth - 28;
+    float right = g.W - 28;
     for (auto it = Hints.rbegin(); it != Hints.rend(); ++it)
     {
         const float labelW = Font.Measure(it->Label, 16);
         const float w = 26 + 8 + labelW;
         const float x = right - w;
-        const float y = kFooterY + 15;
+        const float y = g.HintY;
         ui.Rect(x, y, 26, 26, c.Chip, 13);
         const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
         Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
         Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
         it->X = x - 8;
-        it->Y = kFooterY;
+        it->Y = g.Tall ? y - 12 : g.Footer.Y;
         it->W = w + 16;
-        it->H = kFooterH;
+        it->H = g.H - it->Y;
         right = x - 24;
     }
 
     const bool message = !Message.empty();
-    Font.Draw(ui, 28, kFooterY + 17, message ? Message.c_str() : T("Paused: the game waits while the menu is open"), 16,
+    if (g.Tall)
+        right = g.W;
+    Font.Draw(ui, 28, g.MessageY, message ? Message.c_str() : T("Paused: the game waits while the menu is open"), 16,
               message ? (MessageWarn ? c.Warn : c.Accent) : c.Dim, FontWeight::Regular, std::max(0.f, right - 28 - 16));
 }
 
 void GameMenu::DrawDialog(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x80000000);
+    ui.Rect(0, 0, ui.Width(), ui.Height(), 0x80000000);
 
     // Taller when the text needs more than its three lines (translations).
     const float w = 580;
     const float textH = Font.WrappedHeight(w - 64, Prompt.Text.c_str(), 16);
-    const float h = std::max(236.f, 70 + textH + 16 + 46 + 28), x = (UiRender::kWidth - w) / 2,
-                y = (UiRender::kHeight - h) / 2 - 20;
+    const float h = std::max(236.f, 70 + textH + 16 + 46 + 28), x = (ui.Width() - w) / 2,
+                y = (ui.Height() - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
     Font.Draw(ui, x + 32, y + 28, Prompt.Title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
     Font.DrawWrapped(ui, x + 32, y + 70, w - 64, Prompt.Text.c_str(), 16, c.Dim);
@@ -1601,8 +1705,8 @@ void GameMenu::DrawDialog(UiRender& ui)
 void GameMenu::DrawBusy(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x80000000);
-    const float w = 460, h = 110, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2 - 20;
+    ui.Rect(0, 0, ui.Width(), ui.Height(), 0x80000000);
+    const float w = 460, h = 110, x = (ui.Width() - w) / 2, y = (ui.Height() - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
     const float tw = std::min(w - 48, Font.Measure(Busy.c_str(), 20, FontWeight::Medium));
     Font.Draw(ui, x + (w - tw) / 2, y + 28, Busy.c_str(), 20, c.Ink, FontWeight::Medium, w - 48);

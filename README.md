@@ -54,6 +54,8 @@ and play at full speed. DSi mode is experimental.
   written back into `firmware.bin` (keep a copy of your dump) or, with the built-in firmware, into `wfcsettings.bin`
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in
   `config.ini`
+- **Portrait mode:** Settings > Display > Switch position turns the game, touch, the in-game menu and the messages for
+  holding the Switch upright, with each DS screen as wide as the Switch's screen; may be set per game
 - **In-game menu** (ZL + ZR): 8 save-state slots with thumbnails and undo, cheats (`.mch`, same format as the Qt
   frontend; codes can be imported from a `usrcheat.dat` database), close lid, reset, display layout, settings
 - **Save states** use the same file names and format as the Qt frontend (`.ml1`–`.ml8`), so they can be shared with PC
