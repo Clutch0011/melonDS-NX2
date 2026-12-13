@@ -283,7 +283,7 @@ void SettingsScreen::BuildRows()
         map.IsMap = true;
         map.Name = T("Button layout");
         map.Value = T("Open");
-        map.Help = T("Every button of the Switch and what it does, on the whole screen.");
+        map.Help = T("The current buttons on the whole screen. Press a button to see what it does.");
         Rows.push_back(map);
     }
     for (int i = 0; i < (int)SettingId::Count; i++)
@@ -573,6 +573,7 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
         return UpdateCapture(held, touching, touchX, touchY);
 
     Action action = Action::None;
+    Held = held & ~(u64)HidNpadButton_B; // B goes back
     down |= PendingDown;
     PendingDown = 0;
 
@@ -605,6 +606,7 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
         return UpdateHome(down, nav);
     if (Shown == Level::Map)
     {
+        // The other buttons light up on the picture while held.
         if (down & HidNpadButton_B)
             Shown = Level::Category;
         return Action::None;
@@ -1040,7 +1042,7 @@ void SettingsScreen::Render(UiRender& ui)
     {
         DrawHeader(ui);
         ButtonMap::DrawLarge(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), Cfg.Effective(GameKeyName),
-                             kHeaderH + 8, kFooterY - 14);
+                             Held, kHeaderH + 8, kFooterY - 14);
         DrawFooter(ui);
         return;
     }
@@ -1647,8 +1649,8 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         add("B", "Back", HidNpadButton_B);
         left = T(HasGuitarGrip(Value(SettingId::GbaSlot)) ? "With the Guitar Grip in the GBA slot."
                  : GameKeyName.empty()                    ? "Settings for every game"
-                 : Cfg.OverridesBinds(GameKeyName)        ? "With buttons of this game's own."
-                                                          : "The same buttons as for all games.");
+                 : Cfg.OverridesBinds(GameKeyName)        ? "This game has buttons of its own."
+                                                          : "Uses the buttons of all games.");
     }
     else if (!Rows.empty() && Rows[Selected].IsBind)
     {

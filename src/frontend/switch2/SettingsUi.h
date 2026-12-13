@@ -187,6 +187,7 @@ private:
     std::vector<Row> Rows;
 
     int RepeatFrames = 0;
+    u64 Held = 0; // the buttons, for Level::Map
     u64 PendingDown = 0;
     bool TouchWasDown = false;
     bool Dragging = false;
