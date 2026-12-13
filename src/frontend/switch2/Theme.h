@@ -51,6 +51,12 @@ struct Palette
 // Basic Black), read once at startup.
 namespace Theme
 {
+    // The app icon's colors (res/switch2/icon.jpg, the two DS screens), for
+    // the pictures in the settings: the right Joy-Con and the top screen,
+    // the left one and the bottom screen.
+    constexpr u32 kIconRed = 0xFFC84A4C;
+    constexpr u32 kIconBlue = 0xFF1EB4C3;
+
     void Load();
     bool Dark();
     const Palette& Colors();

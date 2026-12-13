@@ -94,6 +94,15 @@ public:
     // The height DrawWrapped would take.
     float WrappedHeight(float width, const char* text, float size, FontWeight weight = FontWeight::Regular,
                         const Marks* marks = nullptr);
+    // The lines DrawWrapped would draw. whole: false when a word was broken
+    // because it is wider than a line.
+    std::vector<std::string> WrappedLines(float width, const char* text, float size, FontWeight weight, bool* whole);
+
+    // Draws one character with its middle at a point, to a quarter of a
+    // surface pixel: the middle of its ink, or of an icon's box (UiIcons),
+    // which is size wide and high.
+    void DrawCentered(UiRender& ui, float x, float y, u32 codepoint, float size, u32 color,
+                      FontWeight weight = FontWeight::Regular);
 
     // Whether every character of the text is in the faces (titles in other
     // scripts fall back to the file name).
@@ -125,10 +134,12 @@ private:
                    float maxWidth, const Marks* marks, const char* byteMarks);
     // DrawWrapped, or with no ui only the layout.
     float Wrap(UiRender* ui, float x, float y, float width, const char* text, float size, u32 color,
-               FontWeight weight, const Marks* marks);
+               FontWeight weight, const Marks* marks, std::vector<std::string>* lines = nullptr,
+               bool* whole = nullptr);
     // The face that has the codepoint, preferring the weight's own; -1 if none.
     int FaceFor(u32 codepoint, FontWeight weight) const;
-    const Glyph* GetGlyph(UiRender* ui, int face, u32 codepoint, int pixelSize);
+    // shiftX, shiftY: the glyph moved right and down, in quarters of a pixel.
+    const Glyph* GetGlyph(UiRender* ui, int face, u32 codepoint, int pixelSize, int shiftX = 0, int shiftY = 0);
     float Advance(int face, u32 codepoint, int pixelSize);
     void ClearAtlas();
 
@@ -139,7 +150,7 @@ private:
     // The two built-in weights, then the shared fonts (no weights of their own).
     static constexpr int kBuiltinFaces = 2;
     static constexpr int kFaces = kBuiltinFaces + 5;
-    // Not a face: the icons of UiIcons.h, drawn from shapes.
+    // Not a face: the icons of UiIcons.h.
     static constexpr int kIconFace = kFaces;
     void LoadSharedFonts();
 

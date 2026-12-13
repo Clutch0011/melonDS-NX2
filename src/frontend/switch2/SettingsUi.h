@@ -48,8 +48,8 @@ struct SettingsContext
 
 // The settings screen, a screen of its own in two levels: first only the
 // categories (Emulation, Display, ...), then the chosen category's settings
-// with help for the selected one on the right (and for the screen layout a
-// picture of it). A toggles a switch, opens the
+// with help for the selected one on the right (and a picture of the screen
+// layout, or of what the buttons do). A toggles a switch, opens the
 // list of a choice, or opens a small box under a number to adjust it. For
 // all games, or for one game, whose own values then override those of all
 // games. Controller and touch. Changes go to the Config at once; the caller
@@ -77,7 +77,9 @@ public:
     void SetGbaRom(const std::string& path);
 
 private:
-    enum class Level { Home, Category }; // the category list, or one category's settings
+    // The category list, one category's settings, or (from Input) the
+    // Joy-Cons with what every button does.
+    enum class Level { Home, Category, Map };
     enum class Popup { None, Choice, Number };
 
     struct Box
@@ -96,6 +98,8 @@ private:
         // The GBA game's ROM, under GBA slot when that is a GBA game: A
         // asks the caller for the list (Action::PickGbaRom).
         bool IsGbaRom = false;
+        // Opens Level::Map.
+        bool IsMap = false;
         // Rows that only show something (not settings).
         std::string Name, Value, Help, Disabled;
     };
@@ -118,6 +122,9 @@ private:
     int ChoiceCount(const SettingDef& d) const;
     std::string LabelOf(const SettingDef& d, int value, const std::string& game) const;
     bool Overridden(SettingId id) const;
+    // With slot as the GBA slot's value, this game has the Guitar Grip in it,
+    // whose buttons then do nothing else (false for all games).
+    bool HasGuitarGrip(int slot) const;
     bool Changeable() const; // the selected row is a setting that can change
     bool Change(int direction, bool wrap); // the selected row; true if it changed
     bool Activate(); // A on the selected row; true if a value changed
@@ -154,6 +161,12 @@ private:
     // The Switch with the DS screens on it as the Display settings lay them
     // out, under the help of those settings.
     void DrawPreview(UiRender& ui);
+    // The Joy-Cons with the selected row's buttons lit, under the help of
+    // the Input settings.
+    void DrawButtons(UiRender& ui);
+    // At the bottom of the help of GBA slot, when the Guitar Grip is in it:
+    // that the buttons change.
+    void DrawGripNote(UiRender& ui);
     void DrawFooter(UiRender& ui);
     void DrawPopup(UiRender& ui);
 
@@ -176,6 +189,7 @@ private:
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
     std::vector<Hint> Hints;
     float HelpBottom = 0; // where the selected row's help ends, as last drawn
+    float GripNoteTop = 0; // where the last DrawGripNote began
     Box BackBox; // the header: back to the list, or close
 
     Popup PopupKind = Popup::None;

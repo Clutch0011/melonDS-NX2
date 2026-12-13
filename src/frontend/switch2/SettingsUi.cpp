@@ -24,6 +24,7 @@
 
 #include <switch.h>
 
+#include "ButtonMap.h"
 #include "Display.h"
 #include "GbaAuto.h"
 #include "Lang.h"
@@ -68,10 +69,12 @@ constexpr float kPreviewX = kHelpX + 12;
 constexpr float kPreviewW = kHelpW - 24;
 constexpr float kPreviewTop = 346;
 constexpr float kPreviewH = kFooterY - 8 - kPreviewTop;
-// Its colors are those of the app's icon (res/switch2/icon.jpg), which shows
-// the two DS screens: the top one red, the bottom one blue.
-constexpr u32 kIconRed = 0xFFC84A4C;
-constexpr u32 kIconBlue = 0xFF1EB4C3;
+// The picture of the buttons, in the same place but a little higher: below
+// the longest help of the Input settings.
+constexpr float kMapX = kHelpX + 6;
+constexpr float kMapW = kHelpW - 12;
+constexpr float kMapTop = 322;
+constexpr float kMapH = kFooterY - 8 - kMapTop;
 // Pop-ups under a row.
 constexpr float kItemH = 46;
 constexpr float kPopupPad = 6;
@@ -252,6 +255,13 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
     return "";
 }
 
+bool SettingsScreen::HasGuitarGrip(int slot) const
+{
+    if (GameKeyName.empty() || Value(SettingId::Console) == kConsoleDSi)
+        return false;
+    return (slot == kGbaAuto ? AutoGbaAddon(GameKeyName) : slot) == kGbaGuitar;
+}
+
 void SettingsScreen::BuildRows()
 {
     Rows.clear();
@@ -259,6 +269,16 @@ void SettingsScreen::BuildRows()
         return;
 
     const SettingCategory cat = (SettingCategory)Category;
+    if (cat == SettingCategory::Input)
+    {
+        Row map;
+        map.IsSetting = false;
+        map.IsMap = true;
+        map.Name = T("Button layout");
+        map.Value = T("Open");
+        map.Help = T("Every button of the Switch and what it does, on the whole screen.");
+        Rows.push_back(map);
+    }
     for (int i = 0; i < (int)SettingId::Count; i++)
     {
         const SettingDef& d = Setting((SettingId)i);
@@ -552,6 +572,12 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
         return UpdatePopup(down, nav);
     if (Shown == Level::Home)
         return UpdateHome(down, nav);
+    if (Shown == Level::Map)
+    {
+        if (down & HidNpadButton_B)
+            Shown = Level::Category;
+        return Action::None;
+    }
     return UpdateCategory(down, nav);
 }
 
@@ -620,6 +646,13 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
         }
         else if ((down & HidNpadButton_Y) && ResetSelected())
             action = Action::Changed;
+        return action;
+    }
+
+    if (!Rows.empty() && Rows[Selected].IsMap)
+    {
+        if (down & HidNpadButton_A)
+            Shown = Level::Map;
         return action;
     }
 
@@ -731,12 +764,16 @@ void SettingsScreen::Tap(float x, float y, Action& action)
 
     if (BackBox.Contains(x, y))
     {
-        if (Shown == Level::Category)
+        if (Shown == Level::Map)
+            Shown = Level::Category;
+        else if (Shown == Level::Category)
             Shown = Level::Home;
         else
             action = Action::Close;
         return;
     }
+    if (Shown == Level::Map)
+        return;
 
     if (Shown == Level::Home)
     {
@@ -773,6 +810,8 @@ void SettingsScreen::Tap(float x, float y, Action& action)
             if (GameKeyName.empty())
                 StartCapture(Rows[index].BindId);
         }
+        else if (Rows[index].IsMap)
+            Shown = Level::Map;
         else if (Rows[index].IsGbaRom)
         {
             if (Rows[index].Disabled.empty())
@@ -895,27 +934,20 @@ std::string SettingsScreen::BindHelp(Bind bind) const
     const BindDef& d = Binding(bind);
     std::string help;
     if (d.Hotkey)
-        help = std::string(T(d.Help)) + "\n" +
-               T("Press A and then the buttons together: the hotkey works while all of them are held. Its "
-                 "buttons do not reach the DS while it does.");
+    {
+        help = T(d.Help);
+        if (GameKeyName.empty()) // only changed there
+            help += std::string("\n") +
+                    T("Press A and then the buttons together: the hotkey works while all of them are held. Its "
+                      "buttons do not reach the DS while it does.");
+    }
     else
         help = TF("The Switch buttons that press %s. Press A and then one button, or several together: any of "
                   "them presses it.", T(d.Name));
-
-    // Other bindings on the same buttons.
-    const u64 mine = Cfg.GetBind(bind);
-    std::string shared;
-    for (Bind other : BindingRows())
-    {
-        if (other == bind || !(Cfg.GetBind(other) & mine))
-            continue;
-        const BindDef& o = Binding(other);
-        shared += shared.empty() ? "" : ", ";
-        shared += std::string(T(o.Name)) + " (" + ButtonsLabel(Cfg.GetBind(other), o.Hotkey) + ")";
-    }
-    if (!shared.empty())
-        help += "\n" + TF("Shares buttons with: %s.", shared.c_str());
-    return help;
+    // Only in some games: the picture leaves them out in the others.
+    if (bind >= Bind::GuitarGreen && bind <= Bind::GuitarBlue)
+        help = T(Binding(Bind::GuitarGreen).Help) + (GameKeyName.empty() ? "\n" + help : "");
+    return help; // what else uses the buttons is on the picture (DrawButtons)
 }
 
 void SettingsScreen::DrawCapture(UiRender& ui)
@@ -974,6 +1006,14 @@ void SettingsScreen::Render(UiRender& ui)
 
     const Palette& c = Theme::Colors();
     ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, c.Ground);
+    if (Shown == Level::Map)
+    {
+        DrawHeader(ui);
+        ButtonMap::DrawLarge(ui, Font, Cfg.GetBinds(), HasGuitarGrip(Value(SettingId::GbaSlot)), Cfg.Effective(GameKeyName),
+                             kHeaderH + 8, kFooterY - 14);
+        DrawFooter(ui);
+        return;
+    }
     if (Shown == Level::Home)
         DrawHome(ui);
     else
@@ -984,6 +1024,8 @@ void SettingsScreen::Render(UiRender& ui)
     if (PopupKind != Popup::None)
         DrawPopup(ui);
     DrawPreview(ui); // over the pop-up's dimming
+    DrawButtons(ui);
+    DrawGripNote(ui);
     if (Capture != CapturePhase::None)
         DrawCapture(ui);
 }
@@ -1006,9 +1048,12 @@ void SettingsScreen::DrawHeader(UiRender& ui)
     {
         // The way back to the list, and where this is.
         Font.Draw(ui, 28, 22, kChevronLeft, 34, c.Accent, FontWeight::Medium);
-        const std::string where = std::string(T("Settings")) + "  \xC2\xB7  " + scope;
-        Font.Draw(ui, 58, 16, where.c_str(), 15, scopeInk, FontWeight::Regular, kHelpX - 58 - 24);
-        Font.Draw(ui, 58, 38, CategoryName((SettingCategory)Category), 24, c.Ink, FontWeight::Medium);
+        // The buttons are the same for every game, but for the Guitar Grip's.
+        const bool map = Shown == Level::Map, own = !map || HasGuitarGrip(Value(SettingId::GbaSlot));
+        const std::string dot = "  \xC2\xB7  ";
+        const std::string where = T("Settings") + (own ? dot + scope : "") + (map ? dot + CategoryName(SettingCategory::Input) : "");
+        Font.Draw(ui, 58, 16, where.c_str(), 15, own ? scopeInk : c.Dim, FontWeight::Regular, kHelpX - 58 - 24);
+        Font.Draw(ui, 58, 38, map ? T("Button layout") : CategoryName((SettingCategory)Category), 24, c.Ink, FontWeight::Medium);
     }
     BackBox = {0, 0, 420, kHeaderH - 8};
 }
@@ -1116,7 +1161,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
         if (r.IsGbaRom && !disabled && Cfg.GbaRom(GameKeyName).empty())
             valueInk = c.Warn;
-        else if (!choosable && !r.IsBind && !disabled)
+        else if (!choosable && !r.IsBind && !r.IsMap && !disabled)
             valueInk = c.Dim;
 
         float valueLeft;
@@ -1336,8 +1381,8 @@ void SettingsScreen::DrawPreview(UiRender& ui)
         part(0, 0, totalL, totalB, c.Line, 10);
         part((grip - stick) / 2, totalB * 0.2f, stick, stick, c.Faint, stick / 2);
         part(totalL - (grip + stick) / 2, totalB * 0.55f, stick, stick, c.Faint, stick / 2);
-        part(grip - 2, 0, 3, totalB, kIconBlue, 0);
-        part(totalL - grip - 1, 0, 3, totalB, kIconRed, 0);
+        part(grip - 2, 0, 3, totalB, Theme::kIconBlue, 0);
+        part(totalL - grip - 1, 0, 3, totalB, Theme::kIconRed, 0);
         part(grip + 1, 0, length + 2 * kEdge - 2, totalB, 0xFF302C2D, 0);
         part(grip + kEdge, kEdge, length, breadth, 0xFF000000, 0);
 
@@ -1351,7 +1396,7 @@ void SettingsScreen::DrawPreview(UiRender& ui)
         for (const PlacedScreen& s : screens)
         {
             const float x = x0 + s.X * scale, y = y0 + s.Y * scale, sw = s.W * scale, sh = s.H * scale;
-            ui.Rect(x, y, sw, sh, s.Bottom ? kIconBlue : kIconRed);
+            ui.Rect(x, y, sw, sh, s.Bottom ? Theme::kIconBlue : Theme::kIconRed);
             ui.Outline(x, y, sw, sh, 0x80000000, 0, 1);
             // The name stands as the DS's picture does (Game rotation).
             const char* name = s.Bottom ? T("Bottom") : T("Top");
@@ -1486,6 +1531,43 @@ void SettingsScreen::DrawPopup(UiRender& ui)
     Font.Draw(ui, x + (w - rw) / 2, y + h - 30, range, 14, c.Dim);
 }
 
+void SettingsScreen::DrawButtons(UiRender& ui)
+{
+    if (Shown != Level::Category || (SettingCategory)Category != SettingCategory::Input || Rows.empty())
+        return;
+    const Row& r = Rows[Selected];
+    Bind selected = r.IsBind ? r.BindId : Bind::Count;
+    if (r.IsSetting && (r.Id == SettingId::FastForwardMode || r.Id == SettingId::FastForwardSpeed))
+        selected = Bind::FastForward;
+    ButtonMap::DrawSmall(ui, Font, Cfg.GetBinds(), HasGuitarGrip(Value(SettingId::GbaSlot)), selected, kMapX, kMapTop,
+                         kMapW, kMapH);
+}
+
+void SettingsScreen::DrawGripNote(UiRender& ui)
+{
+    if (Shown != Level::Category || Rows.empty() || !Rows[Selected].IsSetting || Rows[Selected].Id != SettingId::GbaSlot)
+        return;
+    // In the open list, what the highlighted value would give.
+    if (!HasGuitarGrip(PopupKind == Popup::Choice ? PopupValue : Value(SettingId::GbaSlot)))
+        return;
+
+    const Palette& c = Theme::Colors();
+    const float x = kPreviewX, w = kPreviewW, textX = kHelpX + 32, textW = kHelpW - 64;
+    const char* text = T("In the slot, the Guitar Grip takes these buttons over. See Input > Button layout.");
+    constexpr float kSize = 15, kPad = 14, kTitleH = 28, kGripH = 40;
+    const float textH = Font.WrappedHeight(textW, text, kSize);
+    // Without the sentence where the help is long (with the game running).
+    const float most = kFooterY - 8 - (HelpBottom + 8), full = kPad + kTitleH + kGripH + textH + kPad;
+    const bool told = full <= most;
+    const float h = told ? full : kPad + kTitleH + kGripH + 4, y = kFooterY - 8 - h;
+    ui.Rect(x, y, w, h, c.Ground, 14);
+    Font.Draw(ui, textX, y + kPad, T("The buttons change"), 17, c.Accent, FontWeight::Medium, textW);
+    ButtonMap::DrawGrip(ui, Font, Cfg.GetBinds(), textX, y + kPad + kTitleH + kGripH / 2 - 2, textW);
+    if (told)
+        Font.DrawWrapped(ui, textX, y + kPad + kTitleH + kGripH, textW, text, kSize, c.Ink);
+    GripNoteTop = y;
+}
+
 void SettingsScreen::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
@@ -1516,6 +1598,12 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         add("B", "Close", HidNpadButton_B);
         left = T(GameKeyName.empty() ? "Settings for every game" : "Settings for this game only");
     }
+    else if (Shown == Level::Map)
+    {
+        add("B", "Back", HidNpadButton_B);
+        left = T(HasGuitarGrip(Value(SettingId::GbaSlot)) ? "With the Guitar Grip in the GBA slot."
+                                                          : "The buttons are the same for every game.");
+    }
     else if (!Rows.empty() && Rows[Selected].IsBind)
     {
         if (GameKeyName.empty())
@@ -1542,6 +1630,8 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         }
         else if (!Rows.empty() && Rows[Selected].IsGbaRom && Rows[Selected].Disabled.empty())
             add("A", "Choose", HidNpadButton_A);
+        else if (!Rows.empty() && Rows[Selected].IsMap)
+            add("A", "Open", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
     }
     if (!left && Shown == Level::Category)
