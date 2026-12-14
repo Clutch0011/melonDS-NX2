@@ -1,0 +1,93 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#include "Question.h"
+
+#include <algorithm>
+
+#include <switch.h>
+
+#include "Lang.h"
+#include "Theme.h"
+#include "UiFont.h"
+
+namespace Switch2
+{
+
+Question::Answer Question::Update(u64 down, u64 nav)
+{
+    if (nav & (HidNpadButton_Left | HidNpadButton_StickLLeft))
+        Choice = 0;
+    else if (nav & (HidNpadButton_Right | HidNpadButton_StickLRight))
+        Choice = 1;
+    if (!(down & (HidNpadButton_A | HidNpadButton_B)))
+        return Answer::None;
+    Open = false;
+    return !(down & HidNpadButton_B) && Choice == 1 ? Answer::Yes : Answer::No;
+}
+
+bool Question::Tap(float x, float y)
+{
+    for (int i = 0; i < 2; i++)
+    {
+        if (x >= ButtonX[i] && x < ButtonX[i] + ButtonW && y >= ButtonY && y < ButtonY + ButtonH)
+        {
+            Choice = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Question::Render(UiRender& ui, UiFont& font)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(0, 0, ui.Width(), ui.Height(), 0x80000000);
+
+    // Taller when the text needs more than its three lines (translations).
+    const float w = 580;
+    const float textH = font.WrappedHeight(w - 64, Text.c_str(), 16);
+    const float h = std::max(236.f, 70 + textH + 16 + 46 + 28), x = (ui.Width() - w) / 2,
+                y = (ui.Height() - h) / 2 - 20;
+    ui.Rect(x, y, w, h, c.Panel, 20);
+    font.Draw(ui, x + 32, y + 28, Title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
+    font.DrawWrapped(ui, x + 32, y + 70, w - 64, Text.c_str(), 16, c.Dim);
+
+    const char* labels[2] = {Cancel.empty() ? T("Cancel") : Cancel.c_str(), Confirm.c_str()};
+    // As wide as the longer label needs (translations run longer).
+    const float bw = std::max({160.f, font.Measure(labels[0], 17, FontWeight::Medium) + 40,
+                               font.Measure(labels[1], 17, FontWeight::Medium) + 40}),
+                bh = 46, by = y + h - 28 - bh;
+    ButtonW = bw;
+    ButtonH = bh;
+    ButtonY = by;
+    for (int i = 0; i < 2; i++)
+    {
+        const float bx = x + w - 32 - bw - (1 - i) * (bw + 16);
+        ButtonX[i] = bx;
+        const bool sel = Choice == i;
+        ui.Rect(bx, by, bw, bh, sel ? c.Chip : c.Active, bh / 2);
+        if (sel)
+            ui.Outline(bx - 3, by - 3, bw + 6, bh + 6, c.Accent, bh / 2 + 3, 3);
+        const float lw = font.Measure(labels[i], 17, FontWeight::Medium);
+        font.Draw(ui, bx + (bw - lw) / 2, by + 12, labels[i], 17, sel ? c.ChipInk : (i == 1 ? c.Warn : c.Ink),
+                  FontWeight::Medium);
+    }
+}
+
+}

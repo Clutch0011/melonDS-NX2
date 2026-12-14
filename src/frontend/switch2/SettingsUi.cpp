@@ -100,7 +100,6 @@ CardLayout Cards(int count, float bottom)
 constexpr u64 kCaptureTimeoutMS = 10000;
 
 const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
-const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
 
 // The settings DrawPreview shows, and Turn buttons too, so that the picture
 // stays while the cursor moves over them.
@@ -1165,13 +1164,12 @@ void SettingsScreen::DrawHome(UiRender& ui)
         u32 ink = c.Ink;
         if (clear)
             ink = Cfg.HasGame(GameKeyName) ? c.Warn : c.Faint;
-        DrawSettingsCard(ui, Font, kCardX, y, g.CardW, cards.H, name, help, ink, clear ? c.Faint : c.Dim, focused,
-                         !clear);
+        DrawSettingsCard(ui, Font, kCardX, y, g.CardW, cards.H, name, help, ink, clear ? c.Faint : c.Dim, focused);
     }
 }
 
 void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, float h, const char* name,
-                      const char* help, u32 ink, u32 helpInk, bool focused, bool opens)
+                      const char* help, u32 ink, u32 helpInk, bool focused)
 {
     const Palette& c = Theme::Colors();
     ui.Rect(x, y, w, h, focused ? c.Selection : c.Panel, 14);
@@ -1181,13 +1179,8 @@ void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, flo
         // An accent bar marks it too.
         ui.Rect(x + 12, y + 14, 4, h - 28, c.Accent, 2);
     }
-    font.Draw(ui, x + 30, y + 10, name, 20, ink, FontWeight::Medium, w - 30 - 60);
-    font.Draw(ui, x + 30, y + 38, help, 15, helpInk, FontWeight::Regular, w - 30 - 60);
-    if (opens)
-    {
-        const float cw = font.Measure(kChevronRight, 26, FontWeight::Medium);
-        font.Draw(ui, x + w - 24 - cw, y + 14, kChevronRight, 26, focused ? c.Accent : c.Faint, FontWeight::Medium);
-    }
+    font.Draw(ui, x + 30, y + 10, name, 20, ink, FontWeight::Medium, w - 2 * 30);
+    font.Draw(ui, x + 30, y + 38, help, 15, helpInk, FontWeight::Regular, w - 2 * 30);
 }
 
 void SettingsScreen::DrawRows(UiRender& ui)

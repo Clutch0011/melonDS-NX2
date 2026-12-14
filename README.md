@@ -28,7 +28,7 @@ and play at full speed. DSi mode is experimental.
 - **Renderers:** software and OpenGL (desktop GL 4.6 through Zink, up to 4× internal resolution), drawn at 1080p in
   both handheld and docked mode
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
-- **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About / Exit), ROM list, and a detail panel with
+- **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written

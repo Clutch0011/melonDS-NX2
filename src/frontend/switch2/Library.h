@@ -26,6 +26,7 @@
 #include <switch/types.h>
 
 #include "Emulator.h"
+#include "Question.h"
 #include "RomInfo.h"
 #include "UiRender.h"
 
@@ -36,11 +37,12 @@ class Config;
 class UiFont;
 
 // The screen outside a game: a sidebar (Recent, Games, Boot firmware,
-// Settings, About, Exit), the list of the current page and a panel with
+// Settings, About), the list of the current page and a panel with
 // the selected game's details. Controller and touch. The settings screen
 // itself is SettingsScreen. With the Switch held in portrait the details are
 // below the list, and the pages side by side below them; its Settings page is
-// then the settings' category list itself.
+// then the settings' category list itself. The plus button exits, after a
+// question.
 class Library
 {
 public:
@@ -72,7 +74,8 @@ public:
     // The category list on the Settings page (portrait): whether the cursor
     // is in it, its category (the one to open after OpenSettingsCategory),
     // going there, and going back to where the player was before.
-    bool AtSettings() const { return CurrentPage == Page::Settings && FocusOn == Focus::Content; }
+    // Not while the question to exit is open: the cursor is in that.
+    bool AtSettings() const { return CurrentPage == Page::Settings && FocusOn == Focus::Content && !ExitPrompt.Open; }
     int SettingsCategory() const { return CategoryIndex; }
     void ShowSettings(int category);
     void LeaveSettings();
@@ -91,7 +94,7 @@ public:
     std::string GameTitle(const std::string& path, RomInfo* info);
 
 private:
-    enum class Page { Recent, Games, Firmware, Settings, About, Exit, Count };
+    enum class Page { Recent, Games, Firmware, Settings, About, Count };
     enum class Focus { Sidebar, Content };
 
     struct Item
@@ -160,7 +163,7 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 7> MenuState() const;
+    std::array<int, 9> MenuState() const;
     std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
 
     // Lists a folder; false (and a message) if it cannot be opened, and
@@ -188,11 +191,12 @@ private:
     float MaxScroll(int list) const;
     void Activate(Action& action);
     // The sidebar's A on a page that does something (Settings, Boot
-    // firmware, Exit) rather than open a list.
+    // firmware) rather than open a list.
     void ActivatePage(Action& action);
     void OpenAllSettings(Action& action);
     void OpenGameSettings(Action& action);
     bool CanBootFirmware() const;
+    void AskExit();
     void Back();
     void HandleTouch(bool touching, float x, float y, Action& action);
     void Tap(float x, float y, Action& action);
@@ -217,7 +221,6 @@ private:
     void DrawCategories(UiRender& ui); // DrawSettings in portrait
     void DrawFirmware(UiRender& ui);
     void DrawAbout(UiRender& ui);
-    void DrawExit(UiRender& ui);
     void DrawFooter(UiRender& ui);
     // A message, or else the folder or what the page is.
     void DrawWhere(UiRender& ui, float w);
@@ -240,6 +243,7 @@ private:
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
 
+    Question ExitPrompt;   // the plus button's
     int CategoryIndex = 0; // AtSettings
     // Where ShowSettings was called from, until the player picks a page.
     bool HaveBackPage = false;
@@ -268,7 +272,7 @@ private:
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
 
     std::vector<Hint> Hints;
-    Box StartButton, SettingsButton, ExitButton, PageButton;
+    Box StartButton, SettingsButton, PageButton;
     Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
     std::vector<Box> CategoryBoxes;
 

@@ -250,12 +250,12 @@ private:
     float CancelX = 0, CancelY = 0, CancelW = 0, CancelH = 0;
 };
 
-// What the category list is made of, for the library's page too: a card (a
-// chevron when it opens something), and in the panel the category's help and
+// What the category list is made of, for the library's page too: a card (no
+// arrow on it: only A opens it), and in the panel the category's help and
 // the names of its settings, in columns, the last one at bottom at most. note:
 // after the help.
 void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, float h, const char* name,
-                      const char* help, u32 ink, u32 helpInk, bool focused, bool opens);
+                      const char* help, u32 ink, u32 helpInk, bool focused);
 void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, float x, float titleY, float textY,
                           float w, int columns, float bottom, const char* note = nullptr);
 

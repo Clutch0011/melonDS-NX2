@@ -26,6 +26,7 @@
 #include <switch/types.h>
 
 #include "Config.h"
+#include "Question.h"
 #include "SaveStates.h"
 #include "UiRender.h"
 
@@ -145,15 +146,10 @@ private:
         float Y = 0, H = 0;                // within the list
     };
 
-    struct Dialog
+    struct Dialog : Question
     {
-        bool Open = false;
-        std::string Title, Text, Confirm;
-        std::string Cancel; // empty: "Cancel"
         Action OnConfirm = Action::None;
         int SlotNum = 0;
-        int Choice = 0; // 0: Cancel (the default), 1: the action
-        float ButtonX[2] = {}, ButtonY = 0, ButtonW = 0, ButtonH = 0;
     };
 
     struct Hint
@@ -255,7 +251,6 @@ private:
     void DrawNote(UiRender& ui, const char* title, const std::string& text);
     void DrawCard(UiRender& ui, const Shape& s, const char* title);
     void DrawFooter(UiRender& ui);
-    void DrawDialog(UiRender& ui);
     void DrawBusy(UiRender& ui);
     void DrawToggle(UiRender& ui, float right, float y, float h, bool on, bool dim);
 

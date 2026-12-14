@@ -80,7 +80,7 @@ constexpr u64 kPageDown = HidNpadButton_R;
 
 constexpr size_t kMaxRecent = 30;
 
-const char* kPageNames[] = {"Recent", "Games", "Boot firmware", "Settings", "About", "Exit"};
+const char* kPageNames[] = {"Recent", "Games", "Boot firmware", "Settings", "About"};
 
 // A ROM's file still there (for a ROM in a zip, the zip).
 bool RomExists(const std::string& path)
@@ -564,12 +564,19 @@ void Library::ActivatePage(Action& action)
         if (CanBootFirmware())
             action = Action::BootFirmware;
         break;
-    case Page::Exit:
-        action = Action::Quit;
-        break;
     default:
         break;
     }
+}
+
+void Library::AskExit()
+{
+    ExitPrompt = Question();
+    ExitPrompt.Open = true;
+    ExitPrompt.Title = T("Exit melonDS NX2?");
+    ExitPrompt.Text = T("You return to the homebrew menu.");
+    ExitPrompt.Confirm = T("Exit");
+    TouchStale = TouchWasDown;
 }
 
 void Library::OpenAllSettings(Action& action)
@@ -601,7 +608,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     // button does something (an action, or a change on screen); a tapped
     // hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 7> before = MenuState();
+    const std::array<int, 9> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight | kPageUp | kPageDown;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
@@ -612,10 +619,10 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     return action;
 }
 
-std::array<int, 7> Library::MenuState() const
+std::array<int, 9> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
-            Cfg.Get(SettingId::FileNames), CategoryIndex};
+            Cfg.Get(SettingId::FileNames), CategoryIndex, (int)ExitPrompt.Open, ExitPrompt.Choice};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -628,8 +635,13 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     if (action != Action::None)
         return action;
 
+    if (ExitPrompt.Open)
+        return ExitPrompt.Update(down, down) == Question::Answer::Yes ? Action::Quit : Action::None;
     if (down & HidNpadButton_Plus)
-        return Action::Quit;
+    {
+        AskExit();
+        return action;
+    }
 
     // The pages are a column beside the list, in portrait a row below it: the
     // directions along them, the one into the list, and those that lead from
@@ -757,7 +769,7 @@ void Library::HandleTouch(bool touching, float x, float y, Action& action)
     }
     else if (touching && TouchWasDown)
     {
-        if (IsListPage() && Layout().Rows.Contains(TouchStartX, TouchStartY))
+        if (IsListPage() && !ExitPrompt.Open && Layout().Rows.Contains(TouchStartX, TouchStartY))
         {
             if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
                 Dragging = true;
@@ -790,6 +802,13 @@ void Library::Tap(float x, float y, Action& action)
         }
     }
 
+    if (ExitPrompt.Open)
+    {
+        if (ExitPrompt.Tap(x, y))
+            PendingDown |= HidNpadButton_A;
+        return;
+    }
+
     const Shape g = Layout();
     if (g.Nav.Contains(x, y))
     {
@@ -814,7 +833,7 @@ void Library::Tap(float x, float y, Action& action)
         OpenGameSettings(action);
         return;
     }
-    if ((ExitButton.Contains(x, y) || PageButton.Contains(x, y)) && !IsListPage())
+    if (PageButton.Contains(x, y) && !IsListPage())
     {
         ActivatePage(action);
         return;
@@ -1039,7 +1058,6 @@ void Library::Render(UiRender& ui)
     ui.Rect(0, 0, g.W, g.H, c.Ground);
     StartButton = Box();
     SettingsButton = Box();
-    ExitButton = Box();
     PageButton = Box();
     CategoryBoxes.clear();
 
@@ -1059,23 +1077,22 @@ void Library::Render(UiRender& ui)
         else
             DrawSettings(ui);
         break;
-    case Page::About:
-        DrawAbout(ui);
-        break;
     default:
-        DrawExit(ui);
+        DrawAbout(ui);
         break;
     }
     if (g.Tall)
     {
         DrawTabs(ui);
         DrawWhere(ui, g.W - 2 * 28);
-        if (CurrentPage != Page::About && CurrentPage != Page::Exit) // they have no panel
+        if (CurrentPage != Page::About) // it has no panel
             ui.Rect(28, g.Panel.Y + kTallWhereH, g.W - 2 * 28, 1, c.Line);
     }
     else
         DrawSidebar(ui);
     DrawFooter(ui);
+    if (ExitPrompt.Open)
+        ExitPrompt.Render(ui, Font);
 }
 
 void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u32 back)
@@ -1107,15 +1124,10 @@ void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u
         ui.Rect(x - 1, y + 8, 22, 4, ink, 1);
         ui.Rect(x + 6, y + 6, 8, 8, back, 4);
         break;
-    case Page::About:
+    default:
         ui.Outline(x, y, 20, 20, ink, 10, 2);
         ui.Rect(x + 9, y + 8, 2, 7, ink);
         ui.Rect(x + 9, y + 4, 2, 2, ink);
-        break;
-    default:
-        ui.Outline(x + 1, y + 2, 18, 18, ink, 9, 2);
-        ui.Rect(x + 7, y - 1, 6, 8, back);
-        ui.Rect(x + 9, y - 1, 2, 9, ink, 1);
         break;
     }
 }
@@ -1605,7 +1617,7 @@ void Library::DrawCategories(UiRender& ui)
     {
         const float y = g.Rows.Y + i * kCardStep;
         DrawSettingsCard(ui, Font, x, y, w, kCardH, CategoryName((SettingCategory)i), CategoryHelp((SettingCategory)i),
-                         c.Ink, c.Dim, inside && i == CategoryIndex, true);
+                         c.Ink, c.Dim, inside && i == CategoryIndex);
         CategoryBoxes.push_back({x, y, w, kCardH});
     }
 
@@ -1707,16 +1719,6 @@ void Library::DrawAbout(UiRender& ui)
     line("Data folder", kDataDir);
 }
 
-void Library::DrawExit(UiRender& ui)
-{
-    const Palette& c = Theme::Colors();
-    const Shape g = Layout();
-    const float x = g.Rows.X + (g.Tall ? 28 : 48), y = g.Tall ? g.TitleY + 46 : 220;
-    Font.Draw(ui, x, y, T("Exit melonDS NX2?"), 30, c.Ink, FontWeight::Medium);
-    Font.Draw(ui, x, y + 50, T("You return to the homebrew menu."), 18, c.Dim);
-    DrawButton(ui, ExitButton, x, y + 100, "A", "Exit", c.Warn, c.AccentInk);
-}
-
 void Library::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
@@ -1727,11 +1729,14 @@ void Library::DrawFooter(UiRender& ui)
     // What the buttons do here.
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
-    if (FocusOn == Focus::Sidebar)
+    if (ExitPrompt.Open)
     {
-        if (CurrentPage == Page::Exit)
-            add("A", "Exit", HidNpadButton_A);
-        else if (CurrentPage == Page::Firmware)
+        add("A", "Choose", HidNpadButton_A);
+        add("B", "Cancel", HidNpadButton_B);
+    }
+    else if (FocusOn == Focus::Sidebar)
+    {
+        if (CurrentPage == Page::Firmware)
         {
             if (CanBootFirmware())
                 add("A", "Boot", HidNpadButton_A);
