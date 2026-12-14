@@ -57,8 +57,8 @@ constexpr float kNavTop = 96;
 constexpr float kNavStep = 56;
 constexpr float kNavH = 48;
 
-constexpr float kTallNavH = 140; // the name and the clock, then the pages
-constexpr float kTabY = 64;
+constexpr float kTallHeaderH = 60;
+constexpr float kTallNavH = 80;
 constexpr float kTabH = 66;
 constexpr float kTabsX = 14; // both sides
 constexpr float kTabGap = 4;
@@ -429,12 +429,13 @@ Library::Shape Library::Layout() const
     s.Footer = {0, s.H - 92, s.W, 92};
     s.HintY = s.Footer.Y + 50;
     s.LeftY = s.Footer.Y + 14;
-    s.Nav = {0, 0, s.W, kTallNavH};
-    s.TitleY = kTallNavH + 14;
-    s.Panel = {0, s.Footer.Y - kTallPanelH, s.W, kTallPanelH};
-    const float top = kTallNavH + 62;
+    s.HeaderH = kTallHeaderH;
+    s.Nav = {0, s.Footer.Y - kTallNavH, s.W, kTallNavH};
+    s.TitleY = s.HeaderH + 14;
+    s.Panel = {0, s.Nav.Y - kTallPanelH, s.W, kTallPanelH};
+    const float top = s.HeaderH + 62;
     s.Rows = {0, top, s.W, s.Panel.Y - 8 - top};
-    s.ButtonsY = s.Footer.Y - 22 - 48;
+    s.ButtonsY = s.Nav.Y - 18 - 48;
     return s;
 }
 
@@ -590,12 +591,12 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     if (down & HidNpadButton_Plus)
         return Action::Quit;
 
-    // The pages are a column beside the list, in portrait a row above it: the
+    // The pages are a column beside the list, in portrait a row below it: the
     // directions along them, the one into the list, and those that lead from
     // it to them.
     const bool tall = Layout().Tall;
     const u64 previousPage = tall ? kLeft : kUp, nextPage = tall ? kRight : kDown;
-    const u64 enter = tall ? kDown : kRight, leave = tall ? kLeft | kRight : kLeft;
+    const u64 enter = tall ? kUp : kRight, leave = tall ? kLeft | kRight : kLeft;
 
     // Directions fire on press, then repeat while held.
     const u64 dirMask = kPageUp | kPageDown | (FocusOn == Focus::Sidebar ? previousPage | nextPage : kUp | kDown);
@@ -651,8 +652,8 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         return action;
     }
 
-    // In portrait also up from the first row (pressed there, not held since).
-    if (down & leave || (tall && (down & kUp) && Selected[ListIndex()] == 0))
+    // In portrait also down from the last row (pressed there, not held since).
+    if (down & leave || (tall && (down & kDown) && Selected[ListIndex()] + 1 >= (int)ListItems().size()))
     {
         FocusOn = Focus::Sidebar;
         return action;
@@ -1107,15 +1108,17 @@ void Library::DrawTabs(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
     const Shape g = Layout();
-    ui.Rect(g.Nav.X, g.Nav.Y, g.Nav.W, g.Nav.H, c.Sidebar);
-    ui.Rect(0, g.Nav.H - 1, g.W, 1, c.Line);
-
+    ui.Rect(0, 0, g.W, g.HeaderH, c.Sidebar);
+    ui.Rect(0, g.HeaderH - 1, g.W, 1, c.Line);
     if (ui.Logo().Id)
-        ui.Image(ui.Logo(), 18, 9, 44, 44);
+        ui.Image(ui.Logo(), 18, 8, 44, 44);
     else
-        ui.Rect(24, 15, 32, 32, c.Accent, 16);
-    Font.Draw(ui, 72, 18, "melonDS NX2", 20, c.Ink, FontWeight::Medium);
-    DrawStatus(ui, g.W - 24, 19, true);
+        ui.Rect(24, 14, 32, 32, c.Accent, 16);
+    Font.Draw(ui, 72, 17, "melonDS NX2", 20, c.Ink, FontWeight::Medium);
+    DrawStatus(ui, g.W - 24, 18, true);
+
+    ui.Rect(g.Nav.X, g.Nav.Y, g.Nav.W, g.Nav.H, c.Sidebar);
+    ui.Rect(0, g.Nav.Y, g.W, 1, c.Line);
 
     // Each page's mark over its name. The names differ much in length, more
     // so in some languages: what they leave of the width is shared out evenly.
@@ -1125,6 +1128,7 @@ void Library::DrawTabs(UiRender& ui)
     for (const char* name : kPageNames)
         names += Font.Measure(T(name), kTextSize, FontWeight::Medium);
     const float pad = std::max(0.f, (g.W - 2 * kTabsX - (kCount - 1) * kTabGap - names) / kCount);
+    const float y = g.Nav.Y + (g.Nav.H - kTabH) / 2;
     float x = kTabsX;
     for (int i = 0; i < kCount; i++)
     {
@@ -1134,19 +1138,19 @@ void Library::DrawTabs(UiRender& ui)
         const bool focused = FocusOn == Focus::Sidebar && i == SidebarIndex;
         if (focused)
         {
-            ui.Rect(x, kTabY, w, kTabH, c.Selection, 12);
-            ui.Outline(x - 3, kTabY - 3, w + 6, kTabH + 6, c.Accent, 14, 3);
+            ui.Rect(x, y, w, kTabH, c.Selection, 12);
+            ui.Outline(x - 3, y - 3, w + 6, kTabH + 6, c.Accent, 14, 3);
         }
         else if (current)
         {
-            ui.Rect(x, kTabY, w, kTabH, c.Active, 12);
+            ui.Rect(x, y, w, kTabH, c.Active, 12);
         }
-        DrawPageMark(ui, (Page)i, floorf(x + w / 2) - 10, kTabY + 11, current ? c.Accent : c.Dim,
+        DrawPageMark(ui, (Page)i, floorf(x + w / 2) - 10, y + 11, current ? c.Accent : c.Dim,
                      focused ? c.Selection : (current ? c.Active : c.Sidebar));
         const FontWeight weight = current ? FontWeight::Medium : FontWeight::Regular;
-        Font.Draw(ui, x + (w - Font.Measure(name, kTextSize, weight)) / 2, kTabY + 37, name, kTextSize,
+        Font.Draw(ui, x + (w - Font.Measure(name, kTextSize, weight)) / 2, y + 37, name, kTextSize,
                   current ? c.Accent : c.Ink, weight);
-        PageBoxes[i] = {x - kTabGap / 2, kTabY - 4, w + kTabGap, kTabH + 8};
+        PageBoxes[i] = {x - kTabGap / 2, g.Nav.Y, w + kTabGap, g.Nav.H};
         x += w + kTabGap;
     }
 }
@@ -1314,7 +1318,7 @@ void Library::DrawDetail(UiRender& ui)
     // The icon above the title, in portrait beside it.
     const float margin = g.Tall ? 28 : 32;
     const float x = g.Panel.X + margin, w = g.Panel.W - 2 * margin;
-    const float iconY = g.Panel.Y + (g.Tall ? 22 : 40), iconSize = g.Tall ? 112 : 144;
+    const float iconY = g.Panel.Y + (g.Tall ? 18 : 40), iconSize = 144;
     const float titleX = g.Tall ? x + iconSize + 22 : x, titleW = x + w - titleX;
     DrawIcon(ui, item, x, iconY, iconSize);
 
@@ -1335,7 +1339,7 @@ void Library::DrawDetail(UiRender& ui)
     if (IsGame(item) && Archive::Split(romPath, zipPath, inner))
         file = FileNameOf(zipPath) + " \xE2\x80\xBA " + inner;
     Font.Draw(ui, titleX, y, file.c_str(), 15, c.Dim, FontWeight::Regular, titleW);
-    y = g.Tall ? std::max(y + 36, iconY + iconSize + 18) : y + 46;
+    y = g.Tall ? std::max(y + 36, iconY + iconSize + 14) : y + 46;
 
     const float column = Font.ColumnAfter(
         {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("GBA slot"),
@@ -1515,7 +1519,7 @@ void Library::DrawAbout(UiRender& ui)
     const Palette& c = Theme::Colors();
     const Shape g = Layout();
     const float x = g.Rows.X + (g.Tall ? 28 : 48);
-    const float top = g.Tall ? g.Nav.H + 24 : 44;
+    const float top = g.Tall ? g.HeaderH + 24 : 44;
     if (ui.Logo().Id)
         ui.Image(ui.Logo(), x - 4, top, 72, 72);
     else

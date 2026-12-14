@@ -38,8 +38,8 @@ class UiFont;
 // The screen outside a game: a sidebar (Recent, Games, Boot firmware,
 // Settings, About, Exit), the list of the current page and a panel with
 // the selected game's details. Controller and touch. The settings screen
-// itself is SettingsScreen. With the Switch held in portrait the pages are
-// side by side above the list, and the details below it.
+// itself is SettingsScreen. With the Switch held in portrait the details are
+// below the list, and the pages side by side below them.
 class Library
 {
 public:
@@ -129,7 +129,8 @@ private:
     {
         bool Tall = false; // portrait
         float W = 0, H = 0;
-        Box Nav;           // the pages: a sidebar, in portrait a bar at the top
+        float HeaderH = 0; // portrait: the name and the clock, at the top
+        Box Nav;           // the pages: a sidebar, in portrait a bar above the footer
         float TitleY = 0;  // the page's title, at the left of Rows
         Box Rows;          // the list scrolls in it
         Box Panel;         // the details: beside the list, in portrait below it
