@@ -68,6 +68,15 @@ public:
     // game: Config::GameKey of the game, empty for all games; title: shown.
     void Open(const std::string& game, const std::string& title, const SettingsContext& context);
 
+    // The category list is also the library's Settings page in portrait,
+    // where the caller goes back and forth between the two: whether it is
+    // shown, the selected category, selecting one (a touch that is down does
+    // nothing more), and opening one at once.
+    bool AtCategories() const { return Shown == Level::Home; }
+    int SelectedCategory() const { return Category; }
+    void SelectCategory(int index);
+    void EnterCategory(int index);
+
     // The way the Switch is held (View::Turn): portrait has a shape of its
     // own. A touch that began before the turn does nothing more. padTurn: how
     // far the directions turn (Turn buttons too).
@@ -161,7 +170,6 @@ private:
     bool Change(int direction, bool wrap); // the selected row; true if it changed
     bool Activate(); // A on the selected row; true if a value changed
     bool ResetSelected();
-    void EnterCategory(int index);
     void SelectRow(int index);
     void KeepRowVisible();
     float RowTop(int index) const; // on screen
@@ -241,6 +249,15 @@ private:
     u64 CaptureStartMS = 0;
     float CancelX = 0, CancelY = 0, CancelW = 0, CancelH = 0;
 };
+
+// What the category list is made of, for the library's page too: a card (a
+// chevron when it opens something), and in the panel the category's help and
+// the names of its settings, in columns, the last one at bottom at most. note:
+// after the help.
+void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, float h, const char* name,
+                      const char* help, u32 ink, u32 helpInk, bool focused, bool opens);
+void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, float x, float titleY, float textY,
+                          float w, int columns, float bottom, const char* note = nullptr);
 
 }
 

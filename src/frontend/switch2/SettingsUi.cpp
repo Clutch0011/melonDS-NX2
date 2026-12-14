@@ -396,6 +396,12 @@ void SettingsScreen::SetGbaRom(const std::string& path)
     BuildRows();
 }
 
+void SettingsScreen::SelectCategory(int index)
+{
+    Category = std::clamp(index, 0, CategoryCount() - 1);
+    TouchStale = true;
+}
+
 void SettingsScreen::EnterCategory(int index)
 {
     Category = std::clamp(index, 0, kCategories - 1);
@@ -1153,33 +1159,34 @@ void SettingsScreen::DrawHome(UiRender& ui)
         if (clear)
             ui.Rect(kCardX + 12, y - (cards.Step - cards.H) / 2 - 1, g.CardW - 24, 1, c.Line);
 
-        if (focused)
-        {
-            ui.Rect(kCardX, y, g.CardW, cards.H, c.Selection, 14);
-            ui.Outline(kCardX - 3, y - 3, g.CardW + 6, cards.H + 6, c.Accent, 17, 3);
-        }
-        else
-        {
-            ui.Rect(kCardX, y, g.CardW, cards.H, c.Panel, 14);
-        }
-
         const char* name = clear ? T("Use all-game settings") : CategoryName((SettingCategory)i);
         const char* help = clear ? T("Removes every value set for this game alone.")
                                  : CategoryHelp((SettingCategory)i);
         u32 ink = c.Ink;
         if (clear)
             ink = Cfg.HasGame(GameKeyName) ? c.Warn : c.Faint;
-        // An accent bar marks the focused card.
-        if (focused)
-            ui.Rect(kCardX + 12, y + 14, 4, cards.H - 28, c.Accent, 2);
-        Font.Draw(ui, kCardX + 30, y + 10, name, 20, ink, FontWeight::Medium, g.CardW - 30 - 60);
-        Font.Draw(ui, kCardX + 30, y + 38, help, 15, clear ? c.Faint : c.Dim, FontWeight::Regular, g.CardW - 30 - 60);
-        if (!clear)
-        {
-            const float cw = Font.Measure(kChevronRight, 26, FontWeight::Medium);
-            Font.Draw(ui, kCardX + g.CardW - 24 - cw, y + 14, kChevronRight, 26, focused ? c.Accent : c.Faint,
-                      FontWeight::Medium);
-        }
+        DrawSettingsCard(ui, Font, kCardX, y, g.CardW, cards.H, name, help, ink, clear ? c.Faint : c.Dim, focused,
+                         !clear);
+    }
+}
+
+void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, float h, const char* name,
+                      const char* help, u32 ink, u32 helpInk, bool focused, bool opens)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(x, y, w, h, focused ? c.Selection : c.Panel, 14);
+    if (focused)
+    {
+        ui.Outline(x - 3, y - 3, w + 6, h + 6, c.Accent, 17, 3);
+        // An accent bar marks it too.
+        ui.Rect(x + 12, y + 14, 4, h - 28, c.Accent, 2);
+    }
+    font.Draw(ui, x + 30, y + 10, name, 20, ink, FontWeight::Medium, w - 30 - 60);
+    font.Draw(ui, x + 30, y + 38, help, 15, helpInk, FontWeight::Regular, w - 30 - 60);
+    if (opens)
+    {
+        const float cw = font.Measure(kChevronRight, 26, FontWeight::Medium);
+        font.Draw(ui, x + w - 24 - cw, y + 14, kChevronRight, 26, focused ? c.Accent : c.Faint, FontWeight::Medium);
     }
 }
 
@@ -1293,6 +1300,37 @@ void SettingsScreen::DrawRows(UiRender& ui)
     }
 }
 
+void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, float x, float titleY, float textY,
+                          float w, int columns, float bottom, const char* note)
+{
+    const Palette& c = Theme::Colors();
+    font.Draw(ui, x, titleY, CategoryName(category), 22, c.Ink, FontWeight::Medium, w);
+    float y = font.DrawWrapped(ui, x, textY, w, CategoryHelp(category), 16, c.Dim);
+    if (note)
+        y = font.DrawWrapped(ui, x, y + 12, w, note, 16, c.Dim);
+    y += 24;
+    font.Draw(ui, x, y, T("In this category"), 15, c.Faint, FontWeight::Medium, w);
+    y += 30;
+    std::vector<const char*> names;
+    for (int i = 0; i < (int)SettingId::Count; i++)
+        if (Setting((SettingId)i).Category == category)
+            names.push_back(T(Setting((SettingId)i).Name));
+    if (category == SettingCategory::Input)
+        names.push_back(T("Buttons and hotkeys"));
+    // One column after the other, closer together where they would not fit.
+    const int lines = ((int)names.size() + columns - 1) / columns;
+    const float columnW = w / columns;
+    const float step = lines > 1 ? std::clamp(std::floor((bottom - y) / (lines - 1)), 20.0f, 28.0f) : 28;
+    for (int i = 0; i < (int)names.size(); i++)
+    {
+        const float ix = x + i / lines * columnW, iy = y + i % lines * step;
+        if (iy > bottom)
+            continue;
+        ui.Rect(ix + 2, iy + 9, 5, 5, c.Faint, 2.5f);
+        font.Draw(ui, ix + 18, iy, names[i], 16, c.Ink, FontWeight::Regular, columnW - 18 - (columns > 1 ? 16 : 0));
+    }
+}
+
 void SettingsScreen::DrawHelp(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
@@ -1313,35 +1351,13 @@ void SettingsScreen::DrawHelp(UiRender& ui)
                              16, c.Dim);
             return;
         }
-        // What the category holds.
-        const SettingCategory cat = (SettingCategory)Category;
-        Font.Draw(ui, x, g.TitleY, CategoryName(cat), 22, c.Ink, FontWeight::Medium, w);
-        float y = Font.DrawWrapped(ui, x, g.TextY, w, CategoryHelp(cat), 16, c.Dim);
-        if (!GameKeyName.empty())
-            y = Font.DrawWrapped(ui, x, y + 12, w,
-                                 T("What you change here applies to this game only; the other games keep the "
-                                   "settings of all games. Dots mark this game's own values."),
-                                 16, c.Dim);
-        y += 24;
-        Font.Draw(ui, x, y, T("In this category"), 15, c.Faint, FontWeight::Medium, w);
-        y += 30;
-        std::vector<const char*> names;
-        for (int i = 0; i < (int)SettingId::Count; i++)
-            if (Setting((SettingId)i).Category == cat)
-                names.push_back(T(Setting((SettingId)i).Name));
-        if (cat == SettingCategory::Input)
-            names.push_back(T("Buttons and hotkeys"));
-        // In portrait in two columns, one after the other.
-        const int columns = g.Tall ? 2 : 1, lines = ((int)names.size() + columns - 1) / columns;
-        const float columnW = w / columns;
-        for (int i = 0; i < (int)names.size(); i++)
-        {
-            const float ix = x + i / lines * columnW, iy = y + i % lines * 28;
-            if (iy > g.Footer.Y - 40)
-                continue;
-            ui.Rect(ix + 2, iy + 9, 5, 5, c.Faint, 2.5f);
-            Font.Draw(ui, ix + 18, iy, names[i], 16, c.Ink, FontWeight::Regular, columnW - 18 - (g.Tall ? 16 : 0));
-        }
+        // What the category holds; in portrait in two columns.
+        DrawCategoryContents(ui, Font, (SettingCategory)Category, x, g.TitleY, g.TextY, w, g.Tall ? 2 : 1,
+                             g.Footer.Y - 40,
+                             GameKeyName.empty() ? nullptr
+                                                 : T("What you change here applies to this game only; the other games "
+                                                     "keep the settings of all games. Dots mark this game's own "
+                                                     "values."));
         return;
     }
 

@@ -1122,9 +1122,42 @@ int main(int argc, char* argv[])
                 continue;
             }
 
+            auto openSettings = [&](const std::string& game, const std::string& title)
+            {
+                SettingsContext context;
+                context.JITAvailable = Emulator::JITAvailable();
+                context.ClockAvailable = clock.Cpu.Available();
+                context.GpuClockAvailable = clock.Gpu.Available();
+                context.Bios = Emulator::CheckBios();
+                library->SetBios(context.Bios);
+                settings.Open(game, title, context);
+                inSettings = true;
+            };
+            // The category list of all games' settings is the library's
+            // Settings page in portrait, and the settings' own screen in
+            // landscape.
+            auto placeSettings = [&]()
+            {
+                const bool tall = video.GetDisplay().Turn & 1;
+                if (tall && inSettings && settings.AtCategories() && settings.Game().empty())
+                {
+                    inSettings = false;
+                    config.Save();
+                    library->ShowSettings(settings.SelectedCategory());
+                }
+                else if (!tall && !inSettings && library->AtSettings())
+                {
+                    openSettings("", "");
+                    settings.SelectCategory(library->SettingsCategory());
+                    library->LeaveSettings();
+                }
+            };
+            placeSettings();
+
             auto present = [&]()
             {
                 turnMenus(); // a setting may have turned them
+                placeSettings();
                 video.PresentUi(ui, [&](UiRender& r)
                 {
                     inSettings ? settings.Render(r) : library->Render(r);
@@ -1173,19 +1206,14 @@ int main(int argc, char* argv[])
                 quitFromMenu = true;
                 break;
             }
-            if (action == Library::Action::OpenSettings || action == Library::Action::OpenGameSettings)
+            if (action == Library::Action::OpenSettings)
+                openSettings("", "");
+            if (action == Library::Action::OpenGameSettings)
+                openSettings(library->SettingsGame(), library->SettingsTitle());
+            if (action == Library::Action::OpenSettingsCategory)
             {
-                SettingsContext context;
-                context.JITAvailable = Emulator::JITAvailable();
-                context.ClockAvailable = clock.Cpu.Available();
-                context.GpuClockAvailable = clock.Gpu.Available();
-                context.Bios = Emulator::CheckBios();
-                library->SetBios(context.Bios);
-                if (action == Library::Action::OpenGameSettings)
-                    settings.Open(library->SettingsGame(), library->SettingsTitle(), context);
-                else
-                    settings.Open("", "", context);
-                inSettings = true;
+                openSettings("", "");
+                settings.EnterCategory(library->SettingsCategory());
             }
             if (action == Library::Action::BootFirmware)
                 startFirmware();

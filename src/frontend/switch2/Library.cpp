@@ -37,6 +37,7 @@
 #include "GbaAuto.h"
 #include "Log.h"
 #include "Lang.h"
+#include "SettingsUi.h"
 #include "Theme.h"
 #include "UiFont.h"
 #include "UiSound.h"
@@ -352,12 +353,37 @@ void Library::SetSidebar(int index)
 {
     SidebarIndex = std::clamp(index, 0, (int)Page::Count - 1);
     CurrentPage = (Page)SidebarIndex;
+    HaveBackPage = false;
     if (CurrentPage == Page::Recent)
         BuildRecentItems();
     if (CurrentPage == Page::Firmware)
         Bios = Emulator::CheckBios();
     if (IsListPage())
         KeepSelectionVisible();
+}
+
+void Library::ShowSettings(int category)
+{
+    if (CurrentPage != Page::Settings)
+    {
+        const Page page = CurrentPage;
+        SetSidebar((int)Page::Settings);
+        HaveBackPage = true;
+        BackPage = page;
+        BackFocus = FocusOn;
+    }
+    FocusOn = Focus::Content;
+    CategoryIndex = std::clamp(category, 0, (int)SettingCategory::Count - 1);
+    TouchStale = true; // a finger that is down belongs to what was there
+}
+
+void Library::LeaveSettings()
+{
+    FocusOn = Focus::Sidebar;
+    if (!HaveBackPage)
+        return;
+    SetSidebar((int)BackPage);
+    FocusOn = BackFocus;
 }
 
 void Library::Select(int index)
@@ -488,6 +514,13 @@ void Library::ActivateZip(const Item& item, Action& action)
     }
 }
 
+bool Library::AtLastRow() const
+{
+    if (CurrentPage == Page::Settings)
+        return CategoryIndex + 1 >= (int)SettingCategory::Count;
+    return Selected[ListIndex()] + 1 >= (int)(ListIndex() == 0 ? RecentItems : GameItems).size();
+}
+
 void Library::Back()
 {
     if (CurrentPage == Page::Games)
@@ -525,7 +558,7 @@ void Library::ActivatePage(Action& action)
     switch (CurrentPage)
     {
     case Page::Settings:
-        action = Action::OpenSettings;
+        OpenAllSettings(action);
         break;
     case Page::Firmware:
         if (CanBootFirmware())
@@ -539,13 +572,21 @@ void Library::ActivatePage(Action& action)
     }
 }
 
+void Library::OpenAllSettings(Action& action)
+{
+    if (Layout().Tall)
+        ShowSettings(CategoryIndex);
+    else
+        action = Action::OpenSettings;
+}
+
 void Library::OpenGameSettings(Action& action)
 {
     std::vector<Item>& items = ListItems();
     if (!IsListPage() || items.empty() || !IsGame(items[Selected[ListIndex()]]) ||
         RomPathOf(items[Selected[ListIndex()]]).empty())
     {
-        action = Action::OpenSettings;
+        OpenAllSettings(action);
         return;
     }
     const Item& item = items[Selected[ListIndex()]];
@@ -560,7 +601,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     // button does something (an action, or a change on screen); a tapped
     // hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 6> before = MenuState();
+    const std::array<int, 7> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight | kPageUp | kPageDown;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
@@ -571,10 +612,10 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     return action;
 }
 
-std::array<int, 6> Library::MenuState() const
+std::array<int, 7> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
-            Cfg.Get(SettingId::FileNames)};
+            Cfg.Get(SettingId::FileNames), CategoryIndex};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -622,7 +663,7 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         if (FocusOn == Focus::Content)
             OpenGameSettings(action);
         else
-            action = Action::OpenSettings;
+            OpenAllSettings(action);
         return action;
     }
 
@@ -641,20 +682,21 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
 
         if (down & (HidNpadButton_A | enter))
         {
-            if (IsListPage())
+            if (HasContent())
                 FocusOn = Focus::Content;
             else if (down & HidNpadButton_A)
                 ActivatePage(action);
             else if (CurrentPage == Page::Settings)
-                action = Action::OpenSettings;
+                OpenAllSettings(action);
         }
         return action;
     }
 
     // In portrait also down from the last row (pressed there, not held since).
-    if (down & leave || (tall && (down & kDown) && Selected[ListIndex()] + 1 >= (int)ListItems().size()))
+    if (down & leave || (tall && (down & kDown) && AtLastRow()))
     {
         FocusOn = Focus::Sidebar;
+        HaveBackPage = false; // B is for the page now
         return action;
     }
 
@@ -675,6 +717,17 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
             Activate(action);
         else if (down & HidNpadButton_B)
             Back();
+        break;
+
+    case Page::Settings:
+        if (nav & kUp)
+            CategoryIndex = std::max(0, CategoryIndex - 1);
+        else if (nav & kDown)
+            CategoryIndex = std::min((int)SettingCategory::Count - 1, CategoryIndex + 1);
+        if (down & HidNpadButton_A)
+            action = Action::OpenSettingsCategory;
+        else if (down & HidNpadButton_B)
+            LeaveSettings();
         break;
 
     default:
@@ -745,7 +798,7 @@ void Library::Tap(float x, float y, Action& action)
             if (!PageBoxes[i].Contains(x, y))
                 continue;
             SetSidebar(i);
-            FocusOn = IsListPage() ? Focus::Content : Focus::Sidebar;
+            FocusOn = HasContent() ? Focus::Content : Focus::Sidebar;
         }
         return;
     }
@@ -764,6 +817,16 @@ void Library::Tap(float x, float y, Action& action)
     if ((ExitButton.Contains(x, y) || PageButton.Contains(x, y)) && !IsListPage())
     {
         ActivatePage(action);
+        return;
+    }
+
+    for (size_t i = 0; i < CategoryBoxes.size(); i++)
+    {
+        if (!CategoryBoxes[i].Contains(x, y))
+            continue;
+        FocusOn = Focus::Content;
+        CategoryIndex = (int)i;
+        action = Action::OpenSettingsCategory;
         return;
     }
 
@@ -978,6 +1041,7 @@ void Library::Render(UiRender& ui)
     SettingsButton = Box();
     ExitButton = Box();
     PageButton = Box();
+    CategoryBoxes.clear();
 
     switch (CurrentPage)
     {
@@ -990,7 +1054,10 @@ void Library::Render(UiRender& ui)
         DrawFirmware(ui);
         break;
     case Page::Settings:
-        DrawSettings(ui);
+        if (g.Tall)
+            DrawCategories(ui);
+        else
+            DrawSettings(ui);
         break;
     case Page::About:
         DrawAbout(ui);
@@ -1525,6 +1592,36 @@ void Library::DrawSettings(UiRender& ui)
                "it in the list and press X.\nThey are kept in config.ini in the data folder."));
 }
 
+void Library::DrawCategories(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    Font.Draw(ui, g.Rows.X + 28, g.TitleY, T("Settings"), 24, c.Ink, FontWeight::Medium);
+
+    constexpr float kCardH = 66, kCardStep = 74;
+    const float x = g.Rows.X + 16, w = g.Rows.W - 32;
+    const bool inside = FocusOn == Focus::Content;
+    for (int i = 0; i < (int)SettingCategory::Count; i++)
+    {
+        const float y = g.Rows.Y + i * kCardStep;
+        DrawSettingsCard(ui, Font, x, y, w, kCardH, CategoryName((SettingCategory)i), CategoryHelp((SettingCategory)i),
+                         c.Ink, c.Dim, inside && i == CategoryIndex, true);
+        CategoryBoxes.push_back({x, y, w, kCardH});
+    }
+
+    if (inside)
+    {
+        const float titleY = g.Panel.Y + kTallWhereH + 16;
+        ui.Rect(g.Panel.X, g.Panel.Y, g.Panel.W, g.Panel.H, c.Panel);
+        DrawCategoryContents(ui, Font, (SettingCategory)CategoryIndex, 28, titleY, titleY + 38, g.W - 2 * 28, 2,
+                             g.Panel.Y + g.Panel.H - 32);
+    }
+    else
+        DrawNote(ui, T("Settings"),
+                 T("These settings apply to every game. To give one game settings of its own, select "
+                   "it in the list and press X.\nThey are kept in config.ini in the data folder."));
+}
+
 void Library::DrawFirmware(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
@@ -1641,7 +1738,14 @@ void Library::DrawFooter(UiRender& ui)
         }
         else if (CurrentPage != Page::About)
             add("A", "Open", HidNpadButton_A);
-        add("X", "Settings", HidNpadButton_X);
+        if (!(g.Tall && CurrentPage == Page::Settings))
+            add("X", "Settings", HidNpadButton_X);
+        add("+", "Exit", HidNpadButton_Plus);
+    }
+    else if (CurrentPage == Page::Settings)
+    {
+        add("A", "Open", HidNpadButton_A);
+        add("B", "Back", HidNpadButton_B);
         add("+", "Exit", HidNpadButton_Plus);
     }
     else if (IsListPage())

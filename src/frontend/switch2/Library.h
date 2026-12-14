@@ -39,11 +39,12 @@ class UiFont;
 // Settings, About, Exit), the list of the current page and a panel with
 // the selected game's details. Controller and touch. The settings screen
 // itself is SettingsScreen. With the Switch held in portrait the details are
-// below the list, and the pages side by side below them.
+// below the list, and the pages side by side below them; its Settings page is
+// then the settings' category list itself.
 class Library
 {
 public:
-    enum class Action { None, Launch, OpenSettings, OpenGameSettings, BootFirmware, Quit };
+    enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit };
 
     Library(RomInfoCache& roms, UiFont& font, Config& config, const std::string& startDir);
     ~Library();
@@ -67,6 +68,14 @@ public:
     const std::string& SettingsGame() const { return SettingsKey; }
     const std::string& SettingsTitle() const { return SettingsName; }
     const std::string& CurrentDir() const { return Dir; }
+
+    // The category list on the Settings page (portrait): whether the cursor
+    // is in it, its category (the one to open after OpenSettingsCategory),
+    // going there, and going back to where the player was before.
+    bool AtSettings() const { return CurrentPage == Page::Settings && FocusOn == Focus::Content; }
+    int SettingsCategory() const { return CategoryIndex; }
+    void ShowSettings(int category);
+    void LeaveSettings();
 
     // A line shown in the footer, such as a load error.
     void SetMessage(const std::string& message) { Message = message; }
@@ -140,6 +149,10 @@ private:
     };
     Shape Layout() const;
 
+    // The cursor can go into the page: a list, in portrait the settings'
+    // categories too.
+    bool HasContent() const { return IsListPage() || (CurrentPage == Page::Settings && Layout().Tall); }
+    bool AtLastRow() const;
     // Recent and Games each keep their own list and position.
     bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
     int ListIndex() const { return CurrentPage == Page::Recent ? 0 : 1; }
@@ -147,7 +160,7 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 6> MenuState() const;
+    std::array<int, 7> MenuState() const;
     std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
 
     // Lists a folder; false (and a message) if it cannot be opened, and
@@ -177,6 +190,7 @@ private:
     // The sidebar's A on a page that does something (Settings, Boot
     // firmware, Exit) rather than open a list.
     void ActivatePage(Action& action);
+    void OpenAllSettings(Action& action);
     void OpenGameSettings(Action& action);
     bool CanBootFirmware() const;
     void Back();
@@ -200,6 +214,7 @@ private:
     // The panel of a page without a list: a title and a text.
     void DrawNote(UiRender& ui, const char* title, const char* text);
     void DrawSettings(UiRender& ui);
+    void DrawCategories(UiRender& ui); // DrawSettings in portrait
     void DrawFirmware(UiRender& ui);
     void DrawAbout(UiRender& ui);
     void DrawExit(UiRender& ui);
@@ -225,6 +240,12 @@ private:
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
 
+    int CategoryIndex = 0; // AtSettings
+    // Where ShowSettings was called from, until the player picks a page.
+    bool HaveBackPage = false;
+    Page BackPage = Page::Games;
+    Focus BackFocus = Focus::Content;
+
     // The selected game's save file.
     std::string SelectedFile;
     bool SelectedHasSave = false;
@@ -249,6 +270,7 @@ private:
     std::vector<Hint> Hints;
     Box StartButton, SettingsButton, ExitButton, PageButton;
     Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
+    std::vector<Box> CategoryBoxes;
 
     std::string Clock;
     u32 Battery = 0;
