@@ -492,7 +492,7 @@ int main(int argc, char* argv[])
     std::string currentGame; // its Config::GameKey; empty for the firmware
     Tilt tilt;               // for Auto-rotate
     bool rotateButtons = false; // Turn buttons too: the D-pad and buttons turn as far as the DS's pictures
-    int menuTurn = 0;        // the same for the D-pad in the in-game menu, as the menu itself (View::Turn)
+    int menuTurn = 0;        // the same for the D-pad in the menus, as the menus themselves (View::Turn)
     Controls controls;
     bool fastForward = false;     // this frame
     int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
@@ -758,7 +758,7 @@ int main(int argc, char* argv[])
     // when progress (0 to 1) is given.
     auto presentStartBox = [&](const std::string& text, float progress)
     {
-        video.PresentUi(ui, [&](UiRender& r)
+        video.PresentUi(ui, false, [&](UiRender& r)
         {
             library->Render(r);
             font.SetScale(r.Scale());
@@ -1074,12 +1074,31 @@ int main(int argc, char* argv[])
 
         // Auto-rotate.
         tilt.Update();
-        if (tilt.Active() && inGame && tilt.Turn() != video.GetDisplay().Turn)
+        if (tilt.Active() && tilt.Turn() != video.GetDisplay().Turn)
         {
             DisplaySettings display = video.GetDisplay(); // with the Swap screens hotkey's change
             display.Turn = tilt.Turn();
             video.SetDisplay(display);
         }
+
+        // The in-game menu, the settings and the GBA ROM list turn with the
+        // Switch, and so do touch (turnTouch) and, with Turn buttons too,
+        // the directions: not while one is held, which may be the one that
+        // just changed the position.
+        if (!(held & kPadDirections))
+            menuTurn = rotateButtons ? video.GetDisplay().Turn : 0;
+        auto turnMenus = [&]()
+        {
+            const int turn = video.GetDisplay().Turn;
+            menu.SetTurn(turn);
+            settings.SetTurn(turn, menuTurn);
+            gbaPicker.SetTurn(turn);
+        };
+        auto turnTouch = [&](int& x, int& y)
+        {
+            View{video.GetDisplay().Turn, (int)UiRender::kWidth, (int)UiRender::kHeight}.FromSurface(x, y);
+        };
+        turnMenus();
 
         if (!inGame)
         {
@@ -1092,7 +1111,7 @@ int main(int argc, char* argv[])
             {
                 if (notice.Update(down, held, touching, (float)touchX, (float)touchY))
                     notice.Close();
-                video.PresentUi(ui, [&](UiRender& r)
+                video.PresentUi(ui, false, [&](UiRender& r)
                 {
                     library->Render(r);
                     notice.Render(r);
@@ -1100,17 +1119,26 @@ int main(int argc, char* argv[])
                 continue;
             }
 
-            auto drawLibrary = [&](UiRender& r)
+            // The game list is laid out for landscape only.
+            auto present = [&]()
             {
-                inSettings ? settings.Render(r) : library->Render(r);
-                if (inGbaPicker)
-                    gbaPicker.Render(r);
+                turnMenus(); // a setting may have turned them
+                video.PresentUi(ui, inSettings, [&](UiRender& r)
+                {
+                    inSettings ? settings.Render(r) : library->Render(r);
+                    if (inGbaPicker)
+                        gbaPicker.Render(r);
+                });
             };
+            if (inSettings)
+                turnTouch(touchX, touchY);
 
             // The GBA ROM list, over the settings' GBA game row.
             if (inGbaPicker)
             {
-                const GbaPicker::Result result = gbaPicker.Update(down, held, touching, (float)touchX, (float)touchY);
+                const GbaPicker::Result result =
+                    gbaPicker.Update(TurnDirections(down, menuTurn), TurnDirections(held, menuTurn), touching,
+                                     (float)touchX, (float)touchY);
                 if (result != GbaPicker::Result::None)
                 {
                     inGbaPicker = false;
@@ -1118,7 +1146,7 @@ int main(int argc, char* argv[])
                     if (result == GbaPicker::Result::Chosen)
                         settings.SetGbaRom(gbaPicker.ChosenPath());
                 }
-                video.PresentUi(ui, drawLibrary);
+                present();
                 continue;
             }
 
@@ -1134,7 +1162,7 @@ int main(int argc, char* argv[])
                     inSettings = false;
                     config.Save();
                 }
-                video.PresentUi(ui, drawLibrary);
+                present();
                 continue;
             }
 
@@ -1167,7 +1195,7 @@ int main(int argc, char* argv[])
             }
 
             if (!inGame)
-                video.PresentUi(ui, drawLibrary);
+                present();
             continue;
         }
 
@@ -1175,13 +1203,11 @@ int main(int argc, char* argv[])
         {
             int touchX = 0, touchY = 0;
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
-            menu.SetTurn(video.GetDisplay().Turn);
+            turnTouch(touchX, touchY);
             auto present = [&]()
             {
-                menu.SetTurn(video.GetDisplay().Turn); // a setting may have turned it
-                // The settings and the GBA ROM list are laid out for
-                // landscape only.
-                video.PresentPaused(*emu.GetNDS(), ui, !inSettings && !inGbaPicker, [&](UiRender& r)
+                turnMenus(); // a setting may have turned them
+                video.PresentPaused(*emu.GetNDS(), ui, [&](UiRender& r)
                 {
                     if (inSettings)
                         settings.Render(r);
@@ -1195,7 +1221,9 @@ int main(int argc, char* argv[])
 
             if (inGbaPicker)
             {
-                const GbaPicker::Result result = gbaPicker.Update(down, held, touching, (float)touchX, (float)touchY);
+                const GbaPicker::Result result =
+                    gbaPicker.Update(TurnDirections(down, menuTurn), TurnDirections(held, menuTurn), touching,
+                                     (float)touchX, (float)touchY);
                 if (result != GbaPicker::Result::None)
                 {
                     inGbaPicker = false;
@@ -1287,17 +1315,8 @@ int main(int argc, char* argv[])
             if (menuButtons && menuFrames > 6 && (held & menuButtons) == menuButtons && (down & menuButtons))
                 action = GameMenu::Action::Continue;
             else
-            {
-                // The menu turns with the Switch, and so do touch and, with
-                // Turn buttons too, the directions: not while one is held,
-                // which may be the one that just changed the position.
-                const int turn = video.GetDisplay().Turn;
-                View{turn, (int)UiRender::kWidth, (int)UiRender::kHeight}.FromSurface(touchX, touchY);
-                if (!(held & kPadDirections))
-                    menuTurn = rotateButtons ? turn : 0;
                 action = menu.Update(TurnDirections(down, menuTurn), TurnDirections(held, menuTurn), touching,
                                      (float)touchX, (float)touchY);
-            }
 
             switch (action)
             {

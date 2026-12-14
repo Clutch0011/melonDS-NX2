@@ -46,6 +46,12 @@ public:
     // (the ROM chosen now, may be empty) selected when it is there.
     void Open(const std::string& dir, const std::string& current);
 
+    // The way the Switch is held (View::Turn): portrait has a shape of its
+    // own. A touch that began before the turn does nothing more.
+    void SetTurn(int turn);
+
+    // One frame of input: buttons pressed and held, the touch in logical
+    // pixels (UiRender), all as the player sees them (View, TurnDirections).
     Result Update(u64 down, u64 held, bool touching, float touchX, float touchY);
     void Render(UiRender& ui);
 
@@ -77,6 +83,19 @@ private:
         float X, Y, W, H;
     };
 
+    // Where everything is, in logical pixels of the screen as it is held
+    // now: for drawing and for touch.
+    struct Shape
+    {
+        bool Tall = false; // portrait
+        float W = 0, H = 0;
+        float CardX = 0, CardY = 0, CardW = 0, CardH = 0;
+        float RowsTop = 0, RowsBottom = 0;
+        float FooterY = 0, FooterH = 0, HintY = 0, MessageY = 0;
+        float ViewHeight() const { return RowsBottom - RowsTop; }
+    };
+    Shape Layout() const;
+
     bool OpenDir(const std::string& dir);
     bool OpenZip(const std::string& zip);
     void SetItems(std::vector<Item> items, const std::string& dir);
@@ -86,7 +105,7 @@ private:
     Result Back();
     void HandleTouch(bool touching, float x, float y, Result& result);
     void Tap(float x, float y, Result& result);
-    float ViewHeight() const;
+    float MaxScroll() const;
     void DrawFooter(UiRender& ui);
 
     UiFont& Font;
@@ -97,9 +116,11 @@ private:
     std::string Message;
     int Selected = 0;
     float Scroll = 0, ScrollTarget = 0;
+    int Turn = 0;
     int RepeatFrames = 0;
     u64 PendingDown = 0;
     bool TouchWasDown = false, Dragging = false;
+    bool TouchStale = false; // the touch began before a turn: ignored until it ends
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
     std::vector<Hint> Hints;
 };

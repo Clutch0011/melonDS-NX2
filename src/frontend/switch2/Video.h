@@ -90,15 +90,17 @@ public:
     // Draws the console's screens as they are (the game waits) and drawUi
     // over them, and presents the frame: the in-game menu. Not measured as
     // a frame of the game (no latency record); call WaitPrevious before it
-    // as for a game frame. turned: the UI turns with the screens
-    // (DisplaySettings::Turn), otherwise it is drawn in landscape.
-    void PresentPaused(melonDS::NDS& nds, UiRender& ui, bool turned, const std::function<void(UiRender&)>& draw);
+    // as for a game frame. The UI turns with the screens
+    // (DisplaySettings::Turn).
+    void PresentPaused(melonDS::NDS& nds, UiRender& ui, const std::function<void(UiRender&)>& draw);
 
     // Draws a frontend screen (the ROM browser), scaled to fit, and presents it.
     void PresentCanvas(const Canvas& canvas);
 
-    // Draws a frontend screen with the UI renderer and presents it.
-    void PresentUi(UiRender& ui, const std::function<void(UiRender&)>& draw);
+    // Draws a frontend screen with the UI renderer and presents it. turned:
+    // it turns as the screens of a game do, otherwise it is drawn in
+    // landscape.
+    void PresentUi(UiRender& ui, bool turned, const std::function<void(UiRender&)>& draw);
 
     // Time of the last PresentEmulator, in microseconds: the texture uploads
     // and draw calls, and eglSwapBuffers (which includes waiting for vsync).

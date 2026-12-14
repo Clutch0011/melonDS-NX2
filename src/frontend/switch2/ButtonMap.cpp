@@ -535,6 +535,158 @@ void DrawBeside(UiRender& ui, UiFont& font, float x, float y, float width, bool 
     }
 }
 
+// The sizes of the large picture's lines, by how far apart they are.
+struct LineSizes
+{
+    float Icon, Text, Note;
+    explicit LineSizes(float step)
+    {
+        const float k = std::max(0.7f, step / 54);
+        Icon = 46 * k;
+        Text = roundf(19 * k);
+        Note = roundf(15.5f * k);
+    }
+    float Ink() const { return Icon * 0.4f; } // half the width of what an icon shows
+};
+
+// A line of the large picture: its icon with its middle at iconX, y, and
+// beside it what it does, on its left with endsAtX, room wide.
+void DrawLine(UiRender& ui, UiFont& font, const Line& line, const BindValues* grip, const LineSizes& sizes,
+              float iconX, float y, bool endsAtX, float room, u64 lit)
+{
+    const Palette& c = Theme::Colors();
+    const float size = sizes.Text, noteSize = sizes.Note, beside = sizes.Ink() + 8;
+    const float textX = endsAtX ? iconX - beside : iconX + beside;
+    const bool two = line.Grip || !line.Note.empty(), on = lit & line.Buttons;
+    DrawIcon(ui, font, line, grip, iconX, y, sizes.Icon, on ? c.Accent : c.Ink);
+    DrawBeside(ui, font, textX, two ? y - size * 0.56f : y, room, endsAtX, line.Text, size, size - 4, 1,
+               on ? c.Accent : line.Used ? c.Ink : c.Dim, FontWeight::Regular);
+    const float noteY = y + size * 0.7f;
+    if (line.Grip)
+    {
+        // The four buttons in the grip's colors.
+        const float pitch = noteSize * 1.3f, from = endsAtX ? textX - pitch * 4 : textX;
+        // Arrows level with each other: the triangles' boxes, not their
+        // middles.
+        const float glyph = noteSize, off = UiIcons::Has(line.Shown[0]) ? glyph / 8 : 0;
+        static const float move[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+        for (int a = 0; a < 4; a++)
+            font.DrawCentered(ui, from + pitch * (a + 0.5f) + move[a][0] * off, noteY + move[a][1] * off,
+                              line.Shown[a], glyph, line.Colors[a], FontWeight::Medium);
+    }
+    else if (two)
+        DrawBeside(ui, font, textX, noteY, room, endsAtX, line.Note, noteSize, noteSize - 3, 1, c.Dim,
+                   FontWeight::Regular);
+}
+
+// The hotkeys of several buttons on a band, in rows and columns: the buttons
+// and the name, the whole lit while all of its buttons are held.
+void DrawCombos(UiRender& ui, UiFont& font, const BindValues& binds, const std::vector<Bind>& combos, u64 lit, float x,
+                float y, float w, float h, int rows, int columns)
+{
+    if (combos.empty())
+        return;
+    const Palette& c = Theme::Colors();
+    const bool large = h / rows > 50;
+    const float pad = large ? 24 : 8;
+    ui.Rect(x, y, w, h, c.Panel, 14);
+    const float columnW = (w - 2 * pad) / columns, rowH = (h - 8) / rows;
+    const float keyIcon = large ? 44 : 32, keySize = large ? 20 : 16, plus = large ? 26 : 18;
+    for (int i = 0; i < (int)combos.size(); i++)
+    {
+        const float rowY = y + 4 + rowH * (i / columns + 0.5f);
+        const u64 mask = binds[(size_t)combos[i]];
+        // The icons first, to place the whole in the middle of its column.
+        // SL and SR are on both Joy-Cons: those are named.
+        struct Part
+        {
+            u32 Icon;
+            std::string Text;
+            float W;
+            bool On;
+        };
+        std::vector<Part> parts;
+        float width = 0;
+        for (const ButtonIcon& b : kIcons)
+            if (mask & b.Button)
+            {
+                Part p = {b.Icon, "", keyIcon * 0.8f, (lit & b.Button) != 0};
+                if (b.Button & kSideButtons)
+                {
+                    p.Text = ButtonsLabel(b.Button, true);
+                    p.W = font.Measure(p.Text.c_str(), keySize);
+                }
+                width += p.W + (parts.empty() ? 0 : plus);
+                parts.push_back(p);
+            }
+        const float columnX = x + pad + columnW * (i % columns);
+        if ((lit & mask) == mask)
+            ui.Rect(columnX + 4, rowY - rowH / 2 + 2, columnW - 8, rowH - 4, c.Selection, 10);
+        const char* name = T(Binding(combos[i]).Name);
+        const float room = columnW - 16 - width - 12;
+        const float nameW = std::min(std::max(room, 0.f), font.Measure(name, keySize, FontWeight::Medium));
+        float partX = columnX + (columnW - (width + 12 + nameW)) / 2;
+        for (size_t p = 0; p < parts.size(); p++)
+        {
+            if (p)
+            {
+                const float plusW = font.Measure("+", keySize);
+                font.Draw(ui, partX + (plus - plusW) / 2, rowY - font.LineHeight(keySize) / 2, "+", keySize, c.Dim);
+                partX += plus;
+            }
+            const u32 partInk = parts[p].On ? c.Accent : c.Ink;
+            if (parts[p].Text.empty())
+                font.DrawCentered(ui, partX + parts[p].W / 2, rowY, parts[p].Icon, keyIcon, partInk);
+            else
+                font.Draw(ui, partX, rowY - font.LineHeight(keySize) / 2, parts[p].Text.c_str(), keySize, partInk);
+            partX += parts[p].W;
+        }
+        if (room > 0)
+            DrawBeside(ui, font, partX + 12, rowY, room, false, name, keySize, keySize - 4, 1, c.Accent, FontWeight::Medium);
+    }
+}
+
+// DrawLarge with the Switch held in portrait: the Joy-Cons above, and each
+// one's lines in a column below it.
+void DrawTall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip, const SettingValues& values, u64 lit,
+              float y, float bottom)
+{
+    const BindValues binds = InGame(allBinds, grip);
+    const BindValues* discs = grip == Grip::In ? &allBinds : nullptr;
+    const float scale = ui.Scale();
+    auto snap = [&](float v) { return roundf(v * scale) / scale; };
+
+    // The hotkeys of several buttons at the bottom, two beside each other.
+    constexpr float kSide = 16, kComboH = 38;
+    const std::vector<Bind> combos = Combos(binds);
+    const int comboRows = ((int)combos.size() + 1) / 2;
+    const float bandH = combos.empty() ? 0 : comboRows * kComboH + 8, bandY = bottom - bandH;
+
+    // The Joy-Cons as large as the lines leave room for.
+    const std::vector<Line> both[2] = {Lines(allBinds, grip, true, &values, false),
+                                       Lines(allBinds, grip, false, &values, false)};
+    const size_t count = std::max(both[0].size(), both[1].size());
+    constexpr float kAbove = 26, kBelow = 20, kStep = 44, kGap = 96;
+    const float room = bandY - y - kAbove - 2 * kBelow;
+    const float height = std::clamp(room - count * kStep, 320.f, 430.f);
+    const float jw = WidthOf(ui, height), middle = ui.Width() / 2, top = snap(y + kAbove);
+    DrawJoyCon(ui, font, snap(middle - kGap / 2 - jw), top, height, true, binds, lit, discs);
+    DrawJoyCon(ui, font, snap(middle + kGap / 2), top, height, false, binds, lit, discs);
+
+    const float step = std::min((room - height) / count, 50.f), firstY = top + height + kBelow + step / 2;
+    const LineSizes sizes(step);
+    const float columnW = (ui.Width() - 2 * kSide) / 2, iconAt = 8 + sizes.Ink();
+    for (int side = 0; side < 2; side++)
+    {
+        const float x = kSide + columnW * side;
+        for (size_t i = 0; i < both[side].size(); i++)
+            DrawLine(ui, font, both[side][i], discs, sizes, x + iconAt, firstY + i * step, false,
+                     columnW - iconAt - sizes.Ink() - 8 - 12, lit);
+    }
+    DrawCombos(ui, font, binds, combos, lit, kSide, bandY, ui.Width() - 2 * kSide, bandH, comboRows,
+               std::min((int)combos.size(), 2));
+}
+
 }
 
 void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip, Bind selected, float x, float y,
@@ -656,6 +808,11 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
 void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip, const SettingValues& values, u64 lit,
                float y, float bottom)
 {
+    if (ui.Width() < ui.Height())
+    {
+        DrawTall(ui, font, allBinds, grip, values, lit, y, bottom);
+        return;
+    }
     const Palette& c = Theme::Colors();
     const BindValues binds = InGame(allBinds, grip);
     const float scale = ui.Scale();
@@ -681,9 +838,8 @@ void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
                                        Lines(allBinds, grip, false, &values, false)};
     const float step = (bandY - 24 - firstY - kSecond) / (std::max(both[0].size(), both[1].size()) - 2);
     auto lineAt = [&](size_t i) { return firstY + (i ? kSecond + (i - 1) * step : 0); };
-    const float k = std::max(0.7f, step / 54);
-    const float icon = 46 * k, size = roundf(19 * k), noteSize = roundf(15.5f * k);
-    const float ink = icon * 0.4f;
+    const LineSizes sizes(step);
+    const float ink = sizes.Ink();
     for (int side = 0; side < 2; side++)
     {
         const bool left = side == 0;
@@ -692,30 +848,7 @@ void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
         const float textX = left ? iconX - ink - 8 : iconX + ink + 8;
         const float room = left ? textX - 28 : UiRender::kWidth - 28 - textX;
         for (size_t i = 0; i < lines.size(); i++)
-        {
-            const Line& line = lines[i];
-            const float lineY = lineAt(i);
-            const bool two = line.Grip || !line.Note.empty(), on = lit & line.Buttons;
-            DrawIcon(ui, font, line, discs, iconX, lineY, icon, on ? c.Accent : c.Ink);
-            DrawBeside(ui, font, textX, two ? lineY - size * 0.56f : lineY, room, left, line.Text, size, size - 4, 1,
-                       on ? c.Accent : line.Used ? c.Ink : c.Dim, FontWeight::Regular);
-            const float noteY = lineY + size * 0.7f;
-            if (line.Grip)
-            {
-                // The four buttons in the grip's colors.
-                const float pitch = noteSize * 1.3f, from = left ? textX - pitch * 4 : textX;
-                // Arrows level with each other: the triangles' boxes, not
-                // their middles.
-                const float glyph = noteSize, off = UiIcons::Has(line.Shown[0]) ? glyph / 8 : 0;
-                static const float move[4][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
-                for (int a = 0; a < 4; a++)
-                    font.DrawCentered(ui, from + pitch * (a + 0.5f) + move[a][0] * off, noteY + move[a][1] * off,
-                                      line.Shown[a], glyph, line.Colors[a], FontWeight::Medium);
-            }
-            else if (two)
-                DrawBeside(ui, font, textX, noteY, room, left, line.Note, noteSize, noteSize - 3, 1, c.Dim,
-                           FontWeight::Regular);
-        }
+            DrawLine(ui, font, lines[i], discs, sizes, iconX, lineAt(i), left, room, lit);
 
         // Where the shoulder buttons are, the first two lines.
         const float unit = kHeight / kUnits, corner = jw * 0.62f;
@@ -731,67 +864,10 @@ void DrawLarge(UiRender& ui, UiFont& font, const BindValues& allBinds, Grip grip
     }
 
     const std::vector<Bind> combos = Combos(binds);
-    if (combos.empty())
-        return;
-    const int count = (int)combos.size();
-    const int rows = count <= 3 ? 1 : 2, columns = rows == 1 ? count : (count + 1) / 2;
-    constexpr float kBandX = 150, kBandW = UiRender::kWidth - 2 * kBandX;
-    const float pad = rows == 1 ? 24 : 8;
-    ui.Rect(kBandX, bandY, kBandW, kBandH, c.Panel, 14);
-    const float columnW = (kBandW - 2 * pad) / columns, rowH = (kBandH - 8) / rows;
-    const float keyIcon = rows == 1 ? 44 : 32, keySize = rows == 1 ? 20 : 16, plus = rows == 1 ? 26 : 18;
-    for (int i = 0; i < count; i++)
-    {
-        const float rowY = bandY + 4 + rowH * (i / columns + 0.5f);
-        const u64 mask = binds[(size_t)combos[i]];
-        // The icons first, to place the whole in the middle of its column.
-        // SL and SR are on both Joy-Cons: those are named.
-        struct Part
-        {
-            u32 Icon;
-            std::string Text;
-            float W;
-            bool On;
-        };
-        std::vector<Part> parts;
-        float width = 0;
-        for (const ButtonIcon& b : kIcons)
-            if (mask & b.Button)
-            {
-                Part p = {b.Icon, "", keyIcon * 0.8f, (lit & b.Button) != 0};
-                if (b.Button & kSideButtons)
-                {
-                    p.Text = ButtonsLabel(b.Button, true);
-                    p.W = font.Measure(p.Text.c_str(), keySize);
-                }
-                width += p.W + (parts.empty() ? 0 : plus);
-                parts.push_back(p);
-            }
-        const float columnX = kBandX + pad + columnW * (i % columns);
-        if ((lit & mask) == mask)
-            ui.Rect(columnX + 4, rowY - rowH / 2 + 2, columnW - 8, rowH - 4, c.Selection, 10);
-        const char* name = T(Binding(combos[i]).Name);
-        const float room = columnW - 16 - width - 12;
-        const float nameW = std::min(std::max(room, 0.f), font.Measure(name, keySize, FontWeight::Medium));
-        float partX = columnX + (columnW - (width + 12 + nameW)) / 2;
-        for (size_t p = 0; p < parts.size(); p++)
-        {
-            if (p)
-            {
-                const float plusW = font.Measure("+", keySize);
-                font.Draw(ui, partX + (plus - plusW) / 2, rowY - font.LineHeight(keySize) / 2, "+", keySize, c.Dim);
-                partX += plus;
-            }
-            const u32 partInk = parts[p].On ? c.Accent : c.Ink;
-            if (parts[p].Text.empty())
-                font.DrawCentered(ui, partX + parts[p].W / 2, rowY, parts[p].Icon, keyIcon, partInk);
-            else
-                font.Draw(ui, partX, rowY - font.LineHeight(keySize) / 2, parts[p].Text.c_str(), keySize, partInk);
-            partX += parts[p].W;
-        }
-        if (room > 0)
-            DrawBeside(ui, font, partX + 12, rowY, room, false, name, keySize, keySize - 4, 1, c.Accent, FontWeight::Medium);
-    }
+    const int count = (int)combos.size(), rows = count <= 3 ? 1 : 2;
+    constexpr float kBandX = 150;
+    DrawCombos(ui, font, binds, combos, lit, kBandX, bandY, UiRender::kWidth - 2 * kBandX, kBandH, rows,
+               rows == 1 ? count : (count + 1) / 2);
 }
 
 void DrawGrip(UiRender& ui, UiFont& font, const BindValues& binds, float x, float y, float w)
