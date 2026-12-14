@@ -38,11 +38,13 @@ namespace
 constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
 constexpr u64 kDown = HidNpadButton_Down | HidNpadButton_StickLDown;
 
-// Logical pixels. With moved settings the window has two columns: the text
-// and the list.
+// Logical pixels. With moved settings the window has two columns, the text
+// and the list; in portrait it is as wide as the screen allows, and the list
+// is below the text.
 constexpr float kAboutW = 520, kListW = 520, kPad = 36, kColumnGap = 40;
 constexpr float kHeadH = 92, kButtonH = 46, kFootH = kButtonH + 28 + 20;
 constexpr float kMinBodyH = 300, kMaxBodyH = 520;
+constexpr float kTallMargin = 16, kTallGap = 20;
 constexpr float kRowH = 60;
 constexpr int kRepeatDelay = 15, kRepeatRate = 5;
 constexpr float kDragThreshold = 12;
@@ -57,8 +59,8 @@ struct Topic
 const Topic kTopics[] = {
     {SettingId::AutoRotate, "{New}: the game turns as you turn the Switch. On by default; it is the first row of "
                             "[Settings > Display] and of [In-game menu > Display]."},
-    {SettingId::SwitchPosition, "How you hold the Switch, for when Auto-rotate is off. This was Rotation; now the in-game "
-                                "menu and the messages turn too."},
+    {SettingId::SwitchPosition, "How you hold the Switch, for when Auto-rotate is off. This was Rotation; now the game "
+                                "list, the menus and the messages turn too."},
     {SettingId::GameRotation, "Turns the DS screens only, for games played with the DS held sideways."},
     {SettingId::ScreenLayout, "Natural and Vertical are now one: Stacked. In portrait the screens are always stacked; "
                               "Side by side and Hybrid are for landscape."},
@@ -84,7 +86,7 @@ void UpdateNotice::Open(const std::vector<Row>& rows)
     Button = List = Box();
     Scroll = ScrollTarget = 0;
     RepeatFrames = 0;
-    TouchWasDown = Dragging = false;
+    TouchWasDown = Dragging = TouchStale = false;
 }
 
 void UpdateNotice::Close()
@@ -109,6 +111,12 @@ bool UpdateNotice::Update(u64 down, u64 held, bool touching, float touchX, float
     }
 
     bool close = down & (HidNpadButton_A | HidNpadButton_B);
+    if (TouchStale)
+    {
+        TouchStale = touching;
+        touching = false;
+        Dragging = true; // not a tap
+    }
     if (touching && !TouchWasDown)
     {
         TouchStartX = touchX;
@@ -192,7 +200,7 @@ void UpdateNotice::DrawItems(UiRender& ui)
     ui.PopClip();
 
     const float content = Items.size() * kRowH;
-    if (content > List.H)
+    if (content > List.H + 0.5f) // in portrait the window is made to fit the list
     {
         const float barH = std::max(30.f, List.H * List.H / content);
         const float barY = List.Y + (List.H - barH) * (Scroll / (content - List.H));
@@ -209,11 +217,31 @@ void UpdateNotice::Render(UiRender& ui)
     const Palette& c = Theme::Colors();
     ui.Rect(0, 0, ui.Width(), ui.Height(), 0xA0000000);
 
+    const bool tall = ui.Width() < ui.Height();
+    if (tall != Tall)
+    {
+        Tall = tall;
+        TouchStale = TouchWasDown;
+    }
+
     const bool two = !Items.empty();
     const char* none = T("None of your settings had to be changed.");
-    const float aboutH = About(nullptr, 0, 0, kAboutW) + (two ? 0 : 18 + Font.WrappedHeight(kAboutW, none, 15));
-    const float bodyH = two ? std::clamp(aboutH, kMinBodyH, kMaxBodyH) : aboutH;
-    const float w = 2 * kPad + kAboutW + (two ? kColumnGap + kListW : 0);
+    const char* moved = T("These had a rotation. The picture stays turned as it was, and Auto-rotate has been set to "
+                          "off; turn it on in their settings if you like.");
+    const float aboutW = tall ? ui.Width() - 2 * kTallMargin - 2 * kPad : kAboutW;
+    const float listW = tall ? aboutW : kListW;
+    const float aboutH = About(nullptr, 0, 0, aboutW) + (two ? 0 : 18 + Font.WrappedHeight(aboutW, none, 15));
+    float bodyH = aboutH;
+    if (two && tall)
+    {
+        // As long as the list, as far as the screen goes.
+        const float most = ui.Height() - 2 * kTallMargin - kHeadH - kFootH;
+        bodyH = std::min(aboutH + 2 * kTallGap + 25 + Font.WrappedHeight(listW, moved, 15) + 10 + Items.size() * kRowH,
+                         most);
+    }
+    else if (two)
+        bodyH = std::clamp(aboutH, kMinBodyH, kMaxBodyH);
+    const float w = 2 * kPad + aboutW + (two && !tall ? kColumnGap + listW : 0);
     const float h = kHeadH + bodyH + kFootH;
     const float x = (ui.Width() - w) / 2, y = (ui.Height() - h) / 2;
     ui.Rect(x, y, w, h, c.Panel, 20);
@@ -221,22 +249,24 @@ void UpdateNotice::Render(UiRender& ui)
     Font.Draw(ui, x + kPad, y + 44, T("Screen rotation has changed"), 24, c.Ink, FontWeight::Medium, w - 2 * kPad);
 
     const float top = y + kHeadH;
-    const float below = About(&ui, x + kPad, top, kAboutW);
+    const float below = About(&ui, x + kPad, top, aboutW);
     if (two)
     {
-        const float lx = x + kPad + kAboutW + kColumnGap;
-        ui.Rect(lx - kColumnGap / 2, top, 1, bodyH, c.Line);
-        Font.Draw(ui, lx, top, T("Settings that were moved"), 17, c.Accent, FontWeight::Medium, kListW);
-        const float ly = Font.DrawWrapped(ui, lx, top + 25, kListW,
-            T("These had a rotation. The picture stays turned as it was, and Auto-rotate has been set to off; turn it "
-              "on in their settings if you like."), 15, c.Ink) + 10;
-        List = {lx, ly, kListW, top + bodyH - ly};
+        const float lx = tall ? x + kPad : x + kPad + aboutW + kColumnGap;
+        const float ltop = tall ? below + 2 * kTallGap : top;
+        if (tall)
+            ui.Rect(lx, below + kTallGap, listW, 1, c.Line);
+        else
+            ui.Rect(lx - kColumnGap / 2, top, 1, bodyH, c.Line);
+        Font.Draw(ui, lx, ltop, T("Settings that were moved"), 17, c.Accent, FontWeight::Medium, listW);
+        const float ly = Font.DrawWrapped(ui, lx, ltop + 25, listW, moved, 15, c.Ink) + 10;
+        List = {lx, ly, listW, top + bodyH - ly};
         Scroll = std::min(Scroll, MaxScroll());
         ScrollTarget = std::min(ScrollTarget, MaxScroll());
         DrawItems(ui);
     }
     else
-        Font.DrawWrapped(ui, x + kPad, below + 18, kAboutW, none, 15, c.Dim);
+        Font.DrawWrapped(ui, x + kPad, below + 18, aboutW, none, 15, c.Dim);
 
     const char* ok = T("OK");
     const float okW = Font.Measure(ok, 17, FontWeight::Medium);

@@ -48,22 +48,21 @@ namespace Switch2
 namespace
 {
 
-// Layout, in logical pixels of the 1280x720 screen.
+// Layout, in logical pixels: landscape (1280x720), then portrait.
 constexpr float kSidebarW = 252;
-constexpr float kFooterY = 664;
-constexpr float kFooterH = 56;
-constexpr float kListX = kSidebarW;
 constexpr float kListW = 568;
-constexpr float kDetailX = kListX + kListW;
-constexpr float kDetailW = UiRender::kWidth - kDetailX;
-constexpr float kDetailButtonsY = 580;
-constexpr float kRowsTop = 80;
-constexpr float kRowsBottom = kFooterY - 8;
 constexpr float kRowH = 76;
 constexpr float kRowStep = 80;
 constexpr float kNavTop = 96;
 constexpr float kNavStep = 56;
 constexpr float kNavH = 48;
+
+constexpr float kTallNavH = 140; // the name and the clock, then the pages
+constexpr float kTabY = 64;
+constexpr float kTabH = 66;
+constexpr float kTabsX = 14; // both sides
+constexpr float kTabGap = 4;
+constexpr float kTallPanelH = 440;
 
 // Held directions repeat after kRepeatDelay frames, then every kRepeatRate.
 constexpr int kRepeatDelay = 15;
@@ -372,19 +371,71 @@ void Library::Select(int index)
     KeepSelectionVisible();
 }
 
-void Library::KeepSelectionVisible()
+float Library::MaxScroll(int list) const
 {
-    const int li = ListIndex();
-    const float view = kRowsBottom - kRowsTop;
-    const float top = Selected[li] * kRowStep;
+    const size_t count = (list == 0 ? RecentItems : GameItems).size();
+    return std::max(0.f, count * kRowStep - (kRowStep - kRowH) - Layout().Rows.H);
+}
+
+void Library::KeepSelectionVisible(int list)
+{
+    const float view = Layout().Rows.H;
+    const float top = Selected[list] * kRowStep;
     const float bottom = top + kRowH;
-    float& target = ScrollTarget[li];
+    float& target = ScrollTarget[list];
     if (top < target)
         target = top;
     if (bottom > target + view)
         target = bottom - view;
-    const float maxScroll = std::max(0.f, ListItems().size() * kRowStep - 4 - view);
-    target = std::clamp(target, 0.f, maxScroll);
+    target = std::clamp(target, 0.f, MaxScroll(list));
+}
+
+void Library::SetTurn(int turn)
+{
+    if (turn == Turn)
+        return;
+    const bool reshaped = (turn ^ Turn) & 1;
+    Turn = turn;
+    TouchStale = TouchWasDown;
+    // Between landscape and portrait the lists have another height.
+    for (int li = 0; reshaped && li < 2; li++)
+    {
+        KeepSelectionVisible(li);
+        Scroll[li] = ScrollTarget[li];
+    }
+}
+
+Library::Shape Library::Layout() const
+{
+    Shape s;
+    s.Tall = Turn & 1;
+    if (!s.Tall)
+    {
+        s.W = UiRender::kWidth;
+        s.H = UiRender::kHeight;
+        s.Footer = {0, s.H - 56, s.W, 56};
+        s.HintY = s.Footer.Y + 15;
+        s.LeftY = s.Footer.Y + 17;
+        s.Nav = {0, 0, kSidebarW, s.Footer.Y};
+        s.TitleY = 24;
+        s.Rows = {kSidebarW, 80, kListW, s.Footer.Y - 8 - 80};
+        const float panelX = kSidebarW + kListW;
+        s.Panel = {panelX, 0, s.W - panelX, s.Footer.Y};
+        s.ButtonsY = 580;
+        return s;
+    }
+    s.W = UiRender::kHeight;
+    s.H = UiRender::kWidth;
+    s.Footer = {0, s.H - 92, s.W, 92};
+    s.HintY = s.Footer.Y + 50;
+    s.LeftY = s.Footer.Y + 14;
+    s.Nav = {0, 0, s.W, kTallNavH};
+    s.TitleY = kTallNavH + 14;
+    s.Panel = {0, s.Footer.Y - kTallPanelH, s.W, kTallPanelH};
+    const float top = kTallNavH + 62;
+    s.Rows = {0, top, s.W, s.Panel.Y - 8 - top};
+    s.ButtonsY = s.Footer.Y - 22 - 48;
+    return s;
 }
 
 void Library::Activate(Action& action)
@@ -539,8 +590,15 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     if (down & HidNpadButton_Plus)
         return Action::Quit;
 
+    // The pages are a column beside the list, in portrait a row above it: the
+    // directions along them, the one into the list, and those that lead from
+    // it to them.
+    const bool tall = Layout().Tall;
+    const u64 previousPage = tall ? kLeft : kUp, nextPage = tall ? kRight : kDown;
+    const u64 enter = tall ? kDown : kRight, leave = tall ? kLeft | kRight : kLeft;
+
     // Directions fire on press, then repeat while held.
-    const u64 dirMask = kUp | kDown | kPageUp | kPageDown;
+    const u64 dirMask = kPageUp | kPageDown | (FocusOn == Focus::Sidebar ? previousPage | nextPage : kUp | kDown);
     u64 nav = 0;
     if (down & dirMask)
     {
@@ -576,12 +634,12 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
 
     if (FocusOn == Focus::Sidebar)
     {
-        if (nav & kUp)
+        if (nav & previousPage)
             SetSidebar(SidebarIndex - 1);
-        else if (nav & kDown)
+        else if (nav & nextPage)
             SetSidebar(SidebarIndex + 1);
 
-        if (down & (HidNpadButton_A | kRight))
+        if (down & (HidNpadButton_A | enter))
         {
             if (IsListPage())
                 FocusOn = Focus::Content;
@@ -593,12 +651,14 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         return action;
     }
 
-    if (down & kLeft)
+    // In portrait also up from the first row (pressed there, not held since).
+    if (down & leave || (tall && (down & kUp) && Selected[ListIndex()] == 0))
     {
         FocusOn = Focus::Sidebar;
         return action;
     }
 
+    const int pageRows = (int)(Layout().Rows.H / kRowStep); // L and R
     switch (CurrentPage)
     {
     case Page::Recent:
@@ -608,9 +668,9 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         else if (nav & kDown)
             Select(Selected[ListIndex()] + 1);
         else if (nav & kPageUp)
-            Select(Selected[ListIndex()] - 7);
+            Select(Selected[ListIndex()] - pageRows);
         else if (nav & kPageDown)
-            Select(Selected[ListIndex()] + 7);
+            Select(Selected[ListIndex()] + pageRows);
         if (down & HidNpadButton_A)
             Activate(action);
         else if (down & HidNpadButton_B)
@@ -627,6 +687,14 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
 
 void Library::HandleTouch(bool touching, float x, float y, Action& action)
 {
+    // A finger from before a turn has its start in the other shape.
+    if (TouchStale)
+    {
+        TouchWasDown = touching;
+        TouchStale = touching;
+        Dragging = false;
+        return;
+    }
     if (touching && !TouchWasDown)
     {
         TouchStartX = x;
@@ -636,18 +704,14 @@ void Library::HandleTouch(bool touching, float x, float y, Action& action)
     }
     else if (touching && TouchWasDown)
     {
-        const bool inList = TouchStartX >= kListX && TouchStartX < kListX + kListW &&
-                            TouchStartY >= kRowsTop && TouchStartY < kRowsBottom;
-        if (inList && IsListPage())
+        if (IsListPage() && Layout().Rows.Contains(TouchStartX, TouchStartY))
         {
             if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
                 Dragging = true;
             if (Dragging)
             {
                 const int li = ListIndex();
-                const float view = kRowsBottom - kRowsTop;
-                const float maxScroll = std::max(0.f, ListItems().size() * kRowStep - 4 - view);
-                Scroll[li] = std::clamp(Scroll[li] - (y - TouchLastY), 0.f, maxScroll);
+                Scroll[li] = std::clamp(Scroll[li] - (y - TouchLastY), 0.f, MaxScroll(li));
                 ScrollTarget[li] = Scroll[li];
             }
         }
@@ -673,13 +737,14 @@ void Library::Tap(float x, float y, Action& action)
         }
     }
 
-    if (x < kSidebarW && y < kFooterY)
+    const Shape g = Layout();
+    if (g.Nav.Contains(x, y))
     {
-        const int index = (int)floorf((y - kNavTop) / kNavStep);
-        if (y >= kNavTop && index >= 0 && index < (int)Page::Count &&
-            y - kNavTop - index * kNavStep < kNavH)
+        for (int i = 0; i < (int)Page::Count; i++)
         {
-            SetSidebar(index);
+            if (!PageBoxes[i].Contains(x, y))
+                continue;
+            SetSidebar(i);
             FocusOn = IsListPage() ? Focus::Content : Focus::Sidebar;
         }
         return;
@@ -702,10 +767,10 @@ void Library::Tap(float x, float y, Action& action)
         return;
     }
 
-    if (IsListPage() && x >= kListX && x < kListX + kListW && y >= kRowsTop && y < kRowsBottom)
+    if (IsListPage() && g.Rows.Contains(x, y))
     {
         const int li = ListIndex();
-        const float offset = y - kRowsTop + Scroll[li];
+        const float offset = y - g.Rows.Y + Scroll[li];
         const int index = (int)floorf(offset / kRowStep);
         if (index < 0 || index >= (int)ListItems().size() || offset - index * kRowStep >= kRowH)
             return;
@@ -900,7 +965,8 @@ void Library::Render(UiRender& ui)
     UpdateSelectedFile();
 
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, c.Ground);
+    const Shape g = Layout();
+    ui.Rect(0, 0, g.W, g.H, c.Ground);
     StartButton = Box();
     SettingsButton = Box();
     ExitButton = Box();
@@ -926,14 +992,85 @@ void Library::Render(UiRender& ui)
         DrawExit(ui);
         break;
     }
-    DrawSidebar(ui);
+    if (g.Tall)
+        DrawTabs(ui);
+    else
+        DrawSidebar(ui);
     DrawFooter(ui);
+}
+
+void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u32 back)
+{
+    switch (page)
+    {
+    case Page::Recent:
+        ui.Outline(x, y, 20, 20, ink, 10, 2);
+        ui.Rect(x + 9, y + 5, 2, 6, ink);
+        ui.Rect(x + 9, y + 10, 5, 2, ink);
+        break;
+    case Page::Games:
+        ui.Rect(x + 1, y + 3, 18, 3, ink, 1);
+        ui.Rect(x + 1, y + 9, 18, 3, ink, 1);
+        ui.Rect(x + 1, y + 15, 18, 3, ink, 1);
+        break;
+    case Page::Firmware:
+        // A chip.
+        ui.Outline(x + 3, y + 3, 14, 14, ink, 2, 2);
+        ui.Rect(x + 7, y + 7, 6, 6, ink, 1);
+        ui.Rect(x, y + 6, 3, 2, ink);
+        ui.Rect(x, y + 12, 3, 2, ink);
+        ui.Rect(x + 17, y + 6, 3, 2, ink);
+        ui.Rect(x + 17, y + 12, 3, 2, ink);
+        break;
+    case Page::Settings:
+        ui.Outline(x + 2, y + 2, 16, 16, ink, 8, 4);
+        ui.Rect(x + 8, y - 1, 4, 22, ink, 1);
+        ui.Rect(x - 1, y + 8, 22, 4, ink, 1);
+        ui.Rect(x + 6, y + 6, 8, 8, back, 4);
+        break;
+    case Page::About:
+        ui.Outline(x, y, 20, 20, ink, 10, 2);
+        ui.Rect(x + 9, y + 8, 2, 7, ink);
+        ui.Rect(x + 9, y + 4, 2, 2, ink);
+        break;
+    default:
+        ui.Outline(x + 1, y + 2, 18, 18, ink, 9, 2);
+        ui.Rect(x + 7, y - 1, 6, 8, back);
+        ui.Rect(x + 9, y - 1, 2, 9, ink, 1);
+        break;
+    }
+}
+
+void Library::DrawStatus(UiRender& ui, float x, float y, bool toLeft)
+{
+    const Palette& c = Theme::Colors();
+    char pct[16];
+    snprintf(pct, sizeof(pct), "%u%%%s", Battery, Charging ? "+" : "");
+    if (toLeft)
+    {
+        if (HaveBattery)
+            x -= 36 + Font.Measure(pct, 16);
+        if (!Clock.empty())
+            x -= Font.Measure(Clock.c_str(), 18, FontWeight::Medium) + (HaveBattery ? 14 : 0);
+    }
+    if (!Clock.empty())
+        x += Font.Draw(ui, x, y, Clock.c_str(), 18, c.Ink, FontWeight::Medium) + 14;
+    if (HaveBattery)
+    {
+        const float by = y + 6;
+        ui.Outline(x, by, 26, 14, c.Ink, 3, 2);
+        ui.Rect(x + 27, by + 4, 2, 6, c.Ink, 1);
+        const float level = std::clamp(Battery / 100.f, 0.f, 1.f);
+        ui.Rect(x + 3, by + 3, 20 * level, 8, Battery <= 15 && !Charging ? c.Warn : c.Ink, 1);
+        Font.Draw(ui, x + 36, y + 1, pct, 16, c.Dim);
+    }
 }
 
 void Library::DrawSidebar(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, kSidebarW, kFooterY, c.Sidebar);
+    const Shape g = Layout();
+    ui.Rect(g.Nav.X, g.Nav.Y, g.Nav.W, g.Nav.H, c.Sidebar);
 
     // The melon.
     if (ui.Logo().Id)
@@ -956,67 +1093,61 @@ void Library::DrawSidebar(UiRender& ui)
         {
             ui.Rect(x, y, w, kNavH, c.Active, 12);
         }
-
-        // A small mark per page.
-        const u32 ink = current ? c.Accent : c.Dim;
-        const float ix = x + 16, iy = y + 14;
-        switch ((Page)i)
-        {
-        case Page::Recent:
-            ui.Outline(ix, iy, 20, 20, ink, 10, 2);
-            ui.Rect(ix + 9, iy + 5, 2, 6, ink);
-            ui.Rect(ix + 9, iy + 10, 5, 2, ink);
-            break;
-        case Page::Games:
-            ui.Rect(ix + 1, iy + 3, 18, 3, ink, 1);
-            ui.Rect(ix + 1, iy + 9, 18, 3, ink, 1);
-            ui.Rect(ix + 1, iy + 15, 18, 3, ink, 1);
-            break;
-        case Page::Firmware:
-            // A chip.
-            ui.Outline(ix + 3, iy + 3, 14, 14, ink, 2, 2);
-            ui.Rect(ix + 7, iy + 7, 6, 6, ink, 1);
-            ui.Rect(ix, iy + 6, 3, 2, ink);
-            ui.Rect(ix, iy + 12, 3, 2, ink);
-            ui.Rect(ix + 17, iy + 6, 3, 2, ink);
-            ui.Rect(ix + 17, iy + 12, 3, 2, ink);
-            break;
-        case Page::Settings:
-            ui.Outline(ix + 2, iy + 2, 16, 16, ink, 8, 4);
-            ui.Rect(ix + 8, iy - 1, 4, 22, ink, 1);
-            ui.Rect(ix - 1, iy + 8, 22, 4, ink, 1);
-            ui.Rect(ix + 6, iy + 6, 8, 8, focused ? c.Selection : (current ? c.Active : c.Sidebar), 4);
-            break;
-        case Page::About:
-            ui.Outline(ix, iy, 20, 20, ink, 10, 2);
-            ui.Rect(ix + 9, iy + 8, 2, 7, ink);
-            ui.Rect(ix + 9, iy + 4, 2, 2, ink);
-            break;
-        default:
-            ui.Outline(ix + 1, iy + 2, 18, 18, ink, 9, 2);
-            ui.Rect(ix + 7, iy - 1, 6, 8, focused ? c.Selection : (current ? c.Active : c.Sidebar));
-            ui.Rect(ix + 9, iy - 1, 2, 9, ink, 1);
-            break;
-        }
+        DrawPageMark(ui, (Page)i, x + 16, y + 14, current ? c.Accent : c.Dim,
+                     focused ? c.Selection : (current ? c.Active : c.Sidebar));
         Font.Draw(ui, x + 50, y + 11, T(kPageNames[i]), 18, current ? c.Accent : c.Ink,
                   current ? FontWeight::Medium : FontWeight::Regular);
+        PageBoxes[i] = {0, y, kSidebarW, kNavH}; // to the edges, for touch
     }
 
-    // Clock and battery.
-    const float y = kFooterY - 46;
-    float x = 30;
-    if (!Clock.empty())
-        x += Font.Draw(ui, x, y, Clock.c_str(), 18, c.Ink, FontWeight::Medium) + 14;
-    if (HaveBattery)
+    DrawStatus(ui, 30, g.Nav.H - 46, false);
+}
+
+void Library::DrawTabs(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    ui.Rect(g.Nav.X, g.Nav.Y, g.Nav.W, g.Nav.H, c.Sidebar);
+    ui.Rect(0, g.Nav.H - 1, g.W, 1, c.Line);
+
+    if (ui.Logo().Id)
+        ui.Image(ui.Logo(), 18, 9, 44, 44);
+    else
+        ui.Rect(24, 15, 32, 32, c.Accent, 16);
+    Font.Draw(ui, 72, 18, "melonDS NX2", 20, c.Ink, FontWeight::Medium);
+    DrawStatus(ui, g.W - 24, 19, true);
+
+    // Each page's mark over its name. The names differ much in length, more
+    // so in some languages: what they leave of the width is shared out evenly.
+    constexpr float kTextSize = 15;
+    constexpr int kCount = (int)Page::Count;
+    float names = 0;
+    for (const char* name : kPageNames)
+        names += Font.Measure(T(name), kTextSize, FontWeight::Medium);
+    const float pad = std::max(0.f, (g.W - 2 * kTabsX - (kCount - 1) * kTabGap - names) / kCount);
+    float x = kTabsX;
+    for (int i = 0; i < kCount; i++)
     {
-        const float by = y + 6;
-        ui.Outline(x, by, 26, 14, c.Ink, 3, 2);
-        ui.Rect(x + 27, by + 4, 2, 6, c.Ink, 1);
-        const float level = std::clamp(Battery / 100.f, 0.f, 1.f);
-        ui.Rect(x + 3, by + 3, 20 * level, 8, Battery <= 15 && !Charging ? c.Warn : c.Ink, 1);
-        char pct[16];
-        snprintf(pct, sizeof(pct), "%u%%%s", Battery, Charging ? "+" : "");
-        Font.Draw(ui, x + 36, y + 1, pct, 16, c.Dim);
+        const char* name = T(kPageNames[i]);
+        const float w = Font.Measure(name, kTextSize, FontWeight::Medium) + pad;
+        const bool current = i == (int)CurrentPage;
+        const bool focused = FocusOn == Focus::Sidebar && i == SidebarIndex;
+        if (focused)
+        {
+            ui.Rect(x, kTabY, w, kTabH, c.Selection, 12);
+            ui.Outline(x - 3, kTabY - 3, w + 6, kTabH + 6, c.Accent, 14, 3);
+        }
+        else if (current)
+        {
+            ui.Rect(x, kTabY, w, kTabH, c.Active, 12);
+        }
+        DrawPageMark(ui, (Page)i, floorf(x + w / 2) - 10, kTabY + 11, current ? c.Accent : c.Dim,
+                     focused ? c.Selection : (current ? c.Active : c.Sidebar));
+        const FontWeight weight = current ? FontWeight::Medium : FontWeight::Regular;
+        Font.Draw(ui, x + (w - Font.Measure(name, kTextSize, weight)) / 2, kTabY + 37, name, kTextSize,
+                  current ? c.Accent : c.Ink, weight);
+        PageBoxes[i] = {x - kTabGap / 2, kTabY - 4, w + kTabGap, kTabH + 8};
+        x += w + kTabGap;
     }
 }
 
@@ -1057,12 +1188,14 @@ void Library::DrawIcon(UiRender& ui, const Item& item, float x, float y, float s
 void Library::DrawList(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    const Box& rows = g.Rows;
     std::vector<Item>& items = ListItems();
     const int li = ListIndex();
 
     const char* title = T(CurrentPage == Page::Recent ? "Recent" : "Games");
-    float x = kListX + 28;
-    x += Font.Draw(ui, x, 24, title, 24, c.Ink, FontWeight::Medium) + 14;
+    float x = rows.X + 28;
+    x += Font.Draw(ui, x, g.TitleY, title, 24, c.Ink, FontWeight::Medium) + 14;
     std::string count;
     if (CurrentPage == Page::Recent)
         count = TF("%zu played", items.size());
@@ -1078,23 +1211,23 @@ void Library::DrawList(UiRender& ui)
         }
         count = TF("%zu games \xC2\xB7 %zu folders", games, dirs);
     }
-    Font.Draw(ui, x, 30, count.c_str(), 16, c.Dim);
+    Font.Draw(ui, x, g.TitleY + 6, count.c_str(), 16, c.Dim);
 
     if (items.empty())
     {
         const char* empty = T(CurrentPage == Page::Recent ? "Games you play show up here."
                                                           : "No folders or DS ROMs here.");
-        Font.Draw(ui, kListX + 28, kRowsTop + 16, empty, 18, c.Dim);
+        Font.Draw(ui, rows.X + 28, rows.Y + 16, empty, 18, c.Dim);
         return;
     }
 
-    const float rowX = kListX + 16, rowW = kListW - 32;
-    ui.PushClip(kListX, kRowsTop - 6, kListW, kRowsBottom - kRowsTop + 12);
+    const float rowX = rows.X + 16, rowW = rows.W - 32;
+    ui.PushClip(rows.X, rows.Y - 6, rows.W, rows.H + 12);
     const int first = std::max(0, (int)(Scroll[li] / kRowStep) - 1);
     for (int i = first; i < (int)items.size(); i++)
     {
-        const float y = kRowsTop + i * kRowStep - Scroll[li];
-        if (y > kRowsBottom)
+        const float y = rows.Y + i * kRowStep - Scroll[li];
+        if (y > rows.Y + rows.H)
             break;
         Item& item = items[i];
         RefreshInfo(item);
@@ -1141,14 +1274,14 @@ void Library::DrawList(UiRender& ui)
     ui.PopClip();
 
     // Scroll position.
-    const float view = kRowsBottom - kRowsTop;
+    const float view = rows.H;
     const float content = items.size() * kRowStep;
     if (content > view)
     {
         const float barH = std::max(40.f, view * view / content);
-        const float barY = kRowsTop + (view - barH) * (Scroll[li] / (content - view));
-        ui.Rect(kListX + kListW - 8, kRowsTop, 4, view, c.Line, 2);
-        ui.Rect(kListX + kListW - 8, barY, 4, barH, c.Faint, 2);
+        const float barY = rows.Y + (view - barH) * (Scroll[li] / (content - view));
+        ui.Rect(rows.X + rows.W - 8, rows.Y, 4, view, c.Line, 2);
+        ui.Rect(rows.X + rows.W - 8, barY, 4, barH, c.Faint, 2);
     }
 }
 
@@ -1169,7 +1302,8 @@ void Library::DrawButton(UiRender& ui, Box& box, float x, float y, const char* k
 void Library::DrawDetail(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(kDetailX, 0, kDetailW, kFooterY, c.Panel);
+    const Shape g = Layout();
+    ui.Rect(g.Panel.X, g.Panel.Y, g.Panel.W, g.Panel.H, c.Panel);
 
     std::vector<Item>& items = ListItems();
     if (items.empty())
@@ -1177,17 +1311,22 @@ void Library::DrawDetail(UiRender& ui)
     Item& item = items[Selected[ListIndex()]];
     RefreshInfo(item);
 
-    const float x = kDetailX + 32, w = kDetailW - 64;
-    DrawIcon(ui, item, x, 40, 144);
+    // The icon above the title, in portrait beside it.
+    const float margin = g.Tall ? 28 : 32;
+    const float x = g.Panel.X + margin, w = g.Panel.W - 2 * margin;
+    const float iconY = g.Panel.Y + (g.Tall ? 22 : 40), iconSize = g.Tall ? 112 : 144;
+    const float titleX = g.Tall ? x + iconSize + 22 : x, titleW = x + w - titleX;
+    DrawIcon(ui, item, x, iconY, iconSize);
 
     // The whole title (with its subtitle), wrapped when it is long; then the
     // publisher.
     std::string rest;
     const std::string title = DisplayTitle(item, &rest);
-    float y = Font.DrawWrapped(ui, x, 204, w, title.c_str(), 24, c.Ink, FontWeight::Medium) - 2;
+    float y = Font.DrawWrapped(ui, titleX, g.Tall ? iconY : 204, titleW, title.c_str(), 24, c.Ink,
+                               FontWeight::Medium) - 2;
     if (!rest.empty())
     {
-        Font.Draw(ui, x, y, rest.c_str(), 16, c.Dim, FontWeight::Regular, w);
+        Font.Draw(ui, titleX, y, rest.c_str(), 16, c.Dim, FontWeight::Regular, titleW);
         y += 26;
     }
     // The file; for a ROM in a zip, "pack.zip › Game.nds".
@@ -1195,8 +1334,8 @@ void Library::DrawDetail(UiRender& ui)
     std::string file = item.Name, zipPath, inner;
     if (IsGame(item) && Archive::Split(romPath, zipPath, inner))
         file = FileNameOf(zipPath) + " \xE2\x80\xBA " + inner;
-    Font.Draw(ui, x, y, file.c_str(), 15, c.Dim, FontWeight::Regular, w);
-    y += 46;
+    Font.Draw(ui, titleX, y, file.c_str(), 15, c.Dim, FontWeight::Regular, titleW);
+    y = g.Tall ? std::max(y + 36, iconY + iconSize + 18) : y + 46;
 
     const float column = Font.ColumnAfter(
         {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("GBA slot"),
@@ -1204,7 +1343,7 @@ void Library::DrawDetail(UiRender& ui)
         16, 124);
     // A game's seven rows move closer together under a long title, to end
     // above the buttons.
-    const float step = std::min(32.f, (kDetailButtonsY - 8 - y) / 7);
+    const float step = std::min(g.Tall ? 30.f : 32.f, (g.ButtonsY - 8 - y) / 7);
     auto row = [&](const char* label, const std::string& value, u32 ink = 0) {
         Font.Draw(ui, x, y, T(label), 16, c.Dim, FontWeight::Regular, column - 12);
         Font.Draw(ui, x + column, y, value.c_str(), 16, ink ? ink : c.Ink, FontWeight::Regular, w - column);
@@ -1214,7 +1353,7 @@ void Library::DrawDetail(UiRender& ui)
     if (item.IsDir)
     {
         row("Type", T("Folder"));
-        DrawButton(ui, StartButton, x, kDetailButtonsY, "A", "Open", c.Accent, c.AccentInk);
+        DrawButton(ui, StartButton, x, g.ButtonsY, "A", "Open", c.Accent, c.AccentInk);
         return;
     }
     if (item.IsZip && item.ZipRoms != 1)
@@ -1228,7 +1367,7 @@ void Library::DrawDetail(UiRender& ui)
             if (item.ZipRoms >= 0)
                 row("Games", std::to_string(item.ZipRoms));
         }
-        DrawButton(ui, StartButton, x, kDetailButtonsY, "A", "Open", c.Accent, c.AccentInk);
+        DrawButton(ui, StartButton, x, g.ButtonsY, "A", "Open", c.Accent, c.AccentInk);
         return;
     }
 
@@ -1290,46 +1429,57 @@ void Library::DrawDetail(UiRender& ui)
             row("GBA slot", T("Choose a ROM"), c.Warn);
     }
 
-    DrawButton(ui, StartButton, x, kDetailButtonsY, "A", "Start", c.Accent, c.AccentInk);
-    DrawButton(ui, SettingsButton, StartButton.X + StartButton.W + 12, kDetailButtonsY, "X", "Settings", c.Chip,
+    DrawButton(ui, StartButton, x, g.ButtonsY, "A", "Start", c.Accent, c.AccentInk);
+    DrawButton(ui, SettingsButton, StartButton.X + StartButton.W + 12, g.ButtonsY, "X", "Settings", c.Chip,
                c.ChipInk);
+}
+
+void Library::DrawNote(UiRender& ui, const char* title, const char* text)
+{
+    const Palette& c = Theme::Colors();
+    const Box panel = Layout().Panel;
+    const bool tall = Layout().Tall;
+    const float margin = tall ? 28 : 32, y = panel.Y + (tall ? 22 : 40);
+    ui.Rect(panel.X, panel.Y, panel.W, panel.H, c.Panel);
+    Font.Draw(ui, panel.X + margin, y, title, 22, c.Ink, FontWeight::Medium);
+    Font.DrawWrapped(ui, panel.X + margin, y + 44, panel.W - 2 * margin, text, 16, c.Dim);
 }
 
 void Library::DrawSettings(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    Font.Draw(ui, kListX + 28, 24, T("Settings"), 24, c.Ink, FontWeight::Medium);
+    const Shape g = Layout();
+    const float x = g.Rows.X + 28;
+    Font.Draw(ui, x, g.TitleY, T("Settings"), 24, c.Ink, FontWeight::Medium);
 
     // What each category holds.
-    float y = kRowsTop + 8;
+    float y = g.Rows.Y + 8;
     for (int i = 0; i < (int)SettingCategory::Count; i++)
     {
-        Font.Draw(ui, kListX + 28, y, CategoryName((SettingCategory)i), 19, c.Ink, FontWeight::Medium);
-        Font.Draw(ui, kListX + 28, y + 28, CategoryHelp((SettingCategory)i), 15, c.Dim);
+        Font.Draw(ui, x, y, CategoryName((SettingCategory)i), 19, c.Ink, FontWeight::Medium);
+        Font.Draw(ui, x, y + 28, CategoryHelp((SettingCategory)i), 15, c.Dim);
         y += 66;
     }
-    DrawButton(ui, PageButton, kListX + 28, y + 12, "A", "Open settings", c.Accent, c.AccentInk);
+    DrawButton(ui, PageButton, x, y + 12, "A", "Open settings", c.Accent, c.AccentInk);
 
-    ui.Rect(kDetailX, 0, kDetailW, kFooterY, c.Panel);
-    const float x = kDetailX + 32;
-    Font.Draw(ui, x, 40, T("Settings"), 22, c.Ink, FontWeight::Medium);
-    Font.DrawWrapped(ui, x, 84, kDetailW - 64,
-                     T("These settings apply to every game. To give one game settings of its own, select "
-                       "it in the list and press X.\nThey are kept in config.ini in the data folder."),
-                     16, c.Dim);
+    DrawNote(ui, T("Settings"),
+             T("These settings apply to every game. To give one game settings of its own, select "
+               "it in the list and press X.\nThey are kept in config.ini in the data folder."));
 }
 
 void Library::DrawFirmware(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    const float x = g.Rows.X + 28;
     const bool dsi = Cfg.Get(SettingId::Console) == kConsoleDSi;
     const bool can = CanBootFirmware();
-    Font.Draw(ui, kListX + 28, 24, T(dsi ? "Boot the DSi menu" : "Boot the DS menu"), 24, c.Ink, FontWeight::Medium);
+    Font.Draw(ui, x, g.TitleY, T(dsi ? "Boot the DSi menu" : "Boot the DS menu"), 24, c.Ink, FontWeight::Medium);
 
-    float y = kRowsTop + 8;
+    float y = g.Rows.Y + 8;
     auto line = [&](const char* label, const std::string& value, bool good) {
-        Font.Draw(ui, kListX + 28, y, label, 16, c.Dim);
-        Font.Draw(ui, kListX + 240, y, value.c_str(), 16, good ? c.Ink : c.Warn, FontWeight::Regular, kListW - 240 - 28);
+        Font.Draw(ui, x, y, label, 16, c.Dim);
+        Font.Draw(ui, x + 212, y, value.c_str(), 16, good ? c.Ink : c.Warn, FontWeight::Regular, g.Rows.W - 240 - 28);
         y += 32;
     };
     if (!dsi)
@@ -1346,43 +1496,50 @@ void Library::DrawFirmware(UiRender& ui)
         line(Bios.DSiFirmwareFile, T(Bios.DSiFirmware ? "Found" : "Missing"), Bios.DSiFirmware);
         line(Bios.DSiNandFile, T(Bios.DSiNand ? "Found" : "Missing"), Bios.DSiNand);
     }
-    Font.Draw(ui, kListX + 28, y + 4, TF("In %s", kDataDir).c_str(), 15, c.Dim);
+    Font.Draw(ui, x, y + 4, TF("In %s", kDataDir).c_str(), 15, c.Dim);
     y += 48;
 
     if (can)
-        DrawButton(ui, PageButton, kListX + 28, y, "A", "Boot firmware", c.Accent, c.AccentInk);
+        DrawButton(ui, PageButton, x, y, "A", "Boot firmware", c.Accent, c.AccentInk);
     else
-        Font.DrawWrapped(ui, kListX + 28, y, kListW - 56,
+        Font.DrawWrapped(ui, x, y, g.Rows.W - 56,
                          TF("Needs %s.", Bios.Missing(dsi).c_str()).c_str(), 16, c.Warn);
 
-    ui.Rect(kDetailX, 0, kDetailW, kFooterY, c.Panel);
-    const float x = kDetailX + 32;
-    Font.Draw(ui, x, 40, T("Boot firmware"), 22, c.Ink, FontWeight::Medium);
     const std::string about = std::string(T("Boots the DS/DSi firmware. Needs a DS/DSi firmware dump.")) + "\n" +
                               TF("Current setting: %s", dsi ? "DSi" : "DS");
-    Font.DrawWrapped(ui, x, 84, kDetailW - 64, about.c_str(), 16, c.Dim);
+    DrawNote(ui, T("Boot firmware"), about.c_str());
 }
 
 void Library::DrawAbout(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    const float x = kListX + 48;
+    const Shape g = Layout();
+    const float x = g.Rows.X + (g.Tall ? 28 : 48);
+    const float top = g.Tall ? g.Nav.H + 24 : 44;
     if (ui.Logo().Id)
-        ui.Image(ui.Logo(), x - 4, 44, 72, 72);
+        ui.Image(ui.Logo(), x - 4, top, 72, 72);
     else
-        ui.Rect(x, 52, 64, 64, c.Accent, 32);
-    Font.Draw(ui, x + 88, 52, "melonDS NX2", 34, c.Ink, FontWeight::Medium);
+        ui.Rect(x, top + 8, 64, 64, c.Accent, 32);
+    Font.Draw(ui, x + 88, top + 8, "melonDS NX2", 34, c.Ink, FontWeight::Medium);
     // The port's version, then the upstream commit its core is built on.
-    const std::string version = MELONDS_NX2_VERSION " (melonDS master " MELONDS_NX2_UPSTREAM ")";
-    Font.Draw(ui, x + 88, 100, TF("Version %s, built %s %s", version.c_str(), __DATE__, __TIME__).c_str(), 16, c.Dim);
+    const std::string version = TF("Version %s, built %s %s", MELONDS_NX2_VERSION " (melonDS master " MELONDS_NX2_UPSTREAM ")",
+                                   __DATE__, __TIME__);
+    Font.DrawWrapped(ui, x + 88, top + 56, g.W - x - 88 - 28, version.c_str(), 16, c.Dim);
 
-    float y = 168;
     const float column = Font.ColumnAfter({T("Emulator"), T("Port"), T("JIT recompiler"), T("Settings"), T("Theme"),
                                            T("Text"), T("System fonts"), T("Data folder")},
                                           17, 190);
+    // In portrait the values are below their labels, with room to wrap.
+    float y = top + 124;
     auto line = [&](const char* label, const std::string& value) {
+        if (g.Tall)
+        {
+            Font.Draw(ui, x, y, T(label), 15, c.Dim);
+            y = Font.DrawWrapped(ui, x, y + 23, g.W - 2 * x, value.c_str(), 17, c.Ink) + 18;
+            return;
+        }
         Font.Draw(ui, x, y, T(label), 17, c.Dim);
-        Font.Draw(ui, x + column, y, value.c_str(), 17, c.Ink, FontWeight::Regular, UiRender::kWidth - x - column - 48);
+        Font.Draw(ui, x + column, y, value.c_str(), 17, c.Ink, FontWeight::Regular, g.W - x - column - 48);
         y += 36;
     };
     line("Emulator", T("melonDS by Arisotura and the melonDS team (GPLv3)"));
@@ -1398,17 +1555,19 @@ void Library::DrawAbout(UiRender& ui)
 void Library::DrawExit(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    const float x = kListX + 48;
-    Font.Draw(ui, x, 220, T("Exit melonDS NX2?"), 30, c.Ink, FontWeight::Medium);
-    Font.Draw(ui, x, 270, T("You return to the homebrew menu."), 18, c.Dim);
-    DrawButton(ui, ExitButton, x, 320, "A", "Exit", c.Warn, c.AccentInk);
+    const Shape g = Layout();
+    const float x = g.Rows.X + (g.Tall ? 28 : 48), y = g.Tall ? g.TitleY + 46 : 220;
+    Font.Draw(ui, x, y, T("Exit melonDS NX2?"), 30, c.Ink, FontWeight::Medium);
+    Font.Draw(ui, x, y + 50, T("You return to the homebrew menu."), 18, c.Dim);
+    DrawButton(ui, ExitButton, x, y + 100, "A", "Exit", c.Warn, c.AccentInk);
 }
 
 void Library::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, kFooterY, UiRender::kWidth, kFooterH, c.Sidebar);
-    ui.Rect(0, kFooterY, UiRender::kWidth, 1, c.Line);
+    const Shape g = Layout();
+    ui.Rect(0, g.Footer.Y, g.Footer.W, g.Footer.H, c.Sidebar);
+    ui.Rect(0, g.Footer.Y, g.Footer.W, 1, c.Line);
 
     // What the buttons do here.
     Hints.clear();
@@ -1443,23 +1602,33 @@ void Library::DrawFooter(UiRender& ui)
         add("B", "Back", HidNpadButton_B);
     }
 
-    // Laid out from the right.
-    float right = UiRender::kWidth - 28;
+    // Laid out from the right. In portrait the long names of some languages
+    // leave less than the usual space between them.
+    float gap = 24;
+    if (g.Tall && Hints.size() > 1)
+    {
+        float all = 0;
+        for (const Hint& hint : Hints)
+            all += 26 + 8 + Font.Measure(hint.Label, 16);
+        gap = std::min(gap, (g.W - 2 * 28 - all) / (Hints.size() - 1));
+    }
+    float right = g.W - 28;
     for (auto it = Hints.rbegin(); it != Hints.rend(); ++it)
     {
         const float labelW = Font.Measure(it->Label, 16);
         const float w = 26 + 8 + labelW;
         const float x = right - w;
-        const float y = kFooterY + 15;
+        const float y = g.HintY;
         ui.Rect(x, y, 26, 26, c.Chip, 13);
         const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
         Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
         Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
-        it->X = x - 8;
-        it->Y = kFooterY;
-        it->W = w + 16;
-        it->H = kFooterH;
-        right = x - 24;
+        const float reach = std::min(8.f, gap / 2); // around it, for touch
+        it->X = x - reach;
+        it->Y = g.Tall ? y - 12 : g.Footer.Y;
+        it->W = w + 2 * reach;
+        it->H = g.Footer.Y + g.Footer.H - it->Y;
+        right = x - gap;
     }
 
     // Left: a message, or where we are.
@@ -1478,7 +1647,8 @@ void Library::DrawFooter(UiRender& ui)
         left = T("Settings for every game");
     else if (CurrentPage == Page::Firmware)
         left = T("The console's own menu, without a game");
-    Font.Draw(ui, 28, kFooterY + 17, left.c_str(), 16, color, FontWeight::Regular, std::max(0.f, right - 28 - 16));
+    const float leftEnd = g.Tall ? g.W - 28 : right - 16;
+    Font.Draw(ui, 28, g.LeftY, left.c_str(), 16, color, FontWeight::Regular, std::max(0.f, leftEnd - 28));
 }
 
 }

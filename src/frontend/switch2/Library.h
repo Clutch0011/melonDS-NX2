@@ -38,7 +38,8 @@ class UiFont;
 // The screen outside a game: a sidebar (Recent, Games, Boot firmware,
 // Settings, About, Exit), the list of the current page and a panel with
 // the selected game's details. Controller and touch. The settings screen
-// itself is SettingsScreen.
+// itself is SettingsScreen. With the Switch held in portrait the pages are
+// side by side above the list, and the details below it.
 class Library
 {
 public:
@@ -49,8 +50,13 @@ public:
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
 
+    // The way the Switch is held (View::Turn): portrait has a shape of its
+    // own. A touch that began before the turn does nothing more.
+    void SetTurn(int turn);
+
     // One frame of input: the buttons pressed this frame and held, and the
-    // touch in logical pixels (UiRender).
+    // touch in logical pixels (UiRender), all as the player sees them (View,
+    // TurnDirections).
     Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
     void Render(UiRender& ui);
 
@@ -117,6 +123,22 @@ private:
         bool Contains(float x, float y) const { return W > 0 && x >= X && x < X + W && y >= Y && y < Y + H; }
     };
 
+    // Where everything is, in logical pixels of the screen as it is held
+    // now: for drawing and for touch.
+    struct Shape
+    {
+        bool Tall = false; // portrait
+        float W = 0, H = 0;
+        Box Nav;           // the pages: a sidebar, in portrait a bar at the top
+        float TitleY = 0;  // the page's title, at the left of Rows
+        Box Rows;          // the list scrolls in it
+        Box Panel;         // the details: beside the list, in portrait below it
+        float ButtonsY = 0; // Start and Settings in it
+        Box Footer;
+        float HintY = 0, LeftY = 0; // in portrait what is on its left has a line of its own
+    };
+    Shape Layout() const;
+
     // Recent and Games each keep their own list and position.
     bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
     int ListIndex() const { return CurrentPage == Page::Recent ? 0 : 1; }
@@ -147,7 +169,9 @@ private:
     void ClearItems(std::vector<Item>& items);
     void SetSidebar(int index);
     void Select(int index);
-    void KeepSelectionVisible();
+    void KeepSelectionVisible() { KeepSelectionVisible(ListIndex()); }
+    void KeepSelectionVisible(int list);
+    float MaxScroll(int list) const;
     void Activate(Action& action);
     // The sidebar's A on a page that does something (Settings, Boot
     // firmware, Exit) rather than open a list.
@@ -163,8 +187,15 @@ private:
     std::string DisplayTitle(const Item& item, std::string* rest = nullptr) const;
 
     void DrawSidebar(UiRender& ui);
+    void DrawTabs(UiRender& ui); // the sidebar in portrait
+    // A page's mark, 20x20; back: the color behind it.
+    void DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u32 back);
+    // The clock and the battery, from x on, or with their right end there.
+    void DrawStatus(UiRender& ui, float x, float y, bool toLeft);
     void DrawList(UiRender& ui);
     void DrawDetail(UiRender& ui);
+    // The panel of a page without a list: a title and a text.
+    void DrawNote(UiRender& ui, const char* title, const char* text);
     void DrawSettings(UiRender& ui);
     void DrawFirmware(UiRender& ui);
     void DrawAbout(UiRender& ui);
@@ -201,15 +232,18 @@ private:
     bool JITAvailable = false;
     BiosStatus Bios;
 
+    int Turn = 0; // SetTurn
     // Held directions repeat after a delay.
     int RepeatFrames = 0;
     u64 PendingDown = 0; // buttons of a tapped hint, for the next frame
     bool TouchWasDown = false;
+    bool TouchStale = false; // the touch began before a turn: ignored until it ends
     bool Dragging = false;
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
 
     std::vector<Hint> Hints;
     Box StartButton, SettingsButton, ExitButton, PageButton;
+    Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
 
     std::string Clock;
     u32 Battery = 0;

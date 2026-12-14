@@ -758,13 +758,14 @@ int main(int argc, char* argv[])
     // when progress (0 to 1) is given.
     auto presentStartBox = [&](const std::string& text, float progress)
     {
-        video.PresentUi(ui, false, [&](UiRender& r)
+        library->SetTurn(video.GetDisplay().Turn); // before the main loop too
+        video.PresentUi(ui, [&](UiRender& r)
         {
             library->Render(r);
             font.SetScale(r.Scale());
             const Palette& c = Theme::Colors();
-            r.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x80000000);
-            const float w = 460, h = 90, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2 - 20;
+            r.Rect(0, 0, r.Width(), r.Height(), 0x80000000);
+            const float w = 460, h = 90, x = (r.Width() - w) / 2, y = (r.Height() - h) / 2 - 20;
             r.Rect(x, y, w, h, c.Panel, 20);
             const float tw = font.Measure(text.c_str(), 20, FontWeight::Medium);
             const bool bar = progress >= 0;
@@ -1081,15 +1082,15 @@ int main(int argc, char* argv[])
             video.SetDisplay(display);
         }
 
-        // The in-game menu, the settings and the GBA ROM list turn with the
-        // Switch, and so do touch (turnTouch) and, with Turn buttons too,
-        // the directions: not while one is held, which may be the one that
-        // just changed the position.
+        // The game list and the menus turn with the Switch, and so do touch
+        // (turnTouch) and, with Turn buttons too, the directions: not while
+        // one is held, which may be the one that just changed the position.
         if (!(held & kPadDirections))
             menuTurn = rotateButtons ? video.GetDisplay().Turn : 0;
         auto turnMenus = [&]()
         {
             const int turn = video.GetDisplay().Turn;
+            library->SetTurn(turn);
             menu.SetTurn(turn);
             settings.SetTurn(turn, menuTurn);
             gbaPicker.SetTurn(turn);
@@ -1105,13 +1106,15 @@ int main(int argc, char* argv[])
             // Touch in the UI's logical pixels.
             int touchX = 0, touchY = 0;
             const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+            turnTouch(touchX, touchY);
 
             // Once after an update from 2.0 or before, over the library.
             if (notice.IsOpen())
             {
-                if (notice.Update(down, held, touching, (float)touchX, (float)touchY))
+                if (notice.Update(TurnDirections(down, menuTurn), TurnDirections(held, menuTurn), touching,
+                                  (float)touchX, (float)touchY))
                     notice.Close();
-                video.PresentUi(ui, false, [&](UiRender& r)
+                video.PresentUi(ui, [&](UiRender& r)
                 {
                     library->Render(r);
                     notice.Render(r);
@@ -1119,19 +1122,16 @@ int main(int argc, char* argv[])
                 continue;
             }
 
-            // The game list is laid out for landscape only.
             auto present = [&]()
             {
                 turnMenus(); // a setting may have turned them
-                video.PresentUi(ui, inSettings, [&](UiRender& r)
+                video.PresentUi(ui, [&](UiRender& r)
                 {
                     inSettings ? settings.Render(r) : library->Render(r);
                     if (inGbaPicker)
                         gbaPicker.Render(r);
                 });
             };
-            if (inSettings)
-                turnTouch(touchX, touchY);
 
             // The GBA ROM list, over the settings' GBA game row.
             if (inGbaPicker)
@@ -1166,7 +1166,8 @@ int main(int argc, char* argv[])
                 continue;
             }
 
-            Library::Action action = library->Update(down, held, touching, (float)touchX, (float)touchY);
+            Library::Action action = library->Update(TurnDirections(down, menuTurn), TurnDirections(held, menuTurn),
+                                                     touching, (float)touchX, (float)touchY);
             if (action == Library::Action::Quit)
             {
                 quitFromMenu = true;
