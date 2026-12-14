@@ -261,6 +261,8 @@ const Entry kFrench[] = {
     {"Played %s", "Joué : %s"},
     {"Not a DS ROM", "Pas une ROM DS"},
     {"Reading…", "Lecture…"},
+    {"Game name", "Jeu"},
+    {"File name", "Fichier"},
     {"Type", "Type"},
     {"Game code", "Code du jeu"},
     {"DSi-enhanced", "Amélioré pour DSi"},

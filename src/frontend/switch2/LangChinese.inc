@@ -261,6 +261,8 @@ const Entry kChinese[] = {
     {"Played %s", "上次游玩：%s"},
     {"Not a DS ROM", "不是DS ROM"},
     {"Reading…", "读取中…"},
+    {"Game name", "游戏名称"},
+    {"File name", "文件名"},
     {"Type", "类型"},
     {"Game code", "游戏代码"},
     {"DSi-enhanced", "DSi增强"},

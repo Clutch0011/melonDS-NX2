@@ -261,6 +261,8 @@ const Entry kKorean[] = {
     {"Played %s", "%s 플레이"},
     {"Not a DS ROM", "DS 롬이 아님"},
     {"Reading…", "읽는 중…"},
+    {"Game name", "게임 이름"},
+    {"File name", "파일 이름"},
     {"Type", "종류"},
     {"Game code", "게임 코드"},
     {"DSi-enhanced", "DSi 대응"},

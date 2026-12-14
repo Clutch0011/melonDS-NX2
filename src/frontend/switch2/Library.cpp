@@ -62,7 +62,8 @@ constexpr float kTallNavH = 80;
 constexpr float kTabH = 66;
 constexpr float kTabsX = 14; // both sides
 constexpr float kTabGap = 4;
-constexpr float kTallPanelH = 440;
+constexpr float kTallPanelH = 378; // leaves eight whole rows
+constexpr float kTallWhereH = 38; // its first line, the folder
 
 // Held directions repeat after kRepeatDelay frames, then every kRepeatRate.
 constexpr int kRepeatDelay = 15;
@@ -414,8 +415,7 @@ Library::Shape Library::Layout() const
         s.W = UiRender::kWidth;
         s.H = UiRender::kHeight;
         s.Footer = {0, s.H - 56, s.W, 56};
-        s.HintY = s.Footer.Y + 15;
-        s.LeftY = s.Footer.Y + 17;
+        s.WhereY = s.Footer.Y + 17;
         s.Nav = {0, 0, kSidebarW, s.Footer.Y};
         s.TitleY = 24;
         s.Rows = {kSidebarW, 80, kListW, s.Footer.Y - 8 - 80};
@@ -426,13 +426,12 @@ Library::Shape Library::Layout() const
     }
     s.W = UiRender::kHeight;
     s.H = UiRender::kWidth;
-    s.Footer = {0, s.H - 92, s.W, 92};
-    s.HintY = s.Footer.Y + 50;
-    s.LeftY = s.Footer.Y + 14;
+    s.Footer = {0, s.H - 56, s.W, 56};
     s.HeaderH = kTallHeaderH;
     s.Nav = {0, s.Footer.Y - kTallNavH, s.W, kTallNavH};
     s.TitleY = s.HeaderH + 14;
     s.Panel = {0, s.Nav.Y - kTallPanelH, s.W, kTallPanelH};
+    s.WhereY = s.Panel.Y + 9;
     const float top = s.HeaderH + 62;
     s.Rows = {0, top, s.W, s.Panel.Y - 8 - top};
     s.ButtonsY = s.Nav.Y - 18 - 48;
@@ -659,7 +658,7 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         return action;
     }
 
-    const int pageRows = (int)(Layout().Rows.H / kRowStep); // L and R
+    const int pageRows = (int)((Layout().Rows.H + kRowStep - kRowH) / kRowStep); // L and R
     switch (CurrentPage)
     {
     case Page::Recent:
@@ -877,18 +876,25 @@ std::string Library::GameTitle(const std::string& path, RomInfo* info)
     return DisplayTitle(item);
 }
 
-// The first renderable banner title, in the interface's language first,
-// then English and the rest (Korean: Korean, Japanese, English, ...); the
-// file name when the banner has none we can show. A banner title has the name, with three lines
-// a subtitle, and last the publisher ("포켓몬스터\n블랙\nNintendo",
-// "리듬 세상\nNintendo"): the lines before the last make the title, joined
-// by spaces ("포켓몬스터 블랙"); the last goes to rest.
+// The banner's title, or the file name when it has none we can show.
 std::string Library::DisplayTitle(const Item& item, std::string* rest) const
 {
     if (rest)
         rest->clear();
     if (item.IsDir || Cfg.Get(SettingId::FileNames))
         return item.Name;
+    const std::string title = BannerTitle(item, rest);
+    return title.empty() ? StripExtension(item.Name) : title;
+}
+
+// The first renderable banner title, in the interface's language first,
+// then English and the rest (Korean: Korean, Japanese, English, ...). It
+// has the name, with three lines a subtitle, and last the publisher
+// ("포켓몬스터\n블랙\nNintendo", "리듬 세상\nNintendo"): the lines before
+// the last make the title, joined by spaces ("포켓몬스터 블랙"); the last
+// goes to rest.
+std::string Library::BannerTitle(const Item& item, std::string* rest) const
+{
     if (item.HaveInfo && item.Info.Valid)
     {
         // The banner's language of each of ours (Lang.h's order).
@@ -947,7 +953,7 @@ std::string Library::DisplayTitle(const Item& item, std::string* rest) const
             return title;
         }
     }
-    return StripExtension(item.Name);
+    return "";
 }
 
 // ---------------------------------------------------------------- drawing
@@ -994,7 +1000,12 @@ void Library::Render(UiRender& ui)
         break;
     }
     if (g.Tall)
+    {
         DrawTabs(ui);
+        DrawWhere(ui, g.W - 2 * 28);
+        if (CurrentPage != Page::About && CurrentPage != Page::Exit) // they have no panel
+            ui.Rect(28, g.Panel.Y + kTallWhereH, g.W - 2 * 28, 1, c.Line);
+    }
     else
         DrawSidebar(ui);
     DrawFooter(ui);
@@ -1315,39 +1326,81 @@ void Library::DrawDetail(UiRender& ui)
     Item& item = items[Selected[ListIndex()]];
     RefreshInfo(item);
 
-    // The icon above the title, in portrait beside it.
     const float margin = g.Tall ? 28 : 32;
     const float x = g.Panel.X + margin, w = g.Panel.W - 2 * margin;
-    const float iconY = g.Panel.Y + (g.Tall ? 18 : 40), iconSize = 144;
-    const float titleX = g.Tall ? x + iconSize + 22 : x, titleW = x + w - titleX;
-    DrawIcon(ui, item, x, iconY, iconSize);
+    float column = Font.ColumnAfter(
+        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("GBA slot"),
+         T("Games")},
+        16, 124);
 
-    // The whole title (with its subtitle), wrapped when it is long; then the
-    // publisher.
-    std::string rest;
-    const std::string title = DisplayTitle(item, &rest);
-    float y = Font.DrawWrapped(ui, titleX, g.Tall ? iconY : 204, titleW, title.c_str(), 24, c.Ink,
-                               FontWeight::Medium) - 2;
-    if (!rest.empty())
-    {
-        Font.Draw(ui, titleX, y, rest.c_str(), 16, c.Dim, FontWeight::Regular, titleW);
-        y += 26;
-    }
     // The file; for a ROM in a zip, "pack.zip › Game.nds".
     const std::string& romPath = RomPathOf(item);
     std::string file = item.Name, zipPath, inner;
     if (IsGame(item) && Archive::Split(romPath, zipPath, inner))
         file = FileNameOf(zipPath) + " \xE2\x80\xBA " + inner;
-    Font.Draw(ui, titleX, y, file.c_str(), 15, c.Dim, FontWeight::Regular, titleW);
-    y = g.Tall ? std::max(y + 36, iconY + iconSize + 14) : y + 46;
 
-    const float column = Font.ColumnAfter(
-        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("GBA slot"),
-         T("Games")},
-        16, 124);
-    // A game's seven rows move closer together under a long title, to end
-    // above the buttons.
-    const float step = std::min(g.Tall ? 30.f : 32.f, (g.ButtonsY - 8 - y) / 7);
+    // A game's rows move closer together under a long title, to end above
+    // the buttons.
+    float y, step;
+    if (g.Tall)
+    {
+        // Only rows, to leave the height to the list: the two names first,
+        // each on two lines when it is long.
+        y = g.Panel.Y + kTallWhereH + 13;
+        column = std::max(column, Font.ColumnAfter({T("Game name"), T("File name")}, 16, 124));
+        constexpr float kLine = 20;
+        struct Name
+        {
+            const char* Label;
+            std::string First, Second;
+        };
+        std::vector<Name> names;
+        auto add = [&](const char* label, const std::string& text) {
+            bool whole;
+            const std::vector<std::string> lines = Font.WrappedLines(w - column, text.c_str(), 16, FontWeight::Regular, &whole);
+            const size_t second = lines.size() > 1 ? text.find(lines[1], lines[0].size()) : std::string::npos;
+            if (second == std::string::npos)
+                names.push_back({label, text, ""});
+            else
+                names.push_back({label, lines[0], text.substr(second)});
+        };
+        if (IsGame(item))
+        {
+            const std::string title = BannerTitle(item);
+            add(T("Game name"), title.empty() ? StripExtension(item.Name) : title);
+        }
+        add(item.IsDir ? T("Folder") : T("File name"), file);
+
+        float more = 0; // second lines
+        for (const Name& name : names)
+            more += name.Second.empty() ? 0 : kLine;
+        step = std::min(30.f, (g.ButtonsY - 8 - y - more) / 9);
+        for (const Name& name : names)
+        {
+            Font.Draw(ui, x, y, name.Label, 16, c.Dim, FontWeight::Regular, column - 12);
+            Font.Draw(ui, x + column, y, name.First.c_str(), 16, c.Ink, FontWeight::Regular, w - column);
+            if (!name.Second.empty())
+                Font.Draw(ui, x + column, y += kLine, name.Second.c_str(), 16, c.Ink, FontWeight::Regular, w - column);
+            y += step;
+        }
+    }
+    else
+    {
+        DrawIcon(ui, item, x, 40, 144);
+        // The whole title (with its subtitle), wrapped when it is long; then
+        // the publisher.
+        std::string rest;
+        const std::string title = DisplayTitle(item, &rest);
+        y = Font.DrawWrapped(ui, x, 204, w, title.c_str(), 24, c.Ink, FontWeight::Medium) - 2;
+        if (!rest.empty())
+        {
+            Font.Draw(ui, x, y, rest.c_str(), 16, c.Dim, FontWeight::Regular, w);
+            y += 26;
+        }
+        Font.Draw(ui, x, y, file.c_str(), 15, c.Dim, FontWeight::Regular, w);
+        y += 46;
+        step = std::min(32.f, (g.ButtonsY - 8 - y) / 7);
+    }
     auto row = [&](const char* label, const std::string& value, u32 ink = 0) {
         Font.Draw(ui, x, y, T(label), 16, c.Dim, FontWeight::Regular, column - 12);
         Font.Draw(ui, x + column, y, value.c_str(), 16, ink ? ink : c.Ink, FontWeight::Regular, w - column);
@@ -1356,7 +1409,8 @@ void Library::DrawDetail(UiRender& ui)
 
     if (item.IsDir)
     {
-        row("Type", T("Folder"));
+        if (!g.Tall) // there its name's row says so
+            row("Type", T("Folder"));
         DrawButton(ui, StartButton, x, g.ButtonsY, "A", "Open", c.Accent, c.AccentInk);
         return;
     }
@@ -1443,7 +1497,7 @@ void Library::DrawNote(UiRender& ui, const char* title, const char* text)
     const Palette& c = Theme::Colors();
     const Box panel = Layout().Panel;
     const bool tall = Layout().Tall;
-    const float margin = tall ? 28 : 32, y = panel.Y + (tall ? 22 : 40);
+    const float margin = tall ? 28 : 32, y = panel.Y + (tall ? kTallWhereH + 16 : 40);
     ui.Rect(panel.X, panel.Y, panel.W, panel.H, c.Panel);
     Font.Draw(ui, panel.X + margin, y, title, 22, c.Ink, FontWeight::Medium);
     Font.DrawWrapped(ui, panel.X + margin, y + 44, panel.W - 2 * margin, text, 16, c.Dim);
@@ -1622,37 +1676,53 @@ void Library::DrawFooter(UiRender& ui)
         const float labelW = Font.Measure(it->Label, 16);
         const float w = 26 + 8 + labelW;
         const float x = right - w;
-        const float y = g.HintY;
+        const float y = g.Footer.Y + 15;
         ui.Rect(x, y, 26, 26, c.Chip, 13);
         const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
         Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
         Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
         const float reach = std::min(8.f, gap / 2); // around it, for touch
         it->X = x - reach;
-        it->Y = g.Tall ? y - 12 : g.Footer.Y;
+        it->Y = g.Footer.Y;
         it->W = w + 2 * reach;
-        it->H = g.Footer.Y + g.Footer.H - it->Y;
+        it->H = g.Footer.H;
         right = x - gap;
     }
 
-    // Left: a message, or where we are.
-    std::string left;
+    if (!g.Tall)
+        DrawWhere(ui, std::max(0.f, right - 28 - 16));
+}
+
+void Library::DrawWhere(UiRender& ui, float w)
+{
+    const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    std::string text;
     u32 color = c.Dim;
     if (!Message.empty())
     {
-        left = Message;
+        text = Message;
         color = c.Warn;
     }
     else if (CurrentPage == Page::Games)
-        left = Dir;
+    {
+        text = Dir;
+        // In portrait a long path loses its start, not the folder itself.
+        for (size_t slash = 0; g.Tall && Font.Measure(text.c_str(), 16) > w;)
+        {
+            slash = Dir.find('/', slash + 1);
+            if (slash == std::string::npos || slash + 1 >= Dir.size())
+                break;
+            text = "\xE2\x80\xA6" + Dir.substr(slash);
+        }
+    }
     else if (CurrentPage == Page::Recent)
-        left = T("Recently played games");
+        text = T("Recently played games");
     else if (CurrentPage == Page::Settings)
-        left = T("Settings for every game");
+        text = T("Settings for every game");
     else if (CurrentPage == Page::Firmware)
-        left = T("The console's own menu, without a game");
-    const float leftEnd = g.Tall ? g.W - 28 : right - 16;
-    Font.Draw(ui, 28, g.LeftY, left.c_str(), 16, color, FontWeight::Regular, std::max(0.f, leftEnd - 28));
+        text = T("The console's own menu, without a game");
+    Font.Draw(ui, 28, g.WhereY, text.c_str(), 16, color, FontWeight::Regular, w);
 }
 
 }

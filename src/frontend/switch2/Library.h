@@ -136,7 +136,7 @@ private:
         Box Panel;         // the details: beside the list, in portrait below it
         float ButtonsY = 0; // Start and Settings in it
         Box Footer;
-        float HintY = 0, LeftY = 0; // in portrait what is on its left has a line of its own
+        float WhereY = 0; // the folder or a message: in the footer, in portrait on top of Panel
     };
     Shape Layout() const;
 
@@ -186,6 +186,8 @@ private:
     void UpdateSelectedFile();
     void UpdateStatus();
     std::string DisplayTitle(const Item& item, std::string* rest = nullptr) const;
+    // The title in the banner alone, whatever the list shows; "" without one.
+    std::string BannerTitle(const Item& item, std::string* rest = nullptr) const;
 
     void DrawSidebar(UiRender& ui);
     void DrawTabs(UiRender& ui); // the sidebar in portrait
@@ -202,6 +204,8 @@ private:
     void DrawAbout(UiRender& ui);
     void DrawExit(UiRender& ui);
     void DrawFooter(UiRender& ui);
+    // A message, or else the folder or what the page is.
+    void DrawWhere(UiRender& ui, float w);
     void DrawIcon(UiRender& ui, const Item& item, float x, float y, float size);
     void DrawButton(UiRender& ui, Box& box, float x, float y, const char* key, const char* label, u32 fill, u32 ink);
 

@@ -261,6 +261,8 @@ const Entry kJapanese[] = {
     {"Played %s", "最終プレイ：%s"},
     {"Not a DS ROM", "DSのROMではありません"},
     {"Reading…", "読み込み中…"},
+    {"Game name", "ゲーム名"},
+    {"File name", "ファイル名"},
     {"Type", "種類"},
     {"Game code", "ゲームコード"},
     {"DSi-enhanced", "DSi対応"},
