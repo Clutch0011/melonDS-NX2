@@ -1077,11 +1077,11 @@ bool Video::ReadTopScreen(NDS& nds, u8* out)
     return true;
 }
 
-void Video::PresentPaused(NDS& nds, UiRender& ui, bool turned, const std::function<void(UiRender&)>& draw)
+void Video::PresentPaused(NDS& nds, UiRender& ui, const std::function<void(UiRender&)>& draw)
 {
     BeginFrame();
     DrawScreens(nds);
-    ui.Begin(SurfaceWidth, SurfaceHeight, turned ? Screens.Turn : 0);
+    ui.Begin(SurfaceWidth, SurfaceHeight, Screens.Turn);
     draw(ui);
     ui.End();
     // A fence as for a game frame, so that WaitPrevious keeps the display's
@@ -1095,7 +1095,7 @@ void Video::PresentPaused(NDS& nds, UiRender& ui, bool turned, const std::functi
 void Video::PresentUi(UiRender& ui, const std::function<void(UiRender&)>& draw)
 {
     BeginFrame();
-    ui.Begin(SurfaceWidth, SurfaceHeight);
+    ui.Begin(SurfaceWidth, SurfaceHeight, Screens.Turn);
     draw(ui);
     ui.End();
     eglSwapBuffers(Display, Surface);

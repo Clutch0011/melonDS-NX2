@@ -34,7 +34,8 @@ class UiFont;
 // The window over the library at the first start after an update from 2.0 or
 // before: Auto-rotate is new, Rotation is two settings now, and whose
 // settings Config::Load had to move (Config::FromOldFile). The file is in
-// today's form by then, so the next start does not show it.
+// today's form by then, so the next start does not show it. Drawn turned as
+// the Switch is held; in portrait the list is below the text.
 class UpdateNotice
 {
 public:
@@ -57,8 +58,9 @@ public:
     void Close();
     bool IsOpen() const { return Opened; }
 
-    // One frame of input, the touch in logical pixels (UiRender). True when
-    // the player has read it: OK, A or B.
+    // One frame of input, the touch in logical pixels (UiRender), both as the
+    // player sees them (View, TurnDirections). True when the player has read
+    // it: OK, A or B.
     bool Update(u64 down, u64 held, bool touching, float touchX, float touchY);
     void Render(UiRender& ui);
 
@@ -88,9 +90,11 @@ private:
     bool Armed = false;
     std::vector<Item> Items;
     Box Button, List; // where Render drew them, for touch
+    bool Tall = false; // and in which shape
     float Scroll = 0, ScrollTarget = 0;
     int RepeatFrames = 0;
     bool TouchWasDown = false, Dragging = false;
+    bool TouchStale = false; // the touch began in the other shape: ignored until it ends
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
 };
 

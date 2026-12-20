@@ -54,7 +54,8 @@ struct SettingsContext
 // list of a choice, or opens a small box under a number to adjust it. For
 // all games, or for one game, whose own values then override those of all
 // games. Controller and touch. Changes go to the Config at once; the caller
-// saves it when the screen closes.
+// saves it when the screen closes. With the Switch held in portrait the help
+// is below the list.
 class SettingsScreen
 {
 public:
@@ -67,6 +68,23 @@ public:
     // game: Config::GameKey of the game, empty for all games; title: shown.
     void Open(const std::string& game, const std::string& title, const SettingsContext& context);
 
+    // The category list is also the library's Settings page in portrait,
+    // where the caller goes back and forth between the two: whether it is
+    // shown, the selected category, selecting one (a touch that is down does
+    // nothing more), and opening one at once.
+    bool AtCategories() const { return Shown == Level::Home; }
+    int SelectedCategory() const { return Category; }
+    void SelectCategory(int index);
+    void EnterCategory(int index);
+
+    // The way the Switch is held (View::Turn): portrait has a shape of its
+    // own. A touch that began before the turn does nothing more. padTurn: how
+    // far the directions turn (Turn buttons too).
+    void SetTurn(int turn, int padTurn);
+
+    // One frame of input: the touch in logical pixels (UiRender) as the
+    // player sees them (View); the buttons as they are on the console, since
+    // a binding is set to them, and Button layout shows them.
     Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
     void Render(UiRender& ui);
 
@@ -113,6 +131,25 @@ private:
         float X, Y, W, H;
     };
 
+    // Where everything is, in logical pixels of the screen as it is held
+    // now: for drawing and for touch.
+    struct Shape
+    {
+        bool Tall = false;    // portrait
+        float W = 0, H = 0;
+        float ListW = 0;      // the header and the list below it
+        float ListBottom = 0; // where the cards and the rows end
+        float CardW = 0;
+        Box Rows;             // a category's settings scroll in it
+        float RowX = 0, RowW = 0, ValueRight = 0; // a row's fill
+        Box Help;             // the panel: beside the list, in portrait below it
+        float TitleY = 0, TextY = 0; // in it
+        Box Preview, Map;     // the pictures in it (DrawPreview, DrawButtons)
+        Box Footer;
+        float HintY = 0, LeftY = 0; // in portrait what is on its left has a line of its own
+    };
+    Shape Layout() const;
+
     void BuildRows();
     int Value(SettingId id) const;
     void SetValue(SettingId id, int value);
@@ -133,10 +170,10 @@ private:
     bool Change(int direction, bool wrap); // the selected row; true if it changed
     bool Activate(); // A on the selected row; true if a value changed
     bool ResetSelected();
-    void EnterCategory(int index);
     void SelectRow(int index);
     void KeepRowVisible();
     float RowTop(int index) const; // on screen
+    float MaxScroll() const;
     int CategoryCount() const; // with the "use all-game settings" entry for one game
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
@@ -186,10 +223,12 @@ private:
     float Scroll = 0, ScrollTarget = 0;
     std::vector<Row> Rows;
 
+    int Turn = 0, PadTurn = 0; // SetTurn
     int RepeatFrames = 0;
     u64 Held = 0; // the buttons, for Level::Map
     u64 PendingDown = 0;
     bool TouchWasDown = false;
+    bool TouchStale = false; // the touch began before a turn: ignored until it ends
     bool Dragging = false;
     float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
     std::vector<Hint> Hints;
@@ -210,6 +249,15 @@ private:
     u64 CaptureStartMS = 0;
     float CancelX = 0, CancelY = 0, CancelW = 0, CancelH = 0;
 };
+
+// What the category list is made of, for the library's page too: a card (no
+// arrow on it: only A opens it), and in the panel the category's help and
+// the names of its settings, in columns, the last one at bottom at most. note:
+// after the help.
+void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, float h, const char* name,
+                      const char* help, u32 ink, u32 helpInk, bool focused);
+void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, float x, float titleY, float textY,
+                          float w, int columns, float bottom, const char* note = nullptr);
 
 }
 

@@ -97,14 +97,13 @@ std::vector<SettingDef> MakeSettings()
 
     // -------------------------------------------------------------- Display
     s.push_back({S::AutoRotate, C::Display, T::Toggle, "screen.auto_rotate", "Auto-rotate",
-                 "Turns the game, touch, the in-game menu and the messages as you turn the Switch, in all four "
-                 "directions. On a TV they stay in landscape, as the game list and Settings always do. Turn it "
-                 "off to choose the direction yourself under Switch position.",
+                 "Turns everything on the screen as you turn the Switch, in all four directions, and touch with "
+                 "it. On a TV it stays in landscape. Turn it off to choose the direction yourself under Switch "
+                 "position.",
                  true, 1});
     s.push_back({S::SwitchPosition, C::Display, T::Choice, "screen.position", "Switch position",
-                 "How you hold the Switch. In portrait the game, touch, the in-game menu and the messages are "
-                 "turned to match, and each DS screen is as wide as the Switch's screen. The game list and "
-                 "Settings stay in landscape.",
+                 "How you hold the Switch. Everything on the screen is turned to match, and touch with it. In "
+                 "portrait each DS screen is as wide as the Switch's screen.",
                  true, kPositionLandscape, {"landscape", "left_up", "right_up", "upside_down"},
                  {"Landscape", "Portrait, left side up", "Portrait, right side up", "Upside down"}});
     s.push_back({S::ScreenLayout, C::Display, T::Choice, "screen.layout", "Layout",
@@ -126,7 +125,7 @@ std::vector<SettingDef> MakeSettings()
                  {"Off", "Left", "Right", "180\xC2\xB0"}});
     s.push_back({S::RotateButtons, C::Display, T::Toggle, "screen.rotate_buttons", "Turn buttons too",
                  "Turns the D-pad and A, B, X and Y with the screens, so that up on the D-pad is up as you "
-                 "hold the Switch turned, with the Joy-Con attached. In the in-game menu the D-pad turns, and A, "
+                 "hold the Switch turned, with the Joy-Con attached. In the menus the D-pad turns, and A, "
                  "B, X and Y stay as printed on the buttons. When off, they work as with the Switch held normally.",
                  true, 0});
     s.push_back({S::ScreenGap, C::Display, T::Choice, "screen.gap", "Screen gap",

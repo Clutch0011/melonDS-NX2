@@ -1,0 +1,55 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_QUESTION_H
+#define SWITCH2_QUESTION_H
+
+#include <string>
+
+#include <switch/types.h>
+
+#include "UiRender.h"
+
+namespace Switch2
+{
+
+class UiFont;
+
+// A question over a menu (reset, close, exit...): a title, a text, and two
+// buttons, the one that does nothing selected at first. While it is open the
+// menu passes its input here and draws it last.
+struct Question
+{
+    enum class Answer { None, No, Yes };
+
+    bool Open = false;
+    std::string Title, Text, Confirm;
+    std::string Cancel; // empty: "Cancel"
+    int Choice = 0;     // 0: Cancel (the default), 1: Confirm
+    float ButtonX[2] = {}, ButtonY = 0, ButtonW = 0, ButtonH = 0; // set when drawn, for taps
+
+    // Left and Right choose (nav: pressed or repeated), A answers, B is No. An answer closes it.
+    Answer Update(u64 down, u64 nav);
+    // Selects the button there; true when there is one (it then counts as A).
+    bool Tap(float x, float y);
+    void Render(UiRender& ui, UiFont& font);
+};
+
+}
+
+#endif

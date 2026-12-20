@@ -50,7 +50,8 @@ void DrawSmall(UiRender& ui, UiFont& font, const BindValues& binds, Grip grip, B
                float w, float h);
 
 // On the whole width of the screen, from y to bottom, with room for longer
-// names and for buttons that do more than one thing. values: how Fast-forward
+// names and for buttons that do more than one thing; in portrait the lines
+// are below the Joy-Cons. values: how Fast-forward
 // works is told next to its button. lit: the buttons held, lit with what they
 // do, and a hotkey of several buttons while all of its are.
 void DrawLarge(UiRender& ui, UiFont& font, const BindValues& binds, Grip grip, const SettingValues& values, u64 lit,

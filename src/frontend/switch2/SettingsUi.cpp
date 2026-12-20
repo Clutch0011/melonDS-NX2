@@ -33,6 +33,7 @@
 #include "UiRender.h"
 #include "UiSound.h"
 #include "Util.h"
+#include "View.h"
 
 namespace Switch2
 {
@@ -40,41 +41,34 @@ namespace Switch2
 namespace
 {
 
-// Layout, in logical pixels of the 1280x720 screen. The help panel on the
+// Layout, in logical pixels of the 1280x720 screen, or of the 720x1280 one in
+// portrait (kTall...); see SettingsScreen::Layout. The help panel on the
 // right is where the library's detail panel is.
 constexpr float kHelpX = 820;
-constexpr float kHelpW = UiRender::kWidth - kHelpX;
-constexpr float kFooterY = 664;
+constexpr float kHelpMargin = 32;
 constexpr float kFooterH = 56;
 constexpr float kHeaderH = 84;
 // The category list: one card per category.
 constexpr float kCardX = 36;
-constexpr float kCardW = kHelpX - 2 * kCardX;
 constexpr float kCardsTop = 100;
 constexpr float kCardH = 66;
 constexpr float kCardStep = 74;
 // A category's settings.
 constexpr float kRowsX = 20;
-constexpr float kRowsW = kHelpX - kRowsX - 8;
 constexpr float kRowsTop = 92;
-constexpr float kRowsBottom = kFooterY - 8;
 constexpr float kRowH = 56;
 constexpr float kRowStep = 62;
-constexpr float kRowX = kRowsX + 16; // the row's fill
-constexpr float kRowW = kRowsW - 32;
-constexpr float kValueRight = kRowX + kRowW - 20;
-// The picture of the screens in the help panel (DrawPreview): below the
-// longest help of its settings in every language (333).
-constexpr float kPreviewX = kHelpX + 12;
-constexpr float kPreviewW = kHelpW - 24;
-constexpr float kPreviewTop = 346;
-constexpr float kPreviewH = kFooterY - 8 - kPreviewTop;
+// The picture of the screens at the bottom of the help panel (DrawPreview):
+// below the longest help of its settings in every language (333).
+constexpr float kPreviewH = 310;
 // The picture of the buttons, in the same place but a little higher: below
 // the longest help of the Input settings.
-constexpr float kMapX = kHelpX + 6;
-constexpr float kMapW = kHelpW - 12;
-constexpr float kMapTop = 322;
-constexpr float kMapH = kFooterY - 8 - kMapTop;
+constexpr float kMapH = 334;
+// Portrait: the help is below eight rows, as high as its text and a picture
+// need.
+constexpr float kTallFooterH = 92;
+constexpr float kTallHelpY = 600;
+constexpr float kTallRowsX = 12;
 // Pop-ups under a row.
 constexpr float kItemH = 46;
 constexpr float kPopupPad = 6;
@@ -90,23 +84,22 @@ constexpr u64 kRight = HidNpadButton_Right | HidNpadButton_StickLRight;
 
 constexpr int kCategories = (int)SettingCategory::Count;
 
-// The cards of the category list, above the footer: closer together when
-// the usual size does not fit (a game's settings add "use all-game
-// settings" to the categories).
+// The cards of the category list, down to bottom: closer together when the
+// usual size does not fit (a game's settings add "use all-game settings" to
+// the categories).
 struct CardLayout
 {
     float H, Step;
 };
-CardLayout Cards(int count)
+CardLayout Cards(int count, float bottom)
 {
-    if (kCardsTop + (count - 1) * kCardStep + kCardH <= kFooterY - 8)
+    if (kCardsTop + (count - 1) * kCardStep + kCardH <= bottom)
         return {kCardH, kCardStep};
     return {62, 68};
 }
 constexpr u64 kCaptureTimeoutMS = 10000;
 
 const char* kChevronLeft = "\xE2\x80\xB9";  // U+2039
-const char* kChevronRight = "\xE2\x80\xBA"; // U+203A
 
 // The settings DrawPreview shows, and Turn buttons too, so that the picture
 // stays while the cursor moves over them.
@@ -168,6 +161,53 @@ void SettingsScreen::Open(const std::string& game, const std::string& title, con
     Rows.clear();
     Selected = 0;
     Scroll = ScrollTarget = 0;
+}
+
+void SettingsScreen::SetTurn(int turn, int padTurn)
+{
+    PadTurn = padTurn;
+    if (turn == Turn)
+        return;
+    Turn = turn;
+    TouchStale = TouchWasDown;
+    // The list has another height now.
+    KeepRowVisible();
+    Scroll = ScrollTarget;
+}
+
+SettingsScreen::Shape SettingsScreen::Layout() const
+{
+    Shape s;
+    s.Tall = Turn & 1;
+    s.W = s.Tall ? UiRender::kHeight : UiRender::kWidth;
+    s.H = s.Tall ? UiRender::kWidth : UiRender::kHeight;
+
+    // Portrait: what the footer says has a line of its own above the hints,
+    // as in the in-game menu.
+    const float footerH = s.Tall ? kTallFooterH : kFooterH;
+    s.Footer = {0, s.H - footerH, s.W, footerH};
+    s.HintY = s.Footer.Y + (s.Tall ? 50 : 15);
+    s.LeftY = s.Footer.Y + (s.Tall ? 14 : 17);
+
+    if (s.Tall)
+        s.Help = {0, kTallHelpY, s.W, s.Footer.Y - kTallHelpY};
+    else
+        s.Help = {kHelpX, 0, s.W - kHelpX, s.Footer.Y};
+    s.TitleY = s.Help.Y + (s.Tall ? 22 : 40);
+    s.TextY = s.Help.Y + (s.Tall ? 60 : 84);
+    const float bottom = s.Footer.Y - 8;
+    s.Preview = {s.Help.X + 12, bottom - kPreviewH, s.Help.W - 24, kPreviewH};
+    s.Map = {s.Help.X + 6, bottom - kMapH, s.Help.W - 12, kMapH};
+
+    s.ListW = s.Tall ? s.W : kHelpX;
+    s.ListBottom = (s.Tall ? s.Help.Y : s.Footer.Y) - 8;
+    s.CardW = s.ListW - 2 * kCardX;
+    const float rowsX = s.Tall ? kTallRowsX : kRowsX;
+    s.Rows = {rowsX, kRowsTop, s.ListW - rowsX - (s.Tall ? rowsX : 8), s.ListBottom - kRowsTop};
+    s.RowX = s.Rows.X + 16;
+    s.RowW = s.Rows.W - 32;
+    s.ValueRight = s.RowX + s.RowW - 20;
+    return s;
 }
 
 int SettingsScreen::CategoryCount() const
@@ -355,6 +395,12 @@ void SettingsScreen::SetGbaRom(const std::string& path)
     BuildRows();
 }
 
+void SettingsScreen::SelectCategory(int index)
+{
+    Category = std::clamp(index, 0, CategoryCount() - 1);
+    TouchStale = true;
+}
+
 void SettingsScreen::EnterCategory(int index)
 {
     Category = std::clamp(index, 0, kCategories - 1);
@@ -376,17 +422,21 @@ void SettingsScreen::SelectRow(int index)
     KeepRowVisible();
 }
 
+float SettingsScreen::MaxScroll() const
+{
+    return std::max(0.f, Rows.size() * kRowStep - (kRowStep - kRowH) - Layout().Rows.H);
+}
+
 void SettingsScreen::KeepRowVisible()
 {
-    const float view = kRowsBottom - kRowsTop;
+    const float view = Layout().Rows.H;
     const float top = Selected * kRowStep;
     const float bottom = top + kRowH;
     if (top < ScrollTarget)
         ScrollTarget = top;
     if (bottom > ScrollTarget + view)
         ScrollTarget = bottom - view;
-    const float maxScroll = std::max(0.f, Rows.size() * kRowStep - (kRowStep - kRowH) - view);
-    ScrollTarget = std::clamp(ScrollTarget, 0.f, maxScroll);
+    ScrollTarget = std::clamp(ScrollTarget, 0.f, MaxScroll());
 }
 
 float SettingsScreen::RowTop(int index) const
@@ -574,7 +624,8 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
 
     Action action = Action::None;
     Held = held & ~(u64)HidNpadButton_B; // B goes back
-    down |= PendingDown;
+    down = TurnDirections(down, PadTurn) | PendingDown;
+    held = TurnDirections(held, PadTurn);
     PendingDown = 0;
 
     HandleTouch(touching, touchX, touchY, action);
@@ -741,6 +792,12 @@ SettingsScreen::Action SettingsScreen::UpdatePopup(u64 down, u64 nav)
 
 void SettingsScreen::HandleTouch(bool touching, float x, float y, Action& action)
 {
+    if (TouchStale)
+    {
+        TouchStale = TouchWasDown = touching;
+        Dragging = false;
+        return;
+    }
     if (touching && !TouchWasDown)
     {
         TouchStartX = x;
@@ -751,17 +808,14 @@ void SettingsScreen::HandleTouch(bool touching, float x, float y, Action& action
     else if (touching && TouchWasDown)
     {
         const bool inRows = Shown == Level::Category && PopupKind == Popup::None &&
-                            TouchStartX >= kRowsX && TouchStartX < kRowsX + kRowsW &&
-                            TouchStartY >= kRowsTop && TouchStartY < kRowsBottom;
+                            Layout().Rows.Contains(TouchStartX, TouchStartY);
         if (inRows)
         {
             if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
                 Dragging = true;
             if (Dragging)
             {
-                const float view = kRowsBottom - kRowsTop;
-                const float maxScroll = std::max(0.f, Rows.size() * kRowStep - (kRowStep - kRowH) - view);
-                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, maxScroll);
+                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, MaxScroll());
                 ScrollTarget = Scroll;
             }
         }
@@ -807,11 +861,12 @@ void SettingsScreen::Tap(float x, float y, Action& action)
     if (Shown == Level::Map)
         return;
 
+    const Shape g = Layout();
     if (Shown == Level::Home)
     {
-        const CardLayout cards = Cards(CategoryCount());
+        const CardLayout cards = Cards(CategoryCount(), g.ListBottom);
         const int index = (int)floorf((y - kCardsTop) / cards.Step);
-        if (x < kCardX || x >= kCardX + kCardW || index < 0 || index >= CategoryCount() ||
+        if (x < kCardX || x >= kCardX + g.CardW || index < 0 || index >= CategoryCount() ||
             y - kCardsTop - index * cards.Step >= cards.H)
             return;
         Category = index;
@@ -825,7 +880,7 @@ void SettingsScreen::Tap(float x, float y, Action& action)
         return;
     }
 
-    if (x >= kRowsX && x < kRowsX + kRowsW && y >= kRowsTop && y < kRowsBottom)
+    if (g.Rows.Contains(x, y))
     {
         const float offset = y - kRowsTop + Scroll;
         const int index = (int)floorf(offset / kRowStep);
@@ -907,7 +962,7 @@ void SettingsScreen::StartCapture(Bind bind)
 SettingsScreen::Action SettingsScreen::UpdateCapture(u64 held, bool touching, float x, float y)
 {
     // Touch: Cancel (on release, as everywhere).
-    if (!touching && TouchWasDown && !Dragging &&
+    if (!touching && TouchWasDown && !Dragging && !TouchStale &&
         TouchStartX >= CancelX && TouchStartX < CancelX + CancelW &&
         TouchStartY >= CancelY && TouchStartY < CancelY + CancelH)
     {
@@ -922,6 +977,7 @@ SettingsScreen::Action SettingsScreen::UpdateCapture(u64 held, bool touching, fl
         Dragging = false;
     }
     TouchWasDown = touching;
+    TouchStale = TouchStale && touching;
 
     held &= Button::All;
     const u64 now = TimeMS();
@@ -985,9 +1041,9 @@ void SettingsScreen::DrawCapture(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
     const BindDef& d = Binding(CaptureBind);
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x99000000);
+    ui.Rect(0, 0, ui.Width(), ui.Height(), 0x99000000);
 
-    const float w = 600, h = 300, x = (UiRender::kWidth - w) / 2, y = (UiRender::kHeight - h) / 2;
+    const float w = 600, h = 300, x = (ui.Width() - w) / 2, y = (ui.Height() - h) / 2;
     ui.Rect(x, y, w, h, c.Panel, 20);
     const std::string title = d.Hotkey ? TF("Press the buttons for %s", T(d.Name)) : TF("Press the button for %s", T(d.Name));
     Font.Draw(ui, x + 32, y + 28, title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
@@ -1036,12 +1092,12 @@ void SettingsScreen::Render(UiRender& ui)
     Scroll = fabsf(d) < 0.5f ? ScrollTarget : Scroll + d * 0.35f;
 
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, c.Ground);
+    ui.Rect(0, 0, ui.Width(), ui.Height(), c.Ground);
     if (Shown == Level::Map)
     {
         DrawHeader(ui);
         ButtonMap::DrawLarge(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), Cfg.Effective(GameKeyName),
-                             Held, kHeaderH + 8, kFooterY - 14);
+                             Held, kHeaderH + 8, Layout().Footer.Y - 14);
         DrawFooter(ui);
         return;
     }
@@ -1064,7 +1120,8 @@ void SettingsScreen::Render(UiRender& ui)
 void SettingsScreen::DrawHeader(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, 0, kHelpX, kHeaderH, c.Ground);
+    const float w = Layout().ListW;
+    ui.Rect(0, 0, w, kHeaderH, c.Ground);
     const std::string scope = GameKeyName.empty() ? T("All games") : GameTitle;
     const u32 scopeInk = GameKeyName.empty() ? c.Dim : c.Accent;
     if (Shown == Level::Home)
@@ -1073,7 +1130,7 @@ void SettingsScreen::DrawHeader(UiRender& ui)
         if (ui.Logo().Id)
             ui.Image(ui.Logo(), 30, 18, 48, 48);
         Font.Draw(ui, 90, 18, T("Settings"), 26, c.Ink, FontWeight::Medium);
-        Font.Draw(ui, 90, 54, scope.c_str(), 15, scopeInk, FontWeight::Regular, kHelpX - 90 - 24);
+        Font.Draw(ui, 90, 54, scope.c_str(), 15, scopeInk, FontWeight::Regular, w - 90 - 24);
     }
     else
     {
@@ -1082,7 +1139,7 @@ void SettingsScreen::DrawHeader(UiRender& ui)
         const bool map = Shown == Level::Map;
         const std::string dot = "  \xC2\xB7  ";
         const std::string where = T("Settings") + dot + scope + (map ? dot + CategoryName(SettingCategory::Input) : "");
-        Font.Draw(ui, 58, 16, where.c_str(), 15, scopeInk, FontWeight::Regular, kHelpX - 58 - 24);
+        Font.Draw(ui, 58, 16, where.c_str(), 15, scopeInk, FontWeight::Regular, w - 58 - 24);
         Font.Draw(ui, 58, 38, map ? T("Button layout") : CategoryName((SettingCategory)Category), 24, c.Ink, FontWeight::Medium);
     }
     BackBox = {0, 0, 420, kHeaderH - 8};
@@ -1091,24 +1148,15 @@ void SettingsScreen::DrawHeader(UiRender& ui)
 void SettingsScreen::DrawHome(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    const CardLayout cards = Cards(CategoryCount());
+    const Shape g = Layout();
+    const CardLayout cards = Cards(CategoryCount(), g.ListBottom);
     for (int i = 0; i < CategoryCount(); i++)
     {
         const float y = kCardsTop + i * cards.Step;
         const bool focused = i == Category;
         const bool clear = i >= kCategories; // "use all-game settings"
         if (clear)
-            ui.Rect(kCardX + 12, y - (cards.Step - cards.H) / 2 - 1, kCardW - 24, 1, c.Line);
-
-        if (focused)
-        {
-            ui.Rect(kCardX, y, kCardW, cards.H, c.Selection, 14);
-            ui.Outline(kCardX - 3, y - 3, kCardW + 6, cards.H + 6, c.Accent, 17, 3);
-        }
-        else
-        {
-            ui.Rect(kCardX, y, kCardW, cards.H, c.Panel, 14);
-        }
+            ui.Rect(kCardX + 12, y - (cards.Step - cards.H) / 2 - 1, g.CardW - 24, 1, c.Line);
 
         const char* name = clear ? T("Use all-game settings") : CategoryName((SettingCategory)i);
         const char* help = clear ? T("Removes every value set for this game alone.")
@@ -1116,38 +1164,44 @@ void SettingsScreen::DrawHome(UiRender& ui)
         u32 ink = c.Ink;
         if (clear)
             ink = Cfg.HasGame(GameKeyName) ? c.Warn : c.Faint;
-        // An accent bar marks the focused card.
-        if (focused)
-            ui.Rect(kCardX + 12, y + 14, 4, cards.H - 28, c.Accent, 2);
-        Font.Draw(ui, kCardX + 30, y + 10, name, 20, ink, FontWeight::Medium, kCardW - 30 - 60);
-        Font.Draw(ui, kCardX + 30, y + 38, help, 15, clear ? c.Faint : c.Dim, FontWeight::Regular, kCardW - 30 - 60);
-        if (!clear)
-        {
-            const float cw = Font.Measure(kChevronRight, 26, FontWeight::Medium);
-            Font.Draw(ui, kCardX + kCardW - 24 - cw, y + 14, kChevronRight, 26, focused ? c.Accent : c.Faint,
-                      FontWeight::Medium);
-        }
+        DrawSettingsCard(ui, Font, kCardX, y, g.CardW, cards.H, name, help, ink, clear ? c.Faint : c.Dim, focused);
     }
+}
+
+void DrawSettingsCard(UiRender& ui, UiFont& font, float x, float y, float w, float h, const char* name,
+                      const char* help, u32 ink, u32 helpInk, bool focused)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(x, y, w, h, focused ? c.Selection : c.Panel, 14);
+    if (focused)
+    {
+        ui.Outline(x - 3, y - 3, w + 6, h + 6, c.Accent, 17, 3);
+        // An accent bar marks it too.
+        ui.Rect(x + 12, y + 14, 4, h - 28, c.Accent, 2);
+    }
+    font.Draw(ui, x + 30, y + 10, name, 20, ink, FontWeight::Medium, w - 2 * 30);
+    font.Draw(ui, x + 30, y + 38, help, 15, helpInk, FontWeight::Regular, w - 2 * 30);
 }
 
 void SettingsScreen::DrawRows(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
     const BindValues binds = Cfg.EffectiveBinds(GameKeyName);
-    ui.PushClip(kRowsX, kRowsTop - 6, kRowsW, kRowsBottom - kRowsTop + 12);
+    const Shape g = Layout();
+    ui.PushClip(g.Rows.X, kRowsTop - 6, g.Rows.W, g.Rows.H + 12);
     for (int i = 0; i < (int)Rows.size(); i++)
     {
         const float y = RowTop(i);
         if (y + kRowH < kRowsTop - 6)
             continue;
-        if (y > kRowsBottom)
+        if (y > g.ListBottom)
             break;
         const Row& r = Rows[i];
         const bool selected = i == Selected;
         if (selected)
         {
-            ui.Rect(kRowX, y, kRowW, kRowH, c.Selection, 12);
-            ui.Outline(kRowX - 3, y - 3, kRowW + 6, kRowH + 6, c.Accent, 15, 3);
+            ui.Rect(g.RowX, y, g.RowW, kRowH, c.Selection, 12);
+            ui.Outline(g.RowX - 3, y - 3, g.RowW + 6, kRowH + 6, c.Accent, 15, 3);
         }
 
         std::string name, value;
@@ -1186,7 +1240,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
         // This game's own values have a dot; values it takes from all
         // games are dimmer.
         if (own)
-            ui.Rect(kRowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
+            ui.Rect(g.RowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
         const bool choosable = r.IsSetting || r.IsGbaRom; // a value the row changes
         const bool inherited = !GameKeyName.empty() && (choosable || r.IsBind) && !own;
         const u32 ink = disabled ? c.Faint : c.Ink;
@@ -1199,7 +1253,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
         float valueLeft;
         if (r.IsSetting && type == SettingType::Toggle)
         {
-            const float pw = 50, ph = 28, px = kValueRight - pw, py = y + (kRowH - ph) / 2;
+            const float pw = 50, ph = 28, px = g.ValueRight - pw, py = y + (kRowH - ph) / 2;
             const u32 track = raw ? (disabled ? c.Faint : (inherited ? c.Dim : c.Accent)) : c.Line;
             ui.Rect(px, py, pw, ph, track, ph / 2);
             ui.Rect(raw ? px + pw - ph + 3 : px + 3, py + 3, ph - 6, ph - 6, raw ? c.AccentInk : c.Ground, (ph - 6) / 2);
@@ -1212,45 +1266,77 @@ void SettingsScreen::DrawRows(UiRender& ui)
             const bool caret = ((r.IsSetting && type == SettingType::Choice) || r.IsGbaRom) && !disabled;
             // At most half the row, so that a long value (a translation)
             // leaves the name room.
-            const float maxW = (kValueRight - kRowX) * 0.5f;
+            const float maxW = (g.ValueRight - g.RowX) * 0.5f;
             const float vw = std::min(maxW, Font.Measure(value.c_str(), 17, FontWeight::Medium));
-            float x = kValueRight - (caret ? 18 : 0) - vw;
+            float x = g.ValueRight - (caret ? 18 : 0) - vw;
             if (selected && choosable && !disabled)
-                ui.Outline(x - 12, y + 10, kValueRight - x + 24, kRowH - 20, c.Accent, 10, 1.5f);
+                ui.Outline(x - 12, y + 10, g.ValueRight - x + 24, kRowH - 20, c.Accent, 10, 1.5f);
             Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium, maxW);
             if (caret)
-                DrawCaret(ui, kValueRight - 10, y + kRowH / 2 - 2, valueInk);
+                DrawCaret(ui, g.ValueRight - 10, y + kRowH / 2 - 2, valueInk);
             valueLeft = x - (selected ? 12 : 0);
         }
-        Font.Draw(ui, kRowX + 24, y + 17, name.c_str(), 18, ink, FontWeight::Regular,
-                  std::max(40.f, valueLeft - kRowX - 24 - 16));
+        Font.Draw(ui, g.RowX + 24, y + 17, name.c_str(), 18, ink, FontWeight::Regular,
+                  std::max(40.f, valueLeft - g.RowX - 24 - 16));
     }
     ui.PopClip();
 
     // Scroll position.
-    const float view = kRowsBottom - kRowsTop;
+    const float view = g.Rows.H;
     const float content = Rows.size() * kRowStep;
     if (content > view)
     {
         const float barH = std::max(40.f, view * view / content);
         const float barY = kRowsTop + (view - barH) * (Scroll / (content - view));
-        ui.Rect(kRowsX + kRowsW - 8, kRowsTop, 4, view, c.Line, 2);
-        ui.Rect(kRowsX + kRowsW - 8, barY, 4, barH, c.Faint, 2);
+        ui.Rect(g.Rows.X + g.Rows.W - 8, kRowsTop, 4, view, c.Line, 2);
+        ui.Rect(g.Rows.X + g.Rows.W - 8, barY, 4, barH, c.Faint, 2);
+    }
+}
+
+void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, float x, float titleY, float textY,
+                          float w, int columns, float bottom, const char* note)
+{
+    const Palette& c = Theme::Colors();
+    font.Draw(ui, x, titleY, CategoryName(category), 22, c.Ink, FontWeight::Medium, w);
+    float y = font.DrawWrapped(ui, x, textY, w, CategoryHelp(category), 16, c.Dim);
+    if (note)
+        y = font.DrawWrapped(ui, x, y + 12, w, note, 16, c.Dim);
+    y += 24;
+    font.Draw(ui, x, y, T("In this category"), 15, c.Faint, FontWeight::Medium, w);
+    y += 30;
+    std::vector<const char*> names;
+    for (int i = 0; i < (int)SettingId::Count; i++)
+        if (Setting((SettingId)i).Category == category)
+            names.push_back(T(Setting((SettingId)i).Name));
+    if (category == SettingCategory::Input)
+        names.push_back(T("Buttons and hotkeys"));
+    // One column after the other, closer together where they would not fit.
+    const int lines = ((int)names.size() + columns - 1) / columns;
+    const float columnW = w / columns;
+    const float step = lines > 1 ? std::clamp(std::floor((bottom - y) / (lines - 1)), 20.0f, 28.0f) : 28;
+    for (int i = 0; i < (int)names.size(); i++)
+    {
+        const float ix = x + i / lines * columnW, iy = y + i % lines * step;
+        if (iy > bottom)
+            continue;
+        ui.Rect(ix + 2, iy + 9, 5, 5, c.Faint, 2.5f);
+        font.Draw(ui, ix + 18, iy, names[i], 16, c.Ink, FontWeight::Regular, columnW - 18 - (columns > 1 ? 16 : 0));
     }
 }
 
 void SettingsScreen::DrawHelp(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(kHelpX, 0, kHelpW, kFooterY, c.Panel);
-    const float x = kHelpX + 32, w = kHelpW - 64;
+    const Shape g = Layout();
+    ui.Rect(g.Help.X, g.Help.Y, g.Help.W, g.Help.H, c.Panel);
+    const float x = g.Help.X + kHelpMargin, w = g.Help.W - 2 * kHelpMargin;
 
     if (Shown == Level::Home)
     {
         if (Category >= kCategories)
         {
-            Font.Draw(ui, x, 40, T("Use all-game settings"), 22, c.Ink, FontWeight::Medium, w);
-            Font.DrawWrapped(ui, x, 84, w,
+            Font.Draw(ui, x, g.TitleY, T("Use all-game settings"), 22, c.Ink, FontWeight::Medium, w);
+            Font.DrawWrapped(ui, x, g.TextY, w,
                              Cfg.HasGame(GameKeyName)
                                  ? T("Press A to drop the values you set for this game. It then uses the "
                                      "settings of all games again.")
@@ -1258,30 +1344,13 @@ void SettingsScreen::DrawHelp(UiRender& ui)
                              16, c.Dim);
             return;
         }
-        // What the category holds.
-        const SettingCategory cat = (SettingCategory)Category;
-        Font.Draw(ui, x, 40, CategoryName(cat), 22, c.Ink, FontWeight::Medium, w);
-        float y = Font.DrawWrapped(ui, x, 84, w, CategoryHelp(cat), 16, c.Dim);
-        if (!GameKeyName.empty())
-            y = Font.DrawWrapped(ui, x, y + 12, w,
-                                 T("What you change here applies to this game only; the other games keep the "
-                                   "settings of all games. Dots mark this game's own values."),
-                                 16, c.Dim);
-        y += 24;
-        Font.Draw(ui, x, y, T("In this category"), 15, c.Faint, FontWeight::Medium, w);
-        y += 30;
-        auto item = [&](const char* name) {
-            if (y > kFooterY - 40)
-                return;
-            ui.Rect(x + 2, y + 9, 5, 5, c.Faint, 2.5f);
-            Font.Draw(ui, x + 18, y, name, 16, c.Ink, FontWeight::Regular, w - 18);
-            y += 28;
-        };
-        for (int i = 0; i < (int)SettingId::Count; i++)
-            if (Setting((SettingId)i).Category == cat)
-                item(T(Setting((SettingId)i).Name));
-        if (cat == SettingCategory::Input)
-            item(T("Buttons and hotkeys"));
+        // What the category holds; in portrait in two columns.
+        DrawCategoryContents(ui, Font, (SettingCategory)Category, x, g.TitleY, g.TextY, w, g.Tall ? 2 : 1,
+                             g.Footer.Y - 40,
+                             GameKeyName.empty() ? nullptr
+                                                 : T("What you change here applies to this game only; the other games "
+                                                     "keep the settings of all games. Dots mark this game's own "
+                                                     "values."));
         return;
     }
 
@@ -1310,8 +1379,8 @@ void SettingsScreen::DrawHelp(UiRender& ui)
         disabled = r.Disabled;
     }
 
-    Font.Draw(ui, x, 40, title.c_str(), 22, c.Ink, FontWeight::Medium, w);
-    float y = Font.DrawWrapped(ui, x, 84, w, help.c_str(), 16, c.Dim);
+    Font.Draw(ui, x, g.TitleY, title.c_str(), 22, c.Ink, FontWeight::Medium, w);
+    float y = Font.DrawWrapped(ui, x, g.TextY, w, help.c_str(), 16, c.Dim);
     if (r.IsSetting && r.Id == SettingId::GbaSlot && GameKeyName.empty())
         y = Font.DrawWrapped(ui, x, y + 12, w,
                              T("The kind of pak cannot be set for all games. Choose it in a game's own settings, or "
@@ -1364,7 +1433,8 @@ void SettingsScreen::DrawPreview(UiRender& ui)
         values[(size_t)Rows[Selected].Id] = PopupValue;
 
     const Palette& c = Theme::Colors();
-    ui.Rect(kPreviewX, kPreviewTop, kPreviewW, kPreviewH, c.Ground, 14);
+    const Box box = Layout().Preview;
+    ui.Rect(box.X, box.Y, box.W, box.H, c.Ground, 14);
 
     // With Auto-rotate both ways to hold the Switch, else the one chosen.
     struct Held
@@ -1392,19 +1462,19 @@ void SettingsScreen::DrawPreview(UiRender& ui)
     float row = kGap * (held.size() - 1);
     for (const Held& h : held)
         row += h.Turn & 1 ? totalB : totalL;
-    float left = kPreviewX + (kPreviewW - row) / 2;
+    float left = box.X + (box.W - row) / 2;
     const int surfaceW = (int)lroundf(UiRender::kWidth * ui.Scale());
     const int surfaceH = (int)lroundf(UiRender::kHeight * ui.Scale());
     bool depends = false; // Auto sizing: the game would change the picture
     // Where to say so: under the landscape picture, where portrait next to
     // it leaves room, or else at the bottom.
-    float noteX = kPreviewX + kPreviewW / 2, noteY = kPreviewTop + kPreviewH - kNoteH - 4, noteW = kPreviewW - 24;
+    float noteX = box.X + box.W / 2, noteY = box.Y + box.H - kNoteH - 4, noteW = box.W - 24;
 
     for (const Held& h : held)
     {
         const bool tall = h.Turn & 1;
         const float w = tall ? totalB : totalL, hh = tall ? totalL : totalB;
-        const float top = kPreviewTop + (kPreviewH - (both ? 0 : kNoteH) - hh - kCaptionH) / 2;
+        const float top = box.Y + (box.H - (both ? 0 : kNoteH) - hh - kCaptionH) / 2;
         if (both && !tall)
         {
             noteX = left + w / 2;
@@ -1460,9 +1530,9 @@ void SettingsScreen::DrawPreview(UiRender& ui)
             }
         }
 
-        const float cw = std::min(kPreviewW - 24, Font.Measure(h.Caption.c_str(), 15));
+        const float cw = std::min(box.W - 24, Font.Measure(h.Caption.c_str(), 15));
         Font.Draw(ui, left + (w - cw) / 2, top + hh + 5, h.Caption.c_str(), 15, c.Dim, FontWeight::Regular,
-                  kPreviewW - 24);
+                  box.W - 24);
         left += w + kGap;
     }
 
@@ -1497,7 +1567,8 @@ void SettingsScreen::DrawPopup(UiRender& ui)
     if (!Changeable())
         return;
     const SettingDef& d = Setting(Rows[Selected].Id);
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0x50000000);
+    const Shape g = Layout();
+    ui.Rect(0, 0, g.W, g.H, 0x50000000);
 
     // Under the row, at its value; above it when there is no room below.
     const float rowTop = RowTop(Selected);
@@ -1508,7 +1579,7 @@ void SettingsScreen::DrawPopup(UiRender& ui)
         const int n = ChoiceCount(d);
         for (int i = 0; i < n; i++)
             w = std::max(w, Font.Measure(LabelOf(d, i, GameKeyName).c_str(), 17, FontWeight::Medium) + 80);
-        w = std::min(w, kRowW - 40);
+        w = std::min(w, g.RowW - 40);
         h = n * kItemH + 2 * kPopupPad;
     }
     else
@@ -1516,17 +1587,22 @@ void SettingsScreen::DrawPopup(UiRender& ui)
         w = 300;
         h = 100;
     }
-    const float x = kValueRight + 12 - w;
+    const float x = g.ValueRight + 12 - w;
     float y = rowTop + kRowH + 8;
-    if (y + h > kFooterY - 8)
-        y = rowTop - 8 - h;
-    y = std::max(8.f, y);
+    if (y + h > g.ListBottom)
+    {
+        // In portrait, where neither has room, it goes over the help's text:
+        // the longest list does not reach the pictures below that.
+        const float above = rowTop - 8 - h;
+        if (!g.Tall || above >= 8)
+            y = std::max(8.f, above);
+    }
     PopupBox = {x, y, w, h};
 
     // The row stays visible over the dimming.
-    ui.Rect(kRowX, rowTop, kRowW, kRowH, c.Selection, 12);
-    ui.Outline(kRowX - 3, rowTop - 3, kRowW + 6, kRowH + 6, c.Accent, 15, 3);
-    Font.Draw(ui, kRowX + 24, rowTop + 17, T(d.Name), 18, c.Ink, FontWeight::Regular, kRowW - w - 48);
+    ui.Rect(g.RowX, rowTop, g.RowW, kRowH, c.Selection, 12);
+    ui.Outline(g.RowX - 3, rowTop - 3, g.RowW + 6, kRowH + 6, c.Accent, 15, 3);
+    Font.Draw(ui, g.RowX + 24, rowTop + 17, T(d.Name), 18, c.Ink, FontWeight::Regular, g.RowW - w - 48);
 
     ui.Rect(x, y + 4, w, h, 0x40000000, 16);
     ui.Rect(x, y, w, h, c.Panel, 16);
@@ -1584,8 +1660,8 @@ void SettingsScreen::DrawButtons(UiRender& ui)
     Bind selected = r.IsBind ? r.BindId : Bind::Count;
     if (r.IsSetting && (r.Id == SettingId::FastForwardMode || r.Id == SettingId::FastForwardSpeed))
         selected = Bind::FastForward;
-    ButtonMap::DrawSmall(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), selected, kMapX, kMapTop, kMapW,
-                         kMapH);
+    const Box box = Layout().Map;
+    ButtonMap::DrawSmall(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), selected, box.X, box.Y, box.W, box.H);
 }
 
 void SettingsScreen::DrawGripNote(UiRender& ui)
@@ -1597,14 +1673,16 @@ void SettingsScreen::DrawGripNote(UiRender& ui)
         return;
 
     const Palette& c = Theme::Colors();
-    const float x = kPreviewX, w = kPreviewW, textX = kHelpX + 32, textW = kHelpW - 64;
+    const Shape g = Layout();
+    const float x = g.Preview.X, w = g.Preview.W, bottom = g.Footer.Y - 8;
+    const float textX = g.Help.X + kHelpMargin, textW = g.Help.W - 2 * kHelpMargin;
     const char* text = T("In the slot, the Guitar Grip takes these buttons over. See Input > Button layout.");
     constexpr float kSize = 15, kPad = 14, kTitleH = 28, kGripH = 40;
     const float textH = Font.WrappedHeight(textW, text, kSize);
     // Without the sentence where the help is long (with the game running).
-    const float most = kFooterY - 8 - (HelpBottom + 8), full = kPad + kTitleH + kGripH + textH + kPad;
+    const float most = bottom - (HelpBottom + 8), full = kPad + kTitleH + kGripH + textH + kPad;
     const bool told = full <= most;
-    const float h = told ? full : kPad + kTitleH + kGripH + 4, y = kFooterY - 8 - h;
+    const float h = told ? full : kPad + kTitleH + kGripH + 4, y = bottom - h;
     ui.Rect(x, y, w, h, c.Ground, 14);
     Font.Draw(ui, textX, y + kPad, T("The buttons change"), 17, c.Accent, FontWeight::Medium, textW);
     ButtonMap::DrawGrip(ui, Font, Cfg.EffectiveBinds(GameKeyName), textX, y + kPad + kTitleH + kGripH / 2 - 2, textW);
@@ -1616,8 +1694,9 @@ void SettingsScreen::DrawGripNote(UiRender& ui)
 void SettingsScreen::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, kFooterY, UiRender::kWidth, kFooterH, c.Sidebar);
-    ui.Rect(0, kFooterY, UiRender::kWidth, 1, c.Line);
+    const Shape g = Layout();
+    ui.Rect(0, g.Footer.Y, g.Footer.W, g.Footer.H, c.Sidebar);
+    ui.Rect(0, g.Footer.Y, g.Footer.W, 1, c.Line);
 
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
@@ -1685,26 +1764,28 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         left = T(GameKeyName.empty() ? "Settings for every game  \xC2\xB7  L / R: categories"
                                      : "Settings for this game only  \xC2\xB7  L / R: categories");
 
-    float right = UiRender::kWidth - 28;
+    float right = g.W - 28;
     for (auto it = Hints.rbegin(); it != Hints.rend(); ++it)
     {
         const float labelW = Font.Measure(it->Label, 16);
         const float w = 26 + 8 + labelW;
         const float x = right - w;
-        const float y = kFooterY + 15;
+        const float y = g.HintY;
         ui.Rect(x, y, 26, 26, c.Chip, 13);
         const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
         Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
         Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
         it->X = x - 8;
-        it->Y = kFooterY;
+        it->Y = g.Tall ? y - 12 : g.Footer.Y;
         it->W = w + 16;
-        it->H = kFooterH;
+        it->H = g.H - it->Y;
         right = x - 24;
     }
 
+    if (g.Tall)
+        right = g.W;
     if (left)
-        Font.Draw(ui, 28, kFooterY + 17, left, 16, c.Dim, FontWeight::Regular, std::max(0.f, right - 28 - 16));
+        Font.Draw(ui, 28, g.LeftY, left, 16, c.Dim, FontWeight::Regular, std::max(0.f, right - 28 - 16));
 }
 
 }

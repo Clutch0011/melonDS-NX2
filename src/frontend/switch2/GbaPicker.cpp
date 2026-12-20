@@ -43,12 +43,8 @@ namespace Switch2
 namespace
 {
 
-// Layout, in logical pixels of the 1280x720 screen: a card over the game.
-constexpr float kCardX = 140, kCardY = 24, kCardW = 1000, kCardH = 616;
-constexpr float kRowsTop = kCardY + 96;
-constexpr float kRowsBottom = kCardY + kCardH - 16;
+// In logical pixels; the rest is in GbaPicker::Layout.
 constexpr float kRowH = 60, kRowStep = 66;
-constexpr float kFooterY = 664, kFooterH = 56;
 
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
@@ -251,9 +247,42 @@ void GbaPicker::ReadInfo(Item& item)
         item.SaveSize = (long)st.st_size;
 }
 
-float GbaPicker::ViewHeight() const
+void GbaPicker::SetTurn(int turn)
 {
-    return kRowsBottom - kRowsTop;
+    if (turn == Turn)
+        return;
+    Turn = turn;
+    TouchStale = TouchWasDown;
+    // The list has another height now.
+    Select(Selected);
+    Scroll = ScrollTarget;
+}
+
+GbaPicker::Shape GbaPicker::Layout() const
+{
+    Shape s;
+    s.Tall = Turn & 1;
+    s.W = s.Tall ? UiRender::kHeight : UiRender::kWidth;
+    s.H = s.Tall ? UiRender::kWidth : UiRender::kHeight;
+    // Portrait: the footer's message has a line of its own above the hints,
+    // as in the in-game menu.
+    s.FooterH = s.Tall ? 92 : 56;
+    s.FooterY = s.H - s.FooterH;
+    s.HintY = s.FooterY + (s.Tall ? 50 : 15);
+    s.MessageY = s.FooterY + (s.Tall ? 14 : 17);
+    // A card over the game.
+    s.CardX = s.Tall ? 16 : 140;
+    s.CardY = 24;
+    s.CardW = s.W - 2 * s.CardX;
+    s.CardH = s.FooterY - 2 * s.CardY;
+    s.RowsTop = s.CardY + 96;
+    s.RowsBottom = s.CardY + s.CardH - 16;
+    return s;
+}
+
+float GbaPicker::MaxScroll() const
+{
+    return std::max(0.f, Items.size() * kRowStep - (kRowStep - kRowH) - Layout().ViewHeight());
 }
 
 void GbaPicker::Select(int index)
@@ -264,13 +293,12 @@ void GbaPicker::Select(int index)
         return;
     }
     Selected = std::clamp(index, 0, (int)Items.size() - 1);
-    const float top = Selected * kRowStep, bottom = top + kRowH;
+    const float top = Selected * kRowStep, bottom = top + kRowH, view = Layout().ViewHeight();
     if (top < ScrollTarget)
         ScrollTarget = top;
-    if (bottom > ScrollTarget + ViewHeight())
-        ScrollTarget = bottom - ViewHeight();
-    const float maxScroll = std::max(0.f, Items.size() * kRowStep - (kRowStep - kRowH) - ViewHeight());
-    ScrollTarget = std::clamp(ScrollTarget, 0.f, maxScroll);
+    if (bottom > ScrollTarget + view)
+        ScrollTarget = bottom - view;
+    ScrollTarget = std::clamp(ScrollTarget, 0.f, MaxScroll());
 }
 
 GbaPicker::Result GbaPicker::Activate()
@@ -339,7 +367,7 @@ GbaPicker::Result GbaPicker::Update(u64 down, u64 held, bool touching, float tou
         else
             RepeatFrames = 0;
 
-        const int page = std::max(1, (int)(ViewHeight() / kRowStep) - 1);
+        const int page = std::max(1, (int)(Layout().ViewHeight() / kRowStep) - 1);
         if (nav & kUp)
             Select(Selected - 1);
         else if (nav & kDown)
@@ -364,6 +392,12 @@ GbaPicker::Result GbaPicker::Update(u64 down, u64 held, bool touching, float tou
 
 void GbaPicker::HandleTouch(bool touching, float x, float y, Result& result)
 {
+    if (TouchStale)
+    {
+        TouchStale = TouchWasDown = touching;
+        Dragging = false;
+        return;
+    }
     if (touching && !TouchWasDown)
     {
         TouchStartX = x;
@@ -373,17 +407,16 @@ void GbaPicker::HandleTouch(bool touching, float x, float y, Result& result)
     }
     else if (touching && TouchWasDown)
     {
-        const bool inList = TouchStartX >= kCardX && TouchStartX < kCardX + kCardW && TouchStartY >= kRowsTop &&
-                            TouchStartY < kRowsBottom;
+        const Shape g = Layout();
+        const bool inList = TouchStartX >= g.CardX && TouchStartX < g.CardX + g.CardW && TouchStartY >= g.RowsTop &&
+                            TouchStartY < g.RowsBottom;
         if (inList)
         {
             if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
                 Dragging = true;
             if (Dragging)
             {
-                const float maxScroll =
-                    std::max(0.f, Items.size() * kRowStep - (kRowStep - kRowH) - ViewHeight());
-                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, maxScroll);
+                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, MaxScroll());
                 ScrollTarget = Scroll;
             }
         }
@@ -408,9 +441,10 @@ void GbaPicker::Tap(float x, float y, Result& result)
             return;
         }
     }
-    if (x < kCardX || x >= kCardX + kCardW || y < kRowsTop || y >= kRowsBottom)
+    const Shape g = Layout();
+    if (x < g.CardX || x >= g.CardX + g.CardW || y < g.RowsTop || y >= g.RowsBottom)
         return;
-    const float offset = y - kRowsTop + Scroll;
+    const float offset = y - g.RowsTop + Scroll;
     const int index = (int)floorf(offset / kRowStep);
     if (index < 0 || index >= (int)Items.size() || offset - index * kRowStep >= kRowH)
         return;
@@ -428,24 +462,25 @@ void GbaPicker::Render(UiRender& ui)
     const float d = ScrollTarget - Scroll;
     Scroll = fabsf(d) < 0.5f ? ScrollTarget : Scroll + d * 0.35f;
 
-    ui.Rect(0, 0, UiRender::kWidth, UiRender::kHeight, 0xA8000000);
-    ui.Rect(kCardX, kCardY, kCardW, kCardH, WithAlpha(c.Panel, 0xF8), 18);
-    Font.Draw(ui, kCardX + 28, kCardY + 22, T("Choose the GBA game"), 22, c.Ink, FontWeight::Medium, kCardW - 56);
-    Font.Draw(ui, kCardX + 28, kCardY + 56, Dir.c_str(), 15, c.Dim, FontWeight::Regular, kCardW - 56);
+    const Shape g = Layout();
+    ui.Rect(0, 0, g.W, g.H, 0xA8000000);
+    ui.Rect(g.CardX, g.CardY, g.CardW, g.CardH, WithAlpha(c.Panel, 0xF8), 18);
+    Font.Draw(ui, g.CardX + 28, g.CardY + 22, T("Choose the GBA game"), 22, c.Ink, FontWeight::Medium, g.CardW - 56);
+    Font.Draw(ui, g.CardX + 28, g.CardY + 56, Dir.c_str(), 15, c.Dim, FontWeight::Regular, g.CardW - 56);
 
     if (Items.empty())
     {
-        Font.DrawWrapped(ui, kCardX + 28, kRowsTop + 12, kCardW - 56,
+        Font.DrawWrapped(ui, g.CardX + 28, g.RowsTop + 12, g.CardW - 56,
                          T("No folders or GBA ROMs (.gba) here. B goes up a folder."), 17, c.Dim);
     }
 
-    const float rowX = kCardX + 16, rowW = kCardW - 32;
-    ui.PushClip(kCardX, kRowsTop - 6, kCardW, ViewHeight() + 12);
+    const float rowX = g.CardX + 16, rowW = g.CardW - 32;
+    ui.PushClip(g.CardX, g.RowsTop - 6, g.CardW, g.ViewHeight() + 12);
     const int first = std::max(0, (int)(Scroll / kRowStep) - 1);
     for (int i = first; i < (int)Items.size(); i++)
     {
-        const float y = kRowsTop + i * kRowStep - Scroll;
-        if (y > kRowsBottom)
+        const float y = g.RowsTop + i * kRowStep - Scroll;
+        if (y > g.RowsBottom)
             break;
         Item& item = Items[i];
         ReadInfo(item);
@@ -477,14 +512,13 @@ void GbaPicker::Render(UiRender& ui)
     }
     ui.PopClip();
 
-    const float view = ViewHeight(), content = Items.size() * kRowStep;
+    const float view = g.ViewHeight(), content = Items.size() * kRowStep;
     if (content > view)
     {
         const float barH = std::max(40.f, view * view / content);
-        const float maxScroll = std::max(1.f, content - (kRowStep - kRowH) - view);
-        const float barY = kRowsTop + (view - barH) * std::clamp(Scroll / maxScroll, 0.f, 1.f);
-        ui.Rect(kCardX + kCardW - 10, kRowsTop, 4, view, c.Line, 2);
-        ui.Rect(kCardX + kCardW - 10, barY, 4, barH, c.Faint, 2);
+        const float barY = g.RowsTop + (view - barH) * std::clamp(Scroll / std::max(1.f, MaxScroll()), 0.f, 1.f);
+        ui.Rect(g.CardX + g.CardW - 10, g.RowsTop, 4, view, c.Line, 2);
+        ui.Rect(g.CardX + g.CardW - 10, barY, 4, barH, c.Faint, 2);
     }
 
     DrawFooter(ui);
@@ -493,8 +527,9 @@ void GbaPicker::Render(UiRender& ui)
 void GbaPicker::DrawFooter(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
-    ui.Rect(0, kFooterY, UiRender::kWidth, kFooterH, WithAlpha(c.Sidebar, 0xF4));
-    ui.Rect(0, kFooterY, UiRender::kWidth, 1, c.Line);
+    const Shape g = Layout();
+    ui.Rect(0, g.FooterY, g.W, g.FooterH, WithAlpha(c.Sidebar, 0xF4));
+    ui.Rect(0, g.FooterY, g.W, 1, c.Line);
 
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
@@ -506,26 +541,28 @@ void GbaPicker::DrawFooter(UiRender& ui)
     add("B", "Back", HidNpadButton_B);
     add("X", "Cancel", HidNpadButton_X);
 
-    float right = UiRender::kWidth - 28;
+    float right = g.W - 28;
     for (auto it = Hints.rbegin(); it != Hints.rend(); ++it)
     {
         const float labelW = Font.Measure(it->Label, 16);
         const float w = 26 + 8 + labelW;
         const float x = right - w;
-        const float y = kFooterY + 15;
+        const float y = g.HintY;
         ui.Rect(x, y, 26, 26, c.Chip, 13);
         const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
         Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
         Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
         it->X = x - 8;
-        it->Y = kFooterY;
+        it->Y = g.Tall ? y - 12 : g.FooterY;
         it->W = w + 16;
-        it->H = kFooterH;
+        it->H = g.H - it->Y;
         right = x - 24;
     }
 
     const bool message = !Message.empty();
-    Font.Draw(ui, 28, kFooterY + 17, message ? Message.c_str() : T("The save is the .sav next to the ROM"), 16,
+    if (g.Tall)
+        right = g.W;
+    Font.Draw(ui, 28, g.MessageY, message ? Message.c_str() : T("The save is the .sav next to the ROM"), 16,
               message ? c.Warn : c.Dim, FontWeight::Regular, std::max(0.f, right - 28 - 16));
 }
 
