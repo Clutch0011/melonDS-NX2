@@ -69,7 +69,6 @@ constexpr float kTallWhereH = 38; // its first line, the folder
 // Held directions repeat after kRepeatDelay frames, then every kRepeatRate.
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
-constexpr float kDragThreshold = 12;
 
 constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
 constexpr u64 kDown = HidNpadButton_Down | HidNpadButton_StickLDown;
@@ -377,7 +376,7 @@ void Library::ShowSettings(int category)
     }
     FocusOn = Focus::Content;
     CategoryIndex = std::clamp(category, 0, (int)SettingCategory::Count - 1);
-    TouchStale = true; // a finger that is down belongs to what was there
+    Touch.IgnoreTouch(); // a finger that is down belongs to what was there
 }
 
 void Library::LeaveSettings()
@@ -413,6 +412,7 @@ void Library::KeepSelectionVisible(int list)
     const float top = Selected[list] * kRowStep;
     const float bottom = top + kRowH;
     float& target = ScrollTarget[list];
+    Touch.Stop();
     if (top < target)
         target = top;
     if (bottom > target + view)
@@ -426,7 +426,7 @@ void Library::SetTurn(int turn)
         return;
     const bool reshaped = (turn ^ Turn) & 1;
     Turn = turn;
-    TouchStale = TouchWasDown;
+    Touch.Interrupt();
     // Between landscape and portrait the lists have another height.
     for (int li = 0; reshaped && li < 2; li++)
     {
@@ -579,7 +579,7 @@ void Library::AskExit()
     ExitPrompt.Title = T("Exit melonDS NX2?");
     ExitPrompt.Text = T("You return to the homebrew menu.");
     ExitPrompt.Confirm = T("Exit");
-    TouchStale = TouchWasDown;
+    Touch.Interrupt();
 }
 
 void Library::OpenAllSettings(Action& action)
@@ -635,6 +635,8 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     PendingDown = 0;
 
     HandleTouch(touching, touchX, touchY, action);
+    if (down)
+        Touch.Stop();
     if (action != Action::None)
         return action;
 
@@ -755,43 +757,15 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
 
 void Library::HandleTouch(bool touching, float x, float y, Action& action)
 {
-    // A finger from before a turn has its start in the other shape.
-    if (TouchStale)
+    const int li = ListIndex();
+    TouchScroll::Area list = {};
+    if (IsListPage() && !ExitPrompt.Open)
     {
-        TouchWasDown = touching;
-        TouchStale = touching;
-        Dragging = false;
-        return;
+        const Box rows = Layout().Rows;
+        list = {rows.X, rows.Y, rows.W, rows.H};
     }
-    if (touching && !TouchWasDown)
-    {
-        TouchStartX = x;
-        TouchStartY = y;
-        TouchLastY = y;
-        Dragging = false;
-    }
-    else if (touching && TouchWasDown)
-    {
-        if (IsListPage() && !ExitPrompt.Open && Layout().Rows.Contains(TouchStartX, TouchStartY))
-        {
-            if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
-                Dragging = true;
-            if (Dragging)
-            {
-                const int li = ListIndex();
-                Scroll[li] = std::clamp(Scroll[li] - (y - TouchLastY), 0.f, MaxScroll(li));
-                ScrollTarget[li] = Scroll[li];
-            }
-        }
-        TouchLastY = y;
-    }
-    else if (!touching && TouchWasDown)
-    {
-        if (!Dragging)
-            Tap(TouchStartX, TouchStartY, action);
-        Dragging = false;
-    }
-    TouchWasDown = touching;
+    if (Touch.Update(touching, x, y, list, &Scroll[li], &ScrollTarget[li], MaxScroll(li)))
+        Tap(Touch.StartX, Touch.StartY, action);
 }
 
 void Library::Tap(float x, float y, Action& action)
@@ -1050,9 +1024,10 @@ void Library::Render(UiRender& ui)
 
     for (int li = 0; li < 2; li++)
     {
-        float& s = Scroll[li];
-        const float d = ScrollTarget[li] - s;
-        s = fabsf(d) < 0.5f ? ScrollTarget[li] : s + d * 0.35f;
+        if (li == ListIndex())
+            Touch.Step(Scroll[li], ScrollTarget[li], MaxScroll(li));
+        else
+            TouchScroll::Approach(Scroll[li], ScrollTarget[li]);
     }
     UpdateSelectedFile();
 

@@ -35,8 +35,12 @@ public:
     u64 Down() const { return ButtonsDown; }
     u64 Held() const { return ButtonsHeld; }
 
-    // The first touch, scaled to a surface of the given size.
+    // The first finger on the screen until it is lifted, then another that is
+    // down; scaled to a surface of the given size.
     bool GetTouch(int surfaceWidth, int surfaceHeight, int& x, int& y) const;
+    // Whether the touch went over to another finger in this frame. For the
+    // menus the first one was lifted then, and not moved to the other's place.
+    bool TouchChangedFinger() const { return FingerChanged; }
 
 private:
     PadState Pad;
@@ -45,6 +49,8 @@ private:
 
     bool Touching = false;
     int TouchX = 0, TouchY = 0;
+    u32 Finger = 0;
+    bool FingerChanged = false;
 };
 
 }

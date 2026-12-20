@@ -24,6 +24,7 @@
 
 #include <switch/types.h>
 
+#include "TouchScroll.h"
 #include "UiRender.h"
 
 namespace Switch2
@@ -119,9 +120,7 @@ private:
     int Turn = 0;
     int RepeatFrames = 0;
     u64 PendingDown = 0;
-    bool TouchWasDown = false, Dragging = false;
-    bool TouchStale = false; // the touch began before a turn: ignored until it ends
-    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    TouchScroll Touch;
     std::vector<Hint> Hints;
 };
 

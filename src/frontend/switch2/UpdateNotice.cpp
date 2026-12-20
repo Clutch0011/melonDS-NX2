@@ -19,7 +19,6 @@
 #include "UpdateNotice.h"
 
 #include <algorithm>
-#include <math.h>
 
 #include <switch.h>
 
@@ -47,7 +46,6 @@ constexpr float kMinBodyH = 300, kMaxBodyH = 520;
 constexpr float kTallMargin = 16, kTallGap = 20;
 constexpr float kRowH = 60;
 constexpr int kRepeatDelay = 15, kRepeatRate = 5;
-constexpr float kDragThreshold = 12;
 
 // The settings the text is about, each by its name in Settings > Display. In
 // the text, {} and [] mark what is new and where it is (UiFont::Marks).
@@ -86,7 +84,7 @@ void UpdateNotice::Open(const std::vector<Row>& rows)
     Button = List = Box();
     Scroll = ScrollTarget = 0;
     RepeatFrames = 0;
-    TouchWasDown = Dragging = TouchStale = false;
+    Touch.Reset();
 }
 
 void UpdateNotice::Close()
@@ -110,30 +108,9 @@ bool UpdateNotice::Update(u64 down, u64 held, bool touching, float touchX, float
         return false;
     }
 
-    bool close = down & (HidNpadButton_A | HidNpadButton_B);
-    if (TouchStale)
-    {
-        TouchStale = touching;
-        touching = false;
-        Dragging = true; // not a tap
-    }
-    if (touching && !TouchWasDown)
-    {
-        TouchStartX = touchX;
-        TouchStartY = TouchLastY = touchY;
-        Dragging = false;
-    }
-    else if (touching)
-    {
-        if (List.Has(TouchStartX, TouchStartY) && fabsf(touchY - TouchStartY) > kDragThreshold)
-            Dragging = true;
-        if (Dragging)
-            Scroll = ScrollTarget = std::clamp(Scroll - (touchY - TouchLastY), 0.f, MaxScroll());
-        TouchLastY = touchY;
-    }
-    else if (TouchWasDown && !Dragging && Button.Has(TouchStartX, TouchStartY))
-        close = true;
-    TouchWasDown = touching;
+    const bool tap = Touch.Update(touching, touchX, touchY, {List.X, List.Y, List.W, List.H}, &Scroll, &ScrollTarget,
+                                  MaxScroll());
+    const bool close = down & (HidNpadButton_A | HidNpadButton_B) || (tap && Button.Has(Touch.StartX, Touch.StartY));
 
     u64 nav = down & (kUp | kDown);
     if (nav)
@@ -144,13 +121,15 @@ bool UpdateNotice::Update(u64 down, u64 held, bool touching, float touchX, float
         if (RepeatFrames >= kRepeatDelay && (RepeatFrames - kRepeatDelay) % kRepeatRate == 0)
             nav = held & (kUp | kDown);
     }
+    if (down || nav)
+        Touch.Stop();
     const float before = ScrollTarget;
     if (nav)
         ScrollTarget = std::clamp(ScrollTarget + (nav & kUp ? -kRowH : kRowH), 0.f, MaxScroll());
-    const float d = ScrollTarget - Scroll;
-    Scroll = fabsf(d) < 0.5f ? ScrollTarget : Scroll + d * 0.35f;
+    const bool moved = ScrollTarget != before;
+    Touch.Step(Scroll, ScrollTarget, MaxScroll());
 
-    if (close || ScrollTarget != before)
+    if (close || moved)
         UiSound::Click();
     return close;
 }
@@ -221,7 +200,7 @@ void UpdateNotice::Render(UiRender& ui)
     if (tall != Tall)
     {
         Tall = tall;
-        TouchStale = TouchWasDown;
+        Touch.Interrupt();
     }
 
     const bool two = !Items.empty();

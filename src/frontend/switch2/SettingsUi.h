@@ -28,6 +28,7 @@
 #include "ButtonMap.h"
 #include "Config.h"
 #include "Emulator.h"
+#include "TouchScroll.h"
 
 namespace Switch2
 {
@@ -227,10 +228,7 @@ private:
     int RepeatFrames = 0;
     u64 Held = 0; // the buttons, for Level::Map
     u64 PendingDown = 0;
-    bool TouchWasDown = false;
-    bool TouchStale = false; // the touch began before a turn: ignored until it ends
-    bool Dragging = false;
-    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    TouchScroll Touch;
     std::vector<Hint> Hints;
     float HelpBottom = 0; // where the selected row's help ends, as last drawn
     float GripNoteTop = 0; // where the last DrawGripNote began

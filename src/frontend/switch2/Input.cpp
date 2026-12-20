@@ -49,12 +49,19 @@ void Input::Update()
     ButtonsHeld = padGetButtons(&Pad);
 
     HidTouchScreenState state = {};
-    Touching = false;
+    const bool wasTouching = Touching;
+    Touching = FingerChanged = false;
     if (hidGetTouchScreenStates(&state, 1) && state.count > 0)
     {
+        const HidTouchState* touch = &state.touches[0];
+        for (int i = 1; wasTouching && i < state.count && i < (int)std::size(state.touches); i++)
+            if (state.touches[i].finger_id == Finger)
+                touch = &state.touches[i];
         Touching = true;
-        TouchX = state.touches[0].x;
-        TouchY = state.touches[0].y;
+        FingerChanged = wasTouching && touch->finger_id != Finger;
+        Finger = touch->finger_id;
+        TouchX = touch->x;
+        TouchY = touch->y;
     }
 }
 
