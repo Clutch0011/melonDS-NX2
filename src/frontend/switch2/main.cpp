@@ -1105,7 +1105,8 @@ int main(int argc, char* argv[])
         {
             // Touch in the UI's logical pixels.
             int touchX = 0, touchY = 0;
-            const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+            const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY) &&
+                                  !input.TouchChangedFinger();
             turnTouch(touchX, touchY);
 
             // Once after an update from 2.0 or before, over the library.
@@ -1231,7 +1232,8 @@ int main(int argc, char* argv[])
         if (inMenu)
         {
             int touchX = 0, touchY = 0;
-            const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY);
+            const bool touching = input.GetTouch((int)UiRender::kWidth, (int)UiRender::kHeight, touchX, touchY) &&
+                                  !input.TouchChangedFinger();
             turnTouch(touchX, touchY);
             auto present = [&]()
             {

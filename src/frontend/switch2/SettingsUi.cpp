@@ -75,7 +75,6 @@ constexpr float kPopupPad = 6;
 
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
-constexpr float kDragThreshold = 12;
 
 constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
 constexpr u64 kDown = HidNpadButton_Down | HidNpadButton_StickLDown;
@@ -157,7 +156,7 @@ void SettingsScreen::Open(const std::string& game, const std::string& title, con
     PopupKind = Popup::None;
     RepeatFrames = 0;
     PendingDown = 0;
-    TouchWasDown = Dragging = false;
+    Touch.Reset();
     Rows.clear();
     Selected = 0;
     Scroll = ScrollTarget = 0;
@@ -169,7 +168,7 @@ void SettingsScreen::SetTurn(int turn, int padTurn)
     if (turn == Turn)
         return;
     Turn = turn;
-    TouchStale = TouchWasDown;
+    Touch.Interrupt();
     // The list has another height now.
     KeepRowVisible();
     Scroll = ScrollTarget;
@@ -398,7 +397,7 @@ void SettingsScreen::SetGbaRom(const std::string& path)
 void SettingsScreen::SelectCategory(int index)
 {
     Category = std::clamp(index, 0, CategoryCount() - 1);
-    TouchStale = true;
+    Touch.IgnoreTouch();
 }
 
 void SettingsScreen::EnterCategory(int index)
@@ -432,6 +431,7 @@ void SettingsScreen::KeepRowVisible()
     const float view = Layout().Rows.H;
     const float top = Selected * kRowStep;
     const float bottom = top + kRowH;
+    Touch.Stop();
     if (top < ScrollTarget)
         ScrollTarget = top;
     if (bottom > ScrollTarget + view)
@@ -629,6 +629,8 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
     PendingDown = 0;
 
     HandleTouch(touching, touchX, touchY, action);
+    if (down)
+        Touch.Stop();
     if (action != Action::None || Capture != CapturePhase::None)
         return action;
 
@@ -792,42 +794,14 @@ SettingsScreen::Action SettingsScreen::UpdatePopup(u64 down, u64 nav)
 
 void SettingsScreen::HandleTouch(bool touching, float x, float y, Action& action)
 {
-    if (TouchStale)
+    TouchScroll::Area list = {};
+    if (Shown == Level::Category && PopupKind == Popup::None)
     {
-        TouchStale = TouchWasDown = touching;
-        Dragging = false;
-        return;
+        const Box rows = Layout().Rows;
+        list = {rows.X, rows.Y, rows.W, rows.H};
     }
-    if (touching && !TouchWasDown)
-    {
-        TouchStartX = x;
-        TouchStartY = y;
-        TouchLastY = y;
-        Dragging = false;
-    }
-    else if (touching && TouchWasDown)
-    {
-        const bool inRows = Shown == Level::Category && PopupKind == Popup::None &&
-                            Layout().Rows.Contains(TouchStartX, TouchStartY);
-        if (inRows)
-        {
-            if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
-                Dragging = true;
-            if (Dragging)
-            {
-                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, MaxScroll());
-                ScrollTarget = Scroll;
-            }
-        }
-        TouchLastY = y;
-    }
-    else if (!touching && TouchWasDown)
-    {
-        if (!Dragging)
-            Tap(TouchStartX, TouchStartY, action);
-        Dragging = false;
-    }
-    TouchWasDown = touching;
+    if (Touch.Update(touching, x, y, list, &Scroll, &ScrollTarget, MaxScroll()))
+        Tap(Touch.StartX, Touch.StartY, action);
 }
 
 void SettingsScreen::Tap(float x, float y, Action& action)
@@ -962,22 +936,12 @@ void SettingsScreen::StartCapture(Bind bind)
 SettingsScreen::Action SettingsScreen::UpdateCapture(u64 held, bool touching, float x, float y)
 {
     // Touch: Cancel (on release, as everywhere).
-    if (!touching && TouchWasDown && !Dragging && !TouchStale &&
-        TouchStartX >= CancelX && TouchStartX < CancelX + CancelW &&
-        TouchStartY >= CancelY && TouchStartY < CancelY + CancelH)
+    if (Touch.Update(touching, x, y) &&
+        TouchScroll::Area{CancelX, CancelY, CancelW, CancelH}.Contains(Touch.StartX, Touch.StartY))
     {
-        TouchWasDown = false;
         Capture = CapturePhase::None;
         return Action::None;
     }
-    if (touching && !TouchWasDown)
-    {
-        TouchStartX = x;
-        TouchStartY = y;
-        Dragging = false;
-    }
-    TouchWasDown = touching;
-    TouchStale = TouchStale && touching;
 
     held &= Button::All;
     const u64 now = TimeMS();
@@ -1088,8 +1052,7 @@ void SettingsScreen::DrawCapture(UiRender& ui)
 void SettingsScreen::Render(UiRender& ui)
 {
     Font.SetScale(ui.Scale());
-    const float d = ScrollTarget - Scroll;
-    Scroll = fabsf(d) < 0.5f ? ScrollTarget : Scroll + d * 0.35f;
+    Touch.Step(Scroll, ScrollTarget, MaxScroll());
 
     const Palette& c = Theme::Colors();
     ui.Rect(0, 0, ui.Width(), ui.Height(), c.Ground);

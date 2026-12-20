@@ -24,6 +24,7 @@
 
 #include <switch/types.h>
 
+#include "TouchScroll.h"
 #include "UiRender.h"
 
 namespace Switch2
@@ -93,9 +94,7 @@ private:
     bool Tall = false; // and in which shape
     float Scroll = 0, ScrollTarget = 0;
     int RepeatFrames = 0;
-    bool TouchWasDown = false, Dragging = false;
-    bool TouchStale = false; // the touch began in the other shape: ignored until it ends
-    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    TouchScroll Touch;
 };
 
 }

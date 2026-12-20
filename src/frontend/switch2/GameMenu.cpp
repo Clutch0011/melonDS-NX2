@@ -58,7 +58,6 @@ constexpr float kCheatRowH = 52, kCheatRowStep = 58, kCheatHeaderH = 40;
 
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
-constexpr float kDragThreshold = 12;
 constexpr u64 kMessageMS = 4000;
 
 constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
@@ -117,7 +116,7 @@ void GameMenu::Open(const GameInfo& info)
     MessageUntilMS = 0;
     RepeatFrames = 0;
     PendingDown = 0;
-    TouchWasDown = Dragging = TouchStale = false;
+    Touch.Reset();
     BuildCheatRows();
 }
 
@@ -174,7 +173,7 @@ void GameMenu::SetTurn(int turn)
     if (turn == Turn)
         return;
     Turn = turn;
-    TouchStale = TouchWasDown;
+    Touch.Interrupt();
     // The list of codes has another height now.
     KeepCheatVisible();
     CheatScroll = CheatScrollTarget;
@@ -417,6 +416,11 @@ float GameMenu::CheatContentHeight() const
     return CheatRows.empty() ? 0 : CheatRows.back().Y + CheatRows.back().H;
 }
 
+float GameMenu::CheatMaxScroll() const
+{
+    return std::max(0.f, CheatContentHeight() - CheatViewHeight());
+}
+
 void GameMenu::SelectCheat(int row)
 {
     if (CheatRows.empty())
@@ -436,11 +440,12 @@ void GameMenu::KeepCheatVisible()
     if (CheatSel > 0 && CheatRows[CheatSel - 1].Type == CheatRow::Header)
         top = CheatRows[CheatSel - 1].Y;
     const float bottom = CheatRows[CheatSel].Y + CheatRows[CheatSel].H;
+    Touch.Stop();
     if (top < CheatScrollTarget)
         CheatScrollTarget = top;
     if (bottom > CheatScrollTarget + view)
         CheatScrollTarget = bottom - view;
-    CheatScrollTarget = std::clamp(CheatScrollTarget, 0.f, std::max(0.f, CheatContentHeight() - view));
+    CheatScrollTarget = std::clamp(CheatScrollTarget, 0.f, CheatMaxScroll());
 }
 
 GameMenu::Action GameMenu::ToggleCheat(int row)
@@ -638,7 +643,10 @@ GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float 
     if (!Busy.empty())
     {
         PendingDown = 0;
-        TouchWasDown = touching;
+        if (touching)
+            Touch.IgnoreTouch();
+        else
+            Touch.Reset();
         return Action::None;
     }
 
@@ -647,6 +655,8 @@ GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float 
     PendingDown = 0;
 
     HandleTouch(touching, touchX, touchY, action);
+    if (down)
+        Touch.Stop();
     if (action != Action::None)
         return action;
 
@@ -869,46 +879,15 @@ GameMenu::Action GameMenu::UpdateDialog(u64 down, u64 nav)
 
 void GameMenu::HandleTouch(bool touching, float x, float y, Action& action)
 {
-    if (TouchStale)
+    // The cheat list scrolls by dragging.
+    TouchScroll::Area list = {};
+    if (Selected == Entry::Cheats && PageShown() && !Prompt.Open)
     {
-        TouchStale = TouchWasDown = touching;
-        Dragging = false;
-        return;
-    }
-    if (touching && !TouchWasDown)
-    {
-        TouchStartX = x;
-        TouchStartY = y;
-        TouchLastY = y;
-        Dragging = false;
-    }
-    else if (touching && TouchWasDown)
-    {
-        // The cheat list scrolls by dragging.
         const Shape s = Layout();
-        const bool inList = Selected == Entry::Cheats && PageShown() && !Prompt.Open &&
-                            s.Card.Has(TouchStartX, TouchStartY) && TouchStartY >= s.CheatTop &&
-                            TouchStartY < s.CheatBottom;
-        if (inList)
-        {
-            if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
-                Dragging = true;
-            if (Dragging)
-            {
-                const float maxScroll = std::max(0.f, CheatContentHeight() - CheatViewHeight());
-                CheatScroll = std::clamp(CheatScroll - (y - TouchLastY), 0.f, maxScroll);
-                CheatScrollTarget = CheatScroll;
-            }
-        }
-        TouchLastY = y;
+        list = {s.Card.X, s.CheatTop, s.Card.W, s.CheatBottom - s.CheatTop};
     }
-    else if (!touching && TouchWasDown)
-    {
-        if (!Dragging)
-            Tap(TouchStartX, TouchStartY, action);
-        Dragging = false;
-    }
-    TouchWasDown = touching;
+    if (Touch.Update(touching, x, y, list, &CheatScroll, &CheatScrollTarget, CheatMaxScroll()))
+        Tap(Touch.StartX, Touch.StartY, action);
 }
 
 void GameMenu::Tap(float x, float y, Action& action)
@@ -1042,8 +1021,7 @@ void GameMenu::Tap(float x, float y, Action& action)
 void GameMenu::Render(UiRender& ui)
 {
     Font.SetScale(ui.Scale());
-    const float d = CheatScrollTarget - CheatScroll;
-    CheatScroll = fabsf(d) < 0.5f ? CheatScrollTarget : CheatScroll + d * 0.35f;
+    Touch.Step(CheatScroll, CheatScrollTarget, CheatMaxScroll());
     if (!Message.empty() && TimeMS() >= MessageUntilMS)
         Message.clear();
 

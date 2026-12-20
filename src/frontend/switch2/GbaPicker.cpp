@@ -48,7 +48,6 @@ constexpr float kRowH = 60, kRowStep = 66;
 
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
-constexpr float kDragThreshold = 12;
 
 constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
 constexpr u64 kDown = HidNpadButton_Down | HidNpadButton_StickLDown;
@@ -100,7 +99,7 @@ void GbaPicker::Open(const std::string& dir, const std::string& current)
     Message.clear();
     RepeatFrames = 0;
     PendingDown = 0;
-    TouchWasDown = Dragging = false;
+    Touch.Reset();
     Dir.clear();
     if (!OpenDir(dir) && !OpenDir(ParentOf(dir)) && dir != "sdmc:/")
         OpenDir("sdmc:/");
@@ -252,7 +251,7 @@ void GbaPicker::SetTurn(int turn)
     if (turn == Turn)
         return;
     Turn = turn;
-    TouchStale = TouchWasDown;
+    Touch.Interrupt();
     // The list has another height now.
     Select(Selected);
     Scroll = ScrollTarget;
@@ -294,6 +293,7 @@ void GbaPicker::Select(int index)
     }
     Selected = std::clamp(index, 0, (int)Items.size() - 1);
     const float top = Selected * kRowStep, bottom = top + kRowH, view = Layout().ViewHeight();
+    Touch.Stop();
     if (top < ScrollTarget)
         ScrollTarget = top;
     if (bottom > ScrollTarget + view)
@@ -349,6 +349,8 @@ GbaPicker::Result GbaPicker::Update(u64 down, u64 held, bool touching, float tou
     PendingDown = 0;
 
     HandleTouch(touching, touchX, touchY, result);
+    if (down)
+        Touch.Stop();
     if (result == Result::None)
     {
         const u64 dirMask = kUp | kDown | kPageUp | kPageDown;
@@ -392,43 +394,9 @@ GbaPicker::Result GbaPicker::Update(u64 down, u64 held, bool touching, float tou
 
 void GbaPicker::HandleTouch(bool touching, float x, float y, Result& result)
 {
-    if (TouchStale)
-    {
-        TouchStale = TouchWasDown = touching;
-        Dragging = false;
-        return;
-    }
-    if (touching && !TouchWasDown)
-    {
-        TouchStartX = x;
-        TouchStartY = y;
-        TouchLastY = y;
-        Dragging = false;
-    }
-    else if (touching && TouchWasDown)
-    {
-        const Shape g = Layout();
-        const bool inList = TouchStartX >= g.CardX && TouchStartX < g.CardX + g.CardW && TouchStartY >= g.RowsTop &&
-                            TouchStartY < g.RowsBottom;
-        if (inList)
-        {
-            if (!Dragging && fabsf(y - TouchStartY) > kDragThreshold)
-                Dragging = true;
-            if (Dragging)
-            {
-                Scroll = std::clamp(Scroll - (y - TouchLastY), 0.f, MaxScroll());
-                ScrollTarget = Scroll;
-            }
-        }
-        TouchLastY = y;
-    }
-    else if (!touching && TouchWasDown)
-    {
-        if (!Dragging)
-            Tap(TouchStartX, TouchStartY, result);
-        Dragging = false;
-    }
-    TouchWasDown = touching;
+    const Shape g = Layout();
+    if (Touch.Update(touching, x, y, {g.CardX, g.RowsTop, g.CardW, g.ViewHeight()}, &Scroll, &ScrollTarget, MaxScroll()))
+        Tap(Touch.StartX, Touch.StartY, result);
 }
 
 void GbaPicker::Tap(float x, float y, Result& result)
@@ -459,8 +427,7 @@ void GbaPicker::Render(UiRender& ui)
 {
     const Palette& c = Theme::Colors();
     Font.SetScale(ui.Scale());
-    const float d = ScrollTarget - Scroll;
-    Scroll = fabsf(d) < 0.5f ? ScrollTarget : Scroll + d * 0.35f;
+    Touch.Step(Scroll, ScrollTarget, MaxScroll());
 
     const Shape g = Layout();
     ui.Rect(0, 0, g.W, g.H, 0xA8000000);

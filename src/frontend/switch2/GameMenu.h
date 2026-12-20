@@ -28,6 +28,7 @@
 #include "Config.h"
 #include "Question.h"
 #include "SaveStates.h"
+#include "TouchScroll.h"
 #include "UiRender.h"
 
 namespace melonDS { struct ARCode; struct ARCodeCat; class ARCodeFile; }
@@ -236,6 +237,7 @@ private:
     void KeepCheatVisible();
     float CheatViewHeight() const;
     float CheatContentHeight() const;
+    float CheatMaxScroll() const;
     void HandleTouch(bool touching, float x, float y, Action& action);
     void Tap(float x, float y, Action& action);
 
@@ -283,10 +285,7 @@ private:
 
     int RepeatFrames = 0;
     u64 PendingDown = 0;
-    bool TouchWasDown = false;
-    bool TouchStale = false; // the touch began before a turn: ignored until it ends
-    bool Dragging = false;
-    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    TouchScroll Touch;
     std::vector<Hint> Hints;
 };
 

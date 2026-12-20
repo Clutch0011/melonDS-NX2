@@ -28,6 +28,7 @@
 #include "Emulator.h"
 #include "Question.h"
 #include "RomInfo.h"
+#include "TouchScroll.h"
 #include "UiRender.h"
 
 namespace Switch2
@@ -266,10 +267,7 @@ private:
     // Held directions repeat after a delay.
     int RepeatFrames = 0;
     u64 PendingDown = 0; // buttons of a tapped hint, for the next frame
-    bool TouchWasDown = false;
-    bool TouchStale = false; // the touch began before a turn: ignored until it ends
-    bool Dragging = false;
-    float TouchStartX = 0, TouchStartY = 0, TouchLastY = 0;
+    TouchScroll Touch;
 
     std::vector<Hint> Hints;
     Box StartButton, SettingsButton, PageButton;
