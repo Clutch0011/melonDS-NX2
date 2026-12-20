@@ -80,6 +80,9 @@ constexpr u64 kPageDown = HidNpadButton_R;
 
 constexpr size_t kMaxRecent = 30;
 
+// UiIcons::ArrowLeft and ArrowRight, as the key of a hint.
+const char* kSideways = "\xEF\xA3\x81\xEF\xA2\xBF"; // U+F8C1, U+F8BF
+
 const char* kPageNames[] = {"Recent", "Games", "Boot firmware", "Settings", "About"};
 
 // A ROM's file still there (for a ROM in a zip, the zip).
@@ -1769,27 +1772,42 @@ void Library::DrawFooter(UiRender& ui)
         add("B", "Back", HidNpadButton_B);
     }
 
+    // In portrait the pages are below the list: that sideways leads to them
+    // from any row, at the left.
+    const bool toPages = g.Tall && !ExitPrompt.Open && FocusOn == Focus::Content && HasContent();
+    if (toPages)
+        Hints.insert(Hints.begin(), {kSideways, T("Menu"), HidNpadButton_Left, 0, 0, 0, 0});
+
     // Laid out from the right. In portrait the long names of some languages
-    // leave less than the usual space between them.
+    // leave less than the usual space between them, or too little: X is then
+    // left out, which is also on the panel's button and the Settings page.
+    auto chipW = [&](const Hint& h) { return std::max(26.f, Font.Measure(h.Key, 14, FontWeight::Medium) + 14); };
     float gap = 24;
     if (g.Tall && Hints.size() > 1)
     {
-        float all = 0;
-        for (const Hint& hint : Hints)
-            all += 26 + 8 + Font.Measure(hint.Label, 16);
-        gap = std::min(gap, (g.W - 2 * 28 - all) / (Hints.size() - 1));
+        auto room = [&]()
+        {
+            float all = 0;
+            for (const Hint& h : Hints)
+                all += chipW(h) + 8 + Font.Measure(h.Label, 16);
+            return (g.W - 2 * 28 - all) / (Hints.size() - 1);
+        };
+        if (toPages && room() < 12)
+            Hints.erase(std::remove_if(Hints.begin(), Hints.end(),
+                                       [](const Hint& h) { return h.Button == HidNpadButton_X; }), Hints.end());
+        gap = std::min(gap, room());
     }
     float right = g.W - 28;
     for (auto it = Hints.rbegin(); it != Hints.rend(); ++it)
     {
-        const float labelW = Font.Measure(it->Label, 16);
-        const float w = 26 + 8 + labelW;
-        const float x = right - w;
+        const float chip = chipW(*it);
+        const float w = chip + 8 + Font.Measure(it->Label, 16);
+        const float x = toPages && it->Key == kSideways ? 28 : right - w;
         const float y = g.Footer.Y + 15;
-        ui.Rect(x, y, 26, 26, c.Chip, 13);
+        ui.Rect(x, y, chip, 26, c.Chip, 13);
         const float kw = Font.Measure(it->Key, 14, FontWeight::Medium);
-        Font.Draw(ui, x + (26 - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
-        Font.Draw(ui, x + 34, y + 2, it->Label, 16, c.Ink);
+        Font.Draw(ui, x + (chip - kw) / 2, y + 3, it->Key, 14, c.ChipInk, FontWeight::Medium);
+        Font.Draw(ui, x + chip + 8, y + 2, it->Label, 16, c.Ink);
         const float reach = std::min(8.f, gap / 2); // around it, for touch
         it->X = x - reach;
         it->Y = g.Footer.Y;
