@@ -16,10 +16,13 @@ in uvec4 vPosition;
 in uvec4 vColor;
 in ivec2 vTexcoord;
 in ivec3 vPolygonAttr;
+in uvec4 vEdgeVertices; // NX2: XY of the other two vertices of the triangle this vertex ends
 
 smooth out vec4 fColor;
 smooth out vec2 fTexcoord;
 flat out ivec3 fPolygonAttr;
+flat out vec4 fEdgeVertices; // NX2: the triangle's vertices, for edge marking
+flat out vec2 fEdgeLastVertex;
 
 #ifdef WBuffer
 smooth out float fZ;
@@ -60,6 +63,8 @@ void main()
     fColor = vec4(vColor) / vec4(255.0,255.0,255.0,31.0);
     fTexcoord = texcoord * texfactor;
     fPolygonAttr = ivec3(vPolygonAttr.x, vPolygonAttr.y & 0xFFFF, attrz);
+    fEdgeVertices = vec4(vEdgeVertices);
+    fEdgeLastVertex = vec2(vPosition.xy);
 
     gl_Position = fpos;
 }

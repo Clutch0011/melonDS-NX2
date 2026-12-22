@@ -62,7 +62,7 @@ bool GLRenderer3D::BuildRenderShader(bool wbuffer)
     bool ret = OpenGL::CompileVertexFragmentProgram(prog,
         vsbuf, fsbuf,
         shadername,
-        {{"vPosition", 0}, {"vColor", 1}, {"vTexcoord", 2}, {"vPolygonAttr", 3}},
+        {{"vPosition", 0}, {"vColor", 1}, {"vTexcoord", 2}, {"vPolygonAttr", 3}, {"vEdgeVertices", 4}},
         {{"oColor", 0}, {"oAttr", 1}});
 
     if (!ret) return false;
@@ -186,6 +186,11 @@ bool GLRenderer3D::Init()
     glUniform1i(uni_id, 0);
     uni_id = glGetUniformLocation(FinalPassEdgeShader, "AttrBuffer");
     glUniform1i(uni_id, 1);
+    uni_id = glGetUniformLocation(FinalPassEdgeShader, "ColorBuffer");
+    glUniform1i(uni_id, 4);
+    FinalPassEdgeULoc[0] = glGetUniformLocation(FinalPassEdgeShader, "uClearPolyID");
+    FinalPassEdgeULoc[1] = glGetUniformLocation(FinalPassEdgeShader, "uClearDepth");
+    FinalPassEdgeULoc[2] = glGetUniformLocation(FinalPassEdgeShader, "uClearColor");
 
     uni_id = glGetUniformBlockIndex(FinalPassFogShader, "uConfig");
     glUniformBlockBinding(FinalPassFogShader, uni_id, 0);
@@ -251,13 +256,15 @@ bool GLRenderer3D::Init()
     glGenVertexArrays(1, &VertexArrayID);
     glBindVertexArray(VertexArrayID);
     glEnableVertexAttribArray(0); // position
-    glVertexAttribIPointer(0, 4, GL_UNSIGNED_SHORT, 7*4, (void*)(0));
+    glVertexAttribIPointer(0, 4, GL_UNSIGNED_SHORT, VertexSize*4, (void*)(0));
     glEnableVertexAttribArray(1); // color
-    glVertexAttribIPointer(1, 4, GL_UNSIGNED_BYTE, 7*4, (void*)(2*4));
+    glVertexAttribIPointer(1, 4, GL_UNSIGNED_BYTE, VertexSize*4, (void*)(2*4));
     glEnableVertexAttribArray(2); // texcoords
-    glVertexAttribIPointer(2, 2, GL_SHORT, 7*4, (void*)(3*4));
+    glVertexAttribIPointer(2, 2, GL_SHORT, VertexSize*4, (void*)(3*4));
     glEnableVertexAttribArray(3); // attrib
-    glVertexAttribIPointer(3, 3, GL_UNSIGNED_INT, 7*4, (void*)(4*4));
+    glVertexAttribIPointer(3, 3, GL_UNSIGNED_INT, VertexSize*4, (void*)(4*4));
+    glEnableVertexAttribArray(4); // NX2: edge vertices
+    glVertexAttribIPointer(4, 4, GL_UNSIGNED_SHORT, VertexSize*4, (void*)(7*4));
 
     glGenBuffers(1, &IndexBufferID);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, IndexBufferID);
@@ -285,6 +292,11 @@ bool GLRenderer3D::Init()
     SetupDefaultTexParams(EqualDepthTex);
     glGenFramebuffers(1, &EqualDepthFramebuffer);
 
+    // NX2: copy of the color buffer for edge marking with anti-aliasing
+    glGenTextures(1, &EdgeColorTex);
+    SetupDefaultTexParams(EdgeColorTex);
+    glGenFramebuffers(1, &EdgeColorFramebuffer);
+
     Parent.OutputTex3D = ColorBufferTex;
 
     glEnable(GL_BLEND);
@@ -307,6 +319,8 @@ GLRenderer3D::~GLRenderer3D()
     glDeleteTextures(1, &AttrBufferTex);
     glDeleteFramebuffers(1, &EqualDepthFramebuffer);
     glDeleteTextures(1, &EqualDepthTex);
+    glDeleteFramebuffers(1, &EdgeColorFramebuffer);
+    glDeleteTextures(1, &EdgeColorTex);
 
     glDeleteVertexArrays(1, &VertexArrayID);
     glDeleteBuffers(1, &VertexBufferID);
@@ -364,6 +378,8 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons) noexcept
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, ScreenW, ScreenH, 0, GL_RGB, GL_UNSIGNED_BYTE, NULL);
     glBindTexture(GL_TEXTURE_2D, EqualDepthTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, ScreenW, ScreenH, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+    glBindTexture(GL_TEXTURE_2D, EdgeColorTex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ScreenW, ScreenH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 
     GLenum fbassign[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
 
@@ -377,6 +393,9 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons) noexcept
     glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, EqualDepthTex, 0);
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, EdgeColorFramebuffer);
+    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, EdgeColorTex, 0);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -494,7 +513,25 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx, 
     *vptr++ = texlayer;
     *vptr++ = TextureWidth(poly->TexParam) | (TextureHeight(poly->TexParam) << 16);
 
+    // NX2: edge vertices, filled in by SetTriangleEdges
+    *vptr++ = 0;
+    *vptr++ = 0;
+
     return vptr;
+}
+
+// NX2: edge marking only applies to pixels on a polygon's edges, not to every
+// pixel next to another polygon ID (texture alpha cut-outs inside a polygon are
+// not edges). The fragment shader finds those pixels from the triangle's sides
+// that are edges of the polygon. c is the triangle's last vertex: with the
+// default provoking vertex convention its flat attributes reach the whole
+// triangle, and every triangle built here ends with a vertex of its own.
+void GLRenderer3D::SetTriangleEdges(u32 a, u32 b, u32 c, u32 edges)
+{
+    u32* vtx = &VertexBuffer[c * VertexSize];
+    vtx[4] |= edges;
+    vtx[7] = VertexBuffer[a * VertexSize]; // XY
+    vtx[8] = VertexBuffer[b * VertexSize];
 }
 
 void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int npolys, int captureinfo[16])
@@ -614,7 +651,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                 lastx = vtx->FinalPosition[0];
                 lasty = vtx->FinalPosition[1];
 
-                vptr = SetupVertex(poly, j, vtx, vtxattr, curtexlayer, vptr);
+                vptr = SetupVertex(poly, j, vtx, vtxattr | (1<<3), curtexlayer, vptr);
 
                 IndexBuffer[iidx++] = vidx;
                 rp->NumIndices++;
@@ -641,6 +678,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
             IndexBuffer[iidx++] = vidx - 2;
             IndexBuffer[iidx++] = vidx - 1;
             rp->NumIndices += 3;
+            SetTriangleEdges(vidx_first, vidx - 2, vidx - 1, 0x7);
         }
         else // quad, pentagon, etc
         {
@@ -663,6 +701,13 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                         IndexBuffer[iidx++] = vidx - 1;
                         IndexBuffer[iidx++] = vidx;
                         rp->NumIndices += 3;
+
+                        // the side between the two last vertices is a polygon edge,
+                        // the others only on the first and last triangles
+                        u32 edges = 0x2;
+                        if (j == 2) edges |= 0x1;
+                        if (j == poly->NumVertices-1) edges |= 0x4;
+                        SetTriangleEdges(vidx_first, vidx - 1, vidx, edges);
                     }
 
                     vidx++;
@@ -741,6 +786,10 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                 *vptr++ = curtexlayer;
                 *vptr++ = TextureWidth(texparam) | (TextureHeight(texparam) << 16);
 
+                // NX2: edge vertices (unused, the center vertex ends no triangle)
+                *vptr++ = 0;
+                *vptr++ = 0;
+
                 vidx++;
 
                 // build the final polygon
@@ -757,6 +806,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                         IndexBuffer[iidx++] = vidx - 1;
                         IndexBuffer[iidx++] = vidx;
                         rp->NumIndices += 3;
+                        SetTriangleEdges(vidx_first, vidx - 1, vidx, 0x2); // the outer side
                     }
 
                     vidx++;
@@ -766,6 +816,7 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                 IndexBuffer[iidx++] = vidx - 1;
                 IndexBuffer[iidx++] = vidx_first + 1;
                 rp->NumIndices += 3;
+                SetTriangleEdges(vidx_first, vidx - 1, vidx_first + 1, 0x2);
             }
         }
 
@@ -1288,7 +1339,31 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
 
             glUseProgram(FinalPassEdgeShader);
 
-            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            // NX2: pixels outside the screen count as the clear plane, as on the DS
+            u32 clear = GPU3D.RenderClearAttr1;
+            glUniform1i(FinalPassEdgeULoc[0], (clear >> 24) & 0x3F);
+            glUniform1f(FinalPassEdgeULoc[1], (float)(((GPU3D.RenderClearAttr2 & 0x7FFF) * 0x200) + 0x1FF) / 16777216.0f);
+            glUniform4f(FinalPassEdgeULoc[2], (float)(clear & 0x1F) / 31.0f, (float)((clear >> 5) & 0x1F) / 31.0f,
+                        (float)((clear >> 10) & 0x1F) / 31.0f, (float)((clear >> 16) & 0x1F) / 31.0f);
+
+            if (GPU3D.RenderDispCnt & (1<<4))
+            {
+                // NX2: with anti-aliasing the shader works out the whole pixel
+                // (color and alpha) from a copy of the color buffer
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFramebuffer);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, EdgeColorFramebuffer);
+                glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, ScreenW, ScreenH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, MainFramebuffer);
+
+                glActiveTexture(GL_TEXTURE4);
+                glBindTexture(GL_TEXTURE_2D, EdgeColorTex);
+                glActiveTexture(GL_TEXTURE0);
+
+                glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
+            }
+            else
+                glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
             glDrawArrays(GL_TRIANGLES, 0, 2*3);
         }
@@ -1521,7 +1596,7 @@ void GLRenderer3D::RenderFrame()
 
         BuildPolygons(&PolygonList[0], npolys, captureinfo);
         glBindBuffer(GL_ARRAY_BUFFER, VertexBufferID);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, NumVertices*7*4, VertexBuffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, NumVertices*VertexSize*4, VertexBuffer);
 
         // bind to access the index buffer
         glBindVertexArray(VertexArrayID);

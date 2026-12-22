@@ -79,6 +79,7 @@ private:
     void UseRenderShader(bool wbuffer);
     void SetupPolygon(RendererPolygon* rp, Polygon* polygon) const;
     u32* SetupVertex(const Polygon* poly, int vid, const Vertex* vtx, u32 vtxattr, u32 texlayer, u32* vptr) const;
+    void SetTriangleEdges(u32 a, u32 b, u32 c, u32 edges);
     void BuildPolygons(RendererPolygon* polygons, int npolys, int captureinfo[16]);
     void SetupPolygonTexture(const RendererPolygon* poly) const;
     int RenderSinglePolygon(int i) const;
@@ -103,6 +104,7 @@ private:
     GLuint CurShaderID = -1;
 
     GLuint FinalPassEdgeShader {};
+    GLint FinalPassEdgeULoc[3] {};
     GLuint FinalPassFogShader {};
 
     // std140 compliant structure
@@ -136,15 +138,22 @@ private:
     // * RGBA: 4x8bit
     // * ST: 2x16bit
     // * polygon data: 3x32bit (polygon/texture attributes)
+    // * edge vertices: 4x16bit (NX2: XY of the other two vertices of the
+    //   triangle this vertex ends, for edge marking)
     //
     // polygon attributes:
     // * bit4-7, 11, 14-15, 24-29: POLYGON_ATTR
     // * bit16-20: Z shift
     // * bit8: front-facing (?)
     // * bit9: W-buffering (?)
+    // * bit0-2: NX2: which sides of the triangle this vertex ends are polygon
+    //   edges (bit0: first-second vertex, bit1: second-third, bit2: third-first)
+    // * bit3: NX2: line, every pixel is an edge pixel
+
+    static constexpr u32 VertexSize = 9; // in 32-bit words
 
     GLuint VertexBufferID {};
-    u32 VertexBuffer[10240 * 7] {};
+    u32 VertexBuffer[10240 * VertexSize] {};
     u32 NumVertices {};
 
     GLuint VertexArrayID {};
@@ -169,6 +178,10 @@ private:
     mutable bool EqualDepthStale = true; // depth was written since the copy
     void SetDepthMask(bool on);
     void BeginEqualDepthTest();
+
+    // NX2: anti-aliasing blends edge-marked pixels with the pixel behind them,
+    // which the edge marking pass reads from a copy of the color buffer
+    GLuint EdgeColorTex {}, EdgeColorFramebuffer {};
 };
 }
 #endif
