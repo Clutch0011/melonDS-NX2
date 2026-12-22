@@ -680,8 +680,9 @@ void Compiler::Comp_BranchSpecialBehaviour(bool taken)
     {
         RegCache.PrepareExit();
 
+        // NX2: ADDI2R, as ADD takes 12 bits at most; the same single ADD below 4096.
         if (ConstantCycles)
-            ADD(RCycles, RCycles, ConstantCycles);
+            ADDI2R(RCycles, RCycles, ConstantCycles, W0);
         QuickTailCall(X0, ARM_Ret);
     }
 }
@@ -841,8 +842,9 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
 
     RegCache.Flush();
 
+    // NX2: ADDI2R, as ADD takes 12 bits at most; the same single ADD below 4096.
     if (ConstantCycles)
-        ADD(RCycles, RCycles, ConstantCycles);
+        ADDI2R(RCycles, RCycles, ConstantCycles, W0);
     QuickTailCall(X0, ARM_Ret);
 
     FlushIcache();
