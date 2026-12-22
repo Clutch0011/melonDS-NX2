@@ -814,6 +814,10 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
                         SetJumpTarget(skipExecute);
 
                         Comp_AddCycles_C(true);
+                        // NX2: the LoadCycles() after an interpreted instruction reads ARM::Cycles,
+                        // stored before the condition check, so store the failed path's cycles too.
+                        if (comp == NULL)
+                            SaveCycles();
 
                         Comp_BranchSpecialBehaviour(false);
 
