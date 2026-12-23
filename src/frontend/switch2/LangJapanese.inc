@@ -72,6 +72,8 @@ const Entry kJapanese[] = {
     {"How many times the DS's resolution the OpenGL renderer draws at. Higher looks sharper, costs more GPU time and may show glitches in some games. 3× about fills the handheld screen. Changes from the next game you start.", "OpenGLレンダラーがDSの何倍の解像度で描画するかです。高いほど鮮明になりますが、GPUの負荷が増え、一部のゲームで表示が乱れることがあります。3×で携帯モードの画面がほぼ埋まります。次に起動するゲームから反映されます。"},
     {"Improved polygon splitting", "ポリゴン分割の改善"},
     {"Splits four-sided and larger polygons more carefully, which can reduce stretched textures, at some cost in speed. Changes from the next game you start.", "四角形以上のポリゴンをより丁寧に分割し、引き伸ばされたテクスチャーを減らせることがありますが、少し遅くなります。次に起動するゲームから反映されます。"},
+    {"Outlines", "輪郭線"},
+    {"Draws the outlines some games put around their characters and objects, as a DS does. When off, the OpenGL renderer leaves them out. The software renderer always draws them. Changes from the next game you start.", "一部のゲームがキャラクターや物体に付ける輪郭線を、DSと同じように描きます。OFFにすると、OpenGLレンダラーは輪郭線を描きません。ソフトウェアレンダラーは常に描きます。次に起動するゲームから反映されます。"},
     {"Audio buffer", "サウンドバッファー"},
     {"How much sound is kept queued ahead of the speaker. Less makes the sound follow the game more closely; more leaves room for slow frames. Raise it if you hear crackling.", "スピーカーへ送る前にためておく音の量です。少ないほど音がゲームにぴったり追従し、多いほど遅いフレームに耐える余裕ができます。音がプツプツ途切れる場合は増やしてください。"},
     {"Fast-forward", "早送り"},

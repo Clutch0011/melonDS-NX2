@@ -126,6 +126,7 @@ BootOptions BootFrom(const SettingValues& v)
     }
     o.RenderScale = std::clamp(get(SettingId::RenderScale) + 1, 1, kMaxRenderScale);
     o.BetterPolygons = get(SettingId::BetterPolygons) != 0;
+    o.EdgeMarking = get(SettingId::EdgeMarking) != 0;
     return o;
 }
 

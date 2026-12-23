@@ -1313,7 +1313,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
         }
     }
 
-    if (GPU3D.RenderDispCnt & 0x00A0) // fog/edge enabled
+    if (DispCnt() & 0x00A0) // fog/edge enabled
     {
         glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -1335,7 +1335,7 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
         glBindBuffer(GL_ARRAY_BUFFER, ClearVertexBufferID);
         glBindVertexArray(ClearVertexArrayID);
 
-        if (GPU3D.RenderDispCnt & (1<<5))
+        if (DispCnt() & (1<<5))
         {
             // edge marking
             // TODO: depth/polyid values at screen edges
@@ -1460,7 +1460,7 @@ void GLRenderer3D::RenderFrame()
 
     ShaderConfig.uScreenSize[0] = ScreenW;
     ShaderConfig.uScreenSize[1] = ScreenH;
-    ShaderConfig.uDispCnt = GPU3D.RenderDispCnt;
+    ShaderConfig.uDispCnt = DispCnt();
 
     for (int i = 0; i < 32; i++)
     {
