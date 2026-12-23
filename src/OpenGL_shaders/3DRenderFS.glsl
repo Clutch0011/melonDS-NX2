@@ -22,6 +22,8 @@ uniform sampler2D EqualDepthTexture; // copy of the depth buffer for the 'equal'
 smooth in vec4 fColor;
 smooth in vec2 fTexcoord;
 flat in ivec3 fPolygonAttr;
+flat in vec4 fEdgeVertices;
+flat in vec2 fEdgeLastVertex;
 
 #ifdef WBuffer
 smooth in float fZ;
@@ -92,6 +94,39 @@ vec4 FinalColor()
     return col.rgba;
 }
 
+// NX2: distance from this pixel to the line through a and b, along the line's
+// minor axis: the DS flags the pixels of each span that touch a Y-major edge,
+// and the pixels of each column that touch an X-major one
+float EdgeDistance(vec2 a, vec2 b)
+{
+    vec2 d = b - a;
+    float len = max(abs(d.x), abs(d.y));
+    if (len == 0.0) return 1e9;
+    vec2 p = gl_FragCoord.xy - a;
+    return abs(d.x * p.y - d.y * p.x) / len;
+}
+
+// NX2: edge flag for edge marking: 1 for pixels closer than the outline width
+// to a side of the triangle that is an edge of the polygon (the vertex
+// attributes say which sides are). The width is one DS pixel at 1x and half a
+// DS pixel above (as 3DFinalPassEdgeFS.glsl): a whole DS pixel gave thick gray
+// outlines, doubled ones along polygons thinner than that, and broken arcs where
+// objects meet (Rhythm Heaven's parts on the conveyor belt).
+float EdgeFlag()
+{
+    if ((uDispCnt & (1<<5)) == 0) return 0.0;
+
+    int edges = fPolygonAttr.x & 0xF;
+    if ((edges & 0x8) != 0) return 1.0; // line
+
+    float dist = 1e9;
+    if ((edges & 0x1) != 0) dist = min(dist, EdgeDistance(fEdgeVertices.xy, fEdgeVertices.zw));
+    if ((edges & 0x2) != 0) dist = min(dist, EdgeDistance(fEdgeVertices.zw, fEdgeLastVertex));
+    if ((edges & 0x4) != 0) dist = min(dist, EdgeDistance(fEdgeLastVertex, fEdgeVertices.xy));
+
+    return (dist < max(1.0, floor(uScreenSize.x / 512.0))) ? 1.0 : 0.0;
+}
+
 void main()
 {
     if (uRenderMode != 2 && (fPolygonAttr.x & (1<<14)) != 0)
@@ -119,7 +154,7 @@ void main()
             if (col.a < 30.5/31) discard;
 
             oAttr.r = float((fPolygonAttr.x >> 24) & 0x3F) / 63.0;
-            oAttr.g = 0;
+            oAttr.g = EdgeFlag();
             oAttr.b = float((fPolygonAttr.x >> 15) & 0x1);
             oAttr.a = 1;
         }
