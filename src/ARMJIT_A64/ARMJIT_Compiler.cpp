@@ -680,8 +680,9 @@ void Compiler::Comp_BranchSpecialBehaviour(bool taken)
     {
         RegCache.PrepareExit();
 
+        // NX2: ADDI2R, as ADD takes 12 bits at most; the same single ADD below 4096.
         if (ConstantCycles)
-            ADD(RCycles, RCycles, ConstantCycles);
+            ADDI2R(RCycles, RCycles, ConstantCycles, W0);
         QuickTailCall(X0, ARM_Ret);
     }
 }
@@ -813,8 +814,11 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
                         FixupBranch skipNop = B();
                         SetJumpTarget(skipExecute);
 
-                        if (IrregularCycles)
-                            Comp_AddCycles_C(true);
+                        Comp_AddCycles_C(true);
+                        // NX2: the LoadCycles() after an interpreted instruction reads ARM::Cycles,
+                        // stored before the condition check, so store the failed path's cycles too.
+                        if (comp == NULL)
+                            SaveCycles();
 
                         Comp_BranchSpecialBehaviour(false);
 
@@ -838,8 +842,9 @@ JitBlockEntry Compiler::CompileBlock(ARM* cpu, bool thumb, FetchedInstr instrs[]
 
     RegCache.Flush();
 
+    // NX2: ADDI2R, as ADD takes 12 bits at most; the same single ADD below 4096.
     if (ConstantCycles)
-        ADD(RCycles, RCycles, ConstantCycles);
+        ADDI2R(RCycles, RCycles, ConstantCycles, W0);
     QuickTailCall(X0, ARM_Ret);
 
     FlushIcache();
@@ -875,10 +880,10 @@ void Compiler::Comp_AddCycles_C(bool forceNonConstant)
         NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 1 : 3]
         : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles);
 
-    if (forceNonConstant)
-        ConstantCycles += cycles;
-    else
+    if ((!Thumb && CurInstr.Cond() < 0xE) || forceNonConstant)
         ADD(RCycles, RCycles, cycles);
+    else
+        ConstantCycles += cycles;
 }
 
 void Compiler::Comp_AddCycles_CI(u32 numI)
@@ -903,7 +908,7 @@ void Compiler::Comp_AddCycles_CI(u32 c, ARM64Reg numI, ArithOption shift)
         NDS.ARM7MemTimings[CurInstr.CodeCycles][Thumb ? 0 : 2]
         : ((R15 & 0x2) ? 0 : CurInstr.CodeCycles)) + c;
 
-    ADD(RCycles, RCycles, cycles);
+    ADD(RCycles, RCycles, numI, shift);
     if (Thumb || CurInstr.Cond() >= 0xE)
         ConstantCycles += cycles;
     else

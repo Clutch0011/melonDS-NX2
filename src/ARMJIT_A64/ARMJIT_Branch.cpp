@@ -171,19 +171,32 @@ void* Compiler::Gen_JumpTo9(int kind)
     AlignCode16();
     void* res = GetRXPtr();
 
+    // Match ARMv5::JumpTo: charge each 32-bit code fetch separately
+    // W0 = addr, W1 = region code timing, W2 = ITCM size
+    auto codeFetch = [this](bool branch)
+    {
+        MOVI2R(W3, kCodeCacheTiming);
+        if (!branch)
+        {
+            TSTI2R(W0, 0x1F);
+            CSINC(W3, W3, WZR, CC_EQ);
+        }
+        CMP(W1, 0xFF);
+        CSEL(W3, W3, W1, CC_EQ);
+        CMP(W0, W2);
+        CSINC(W3, W3, WZR, CC_HS);
+        ADD(RCycles, RCycles, W3);
+    };
+
+    // MemTimings is 4 bytes per 4KB page -> MemTimings[addr >> 12][0]
     LSR(W1, W0, 12);
+    LSL(W1, W1, 2);
     ADDI2R(W1, W1, offsetof(ARMv5, MemTimings), W2);
     LDRB(W1, RCPU, W1);
 
     LDR(INDEX_UNSIGNED, W2, RCPU, offsetof(ARMv5, ITCMSize));
 
     STR(INDEX_UNSIGNED, W1, RCPU, offsetof(ARMv5, RegionCodeCycles));
-
-    CMP(W1, 0xFF);
-    MOVI2R(W3, kCodeCacheTiming);
-    CSEL(W1, W3, W1, CC_EQ);
-    CMP(W0, W2);
-    CSINC(W1, W1, WZR, CC_HS);
 
     FixupBranch switchToThumb;
     if (kind == 0)
@@ -196,11 +209,10 @@ void* Compiler::Gen_JumpTo9(int kind)
             ANDI2R(RCPSR, RCPSR, ~0x20);
 
         ANDI2R(W0, W0, ~3);
+        codeFetch(true);
         ADD(W0, W0, 4);
         STR(INDEX_UNSIGNED, W0, RCPU, offsetof(ARMv5, R[15]));
-
-        ADD(W1, W1, W1);
-        ADD(RCycles, RCycles, W1);
+        codeFetch(false);
         RET();
     }
 
@@ -214,13 +226,19 @@ void* Compiler::Gen_JumpTo9(int kind)
         }
 
         ANDI2R(W0, W0, ~1);
+        FixupBranch twoFetches = TBNZ(W0, 1);
+
+        codeFetch(true);
         ADD(W0, W0, 2);
         STR(INDEX_UNSIGNED, W0, RCPU, offsetof(ARMv5, R[15]));
+        RET();
 
-        ADD(W2, W1, W1);
-        TSTI2R(W0, 0x2);
-        CSEL(W1, W1, W2, CC_EQ);
-        ADD(RCycles, RCycles, W1);
+        SetJumpTarget(twoFetches);
+        SUB(W0, W0, 2);
+        codeFetch(true);
+        ADD(W0, W0, 4);
+        STR(INDEX_UNSIGNED, W0, RCPU, offsetof(ARMv5, R[15]));
+        codeFetch(false);
         RET();
     }
 
@@ -245,8 +263,9 @@ void* Compiler::Gen_JumpTo7(int kind)
     
     if (kind == 0 || kind == 1)
     {
-        UBFX(W2, W3, 0, 8);
-        UBFX(W3, W3, 8, 8);
+        // ARM fetch uses 32-bit bus timings (N32 + S32)
+        UBFX(W2, W3, 16, 8);
+        UBFX(W3, W3, 24, 8);
         ADD(W2, W3, W2);
         ADD(RCycles, RCycles, W2);
 
@@ -269,8 +288,9 @@ void* Compiler::Gen_JumpTo7(int kind)
             ORRI2R(RCPSR, RCPSR, 0x20);
         }
 
-        UBFX(W2, W3, 16, 8);
-        UBFX(W3, W3, 24, 8);
+        // Thumb fetch uses 16-bit bus timings (N16 + S16)
+        UBFX(W2, W3, 0, 8);
+        UBFX(W3, W3, 8, 8);
         ADD(W2, W3, W2);
         ADD(RCycles, RCycles, W2);
 
