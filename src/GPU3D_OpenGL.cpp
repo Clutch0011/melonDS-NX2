@@ -563,7 +563,10 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
 
         u32 alpha = (polyattr >> 16) & 0x1F;
 
-        u32 vtxattr = polyattr & 0x1F00C8F0;
+        // NX2: all 6 bits of the polygon ID (upstream: 0x1F00C8F0, 5 bits): with ID 32 the
+        // outline vanished against ID 0 (Zelda: Spirit Tracks gives a character a new
+        // ID every frame), and IDs from 32 on took the edge color of ID - 32
+        u32 vtxattr = polyattr & 0x3F00C8F0;
         if (poly->FacingView) vtxattr |= (1<<8);
         if (poly->WBuffer)    vtxattr |= (1<<9);
 
