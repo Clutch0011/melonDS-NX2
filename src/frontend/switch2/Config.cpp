@@ -169,7 +169,7 @@ std::vector<SettingDef> MakeSettings()
                  "Draws the outlines some games put around their characters and objects, as a DS does. When off, "
                  "the OpenGL renderer leaves them out. The software renderer always draws them. Changes from "
                  "the next game you start.",
-                 true, 1});
+                 true, 0});
     s.push_back({S::OutputResolution, C::Display, T::Choice, "output_resolution", "Output resolution",
                  "The size the Switch's screen is drawn at, in handheld and docked mode. 1080p is the handheld "
                  "screen's own resolution; 720p was the earlier size, kept for comparison. Takes effect the next "
