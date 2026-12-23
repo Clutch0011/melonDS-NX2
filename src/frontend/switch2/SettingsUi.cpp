@@ -273,6 +273,7 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
             return T("The software renderer draws at the DS's own resolution: choose OpenGL first.");
         break;
     case SettingId::BetterPolygons:
+    case SettingId::EdgeMarking:
         if (Value(SettingId::Renderer) != kRendererOpenGL)
             return T("Only for the OpenGL renderer.");
         break;

@@ -79,6 +79,7 @@ struct BootOptions
     RendererKind Renderer = RendererKind::Software;
     int RenderScale = 1;         // OpenGL: 1 to 4 times the DS's resolution
     bool BetterPolygons = false; // OpenGL: improved polygon splitting
+    bool EdgeMarking = true;     // OpenGL: the outlines a game asks for
     // Wi-Fi: the MAC address of the built-in firmware (config wifi.mac,
     // made once per console), and of a dumped one too with MacOverride
     // (config wifi.mac_override = on); otherwise a dump keeps its own.

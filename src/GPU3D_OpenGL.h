@@ -39,6 +39,7 @@ public:
     void SetRenderSettings(int scale, bool betterpolygons) noexcept;
     void SetBetterPolygons(bool betterpolygons) noexcept;
     void SetScaleFactor(int scale) noexcept;
+    void SetEdgeMarking(bool on) noexcept { EdgeMarking = on; } // NX2
     [[nodiscard]] bool GetBetterPolygons() const noexcept { return BetterPolygons; }
     [[nodiscard]] int GetScaleFactor() const noexcept { return ScaleFactor; }
 
@@ -165,6 +166,7 @@ private:
 
     int ScaleFactor {};
     bool BetterPolygons {};
+    bool EdgeMarking = true; // NX2: off = no outlines, whatever the game asks for
     int ScreenW {}, ScreenH {};
 
     GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
@@ -182,6 +184,9 @@ private:
     // NX2: anti-aliasing blends edge-marked pixels with the pixel behind them,
     // which the edge marking pass reads from a copy of the color buffer
     GLuint EdgeColorTex {}, EdgeColorFramebuffer {};
+
+    // NX2: the game's display control, without bit 5 (edge marking) when it is off
+    u32 DispCnt() const noexcept { return GPU3D.RenderDispCnt & (EdgeMarking ? ~0u : ~(1u<<5)); }
 };
 }
 #endif

@@ -59,6 +59,7 @@ enum class SettingId
     Renderer,
     RenderScale,
     BetterPolygons,
+    EdgeMarking,
     OutputResolution,
     // Audio
     AudioLatency,

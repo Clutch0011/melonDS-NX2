@@ -72,6 +72,8 @@ const Entry kKorean[] = {
     {"How many times the DS's resolution the OpenGL renderer draws at. Higher looks sharper, costs more GPU time and may show glitches in some games. 3× about fills the handheld screen. Changes from the next game you start.", "OpenGL 렌더러가 DS 해상도의 몇 배로 그릴지 정합니다. 높을수록 선명하지만 GPU 시간이 더 들고, 일부 게임에서는 화면이 깨질 수 있습니다. 3×면 휴대 모드 화면을 거의 채웁니다. 다음에 시작하는 게임부터 적용됩니다."},
     {"Improved polygon splitting", "개선된 폴리곤 분할"},
     {"Splits four-sided and larger polygons more carefully, which can reduce stretched textures, at some cost in speed. Changes from the next game you start.", "사각형 이상의 폴리곤을 더 꼼꼼하게 나눠서 늘어진 텍스처를 줄일 수 있지만 조금 느려집니다. 다음에 시작하는 게임부터 적용됩니다."},
+    {"Outlines", "테두리"},
+    {"Draws the outlines some games put around their characters and objects, as a DS does. When off, the OpenGL renderer leaves them out. The software renderer always draws them. Changes from the next game you start.", "일부 게임이 캐릭터와 물체에 두르는 테두리를 DS처럼 그립니다. 끄면 OpenGL 렌더러가 테두리를 그리지 않습니다. 소프트웨어 렌더러는 항상 그립니다. 다음에 시작하는 게임부터 적용됩니다."},
     {"Audio buffer", "오디오 버퍼"},
     {"How much sound is kept queued ahead of the speaker. Less makes the sound follow the game more closely; more leaves room for slow frames. Raise it if you hear crackling.", "스피커보다 앞서 쌓아 두는 소리의 양입니다. 적으면 소리가 게임을 더 가깝게 따라가고, 많으면 느린 프레임을 견딜 여유가 생깁니다. 지직거리는 소리가 나면 늘리세요."},
     {"Fast-forward", "빨리감기"},

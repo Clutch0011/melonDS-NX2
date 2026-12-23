@@ -833,6 +833,10 @@ struct RendererSettings
 
     // "improved polygon splitting" (regular OpenGL renderer)
     bool BetterPolygons;
+
+    // NX2: outlines (edge marking) where the game turns them on (regular
+    // OpenGL renderer; the software renderer always draws them)
+    bool EdgeMarking = true;
 };
 
 class Renderer

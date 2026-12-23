@@ -72,6 +72,8 @@ const Entry kChinese[] = {
     {"How many times the DS's resolution the OpenGL renderer draws at. Higher looks sharper, costs more GPU time and may show glitches in some games. 3× about fills the handheld screen. Changes from the next game you start.", "OpenGL渲染器以DS分辨率的几倍进行绘制。倍数越高画面越清晰，但会占用更多GPU时间，部分游戏可能出现画面错误。3×大约可填满掌机模式的屏幕。从下次启动的游戏开始生效。"},
     {"Improved polygon splitting", "改进多边形分割"},
     {"Splits four-sided and larger polygons more carefully, which can reduce stretched textures, at some cost in speed. Changes from the next game you start.", "更细致地分割四边形及边数更多的多边形，可减少纹理拉伸，但速度会稍有下降。从下次启动的游戏开始生效。"},
+    {"Outlines", "轮廓线"},
+    {"Draws the outlines some games put around their characters and objects, as a DS does. When off, the OpenGL renderer leaves them out. The software renderer always draws them. Changes from the next game you start.", "像DS一样绘制部分游戏在角色和物体周围加上的轮廓线。关闭后，OpenGL渲染器不会绘制轮廓线。软件渲染器始终会绘制。从下次启动的游戏开始生效。"},
     {"Audio buffer", "音频缓冲"},
     {"How much sound is kept queued ahead of the speaker. Less makes the sound follow the game more closely; more leaves room for slow frames. Raise it if you hear crackling.", "在扬声器播放前预先缓冲的声音量。越少，声音越紧跟游戏；越多，越能应对较慢的帧。如果听到爆音，请调高此项。"},
     {"Fast-forward", "快进"},

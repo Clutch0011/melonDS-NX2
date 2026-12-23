@@ -675,13 +675,15 @@ void Emulator::CreateRenderer(const BootOptions& options)
                 .Threaded = false,
                 .HiresCoordinates = false, // compute renderer only
                 .BetterPolygons = options.BetterPolygons,
+                .EdgeMarking = options.EdgeMarking,
             };
             NDS->GetRenderer().SetRenderSettings(settings);
             TimedGL = gl;
             RendererInUse = want;
             RendererScale = scale;
-            Log(LogLevel::Info, "renderer: %s %dx%s, started in %.1f ms\n", RendererKindName(want), scale,
+            Log(LogLevel::Info, "renderer: %s %dx%s%s, started in %.1f ms\n", RendererKindName(want), scale,
                 options.BetterPolygons ? ", improved polygon splitting" : "",
+                options.EdgeMarking ? "" : ", no outlines",
                 armTicksToNs(armGetSystemTick() - t0) / 1e6);
             return;
         }
