@@ -69,8 +69,8 @@ bool isgood(ivec2 coord, int refPolyID, float refDepth)
 void main()
 {
     ivec2 coord = ivec2(gl_FragCoord.xy);
-    // NX2: neighbors at the outline width: one DS pixel at 1x, half a DS pixel
-    // above (see EdgeFlag in 3DRenderFS.glsl)
+    // NX2: neighbors at the outline width: 1 pixel up to 3x, 2 pixels at 4x
+    // (see EdgeFlag in 3DRenderFS.glsl)
     int scale = max(1, int(uScreenSize.x / 512.0));
 
     vec4 depth = texelFetch(DepthBuffer, coord, 0);

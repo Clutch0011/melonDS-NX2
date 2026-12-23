@@ -109,9 +109,10 @@ float EdgeDistance(vec2 a, vec2 b)
 // NX2: edge flag for edge marking: 1 for pixels closer than the outline width
 // to a side of the triangle that is an edge of the polygon (the vertex
 // attributes say which sides are). The width is one DS pixel at 1x and half a
-// DS pixel above (as 3DFinalPassEdgeFS.glsl): a whole DS pixel gave thick gray
-// outlines, doubled ones along polygons thinner than that, and broken arcs where
-// objects meet (Rhythm Heaven's parts on the conveyor belt).
+// DS pixel above, in whole pixels rounded down: 1 pixel at 2x and at 3x (a third
+// of a DS pixel there), 2 at 4x (as 3DFinalPassEdgeFS.glsl). A whole DS pixel
+// gave thick gray outlines, doubled ones along polygons thinner than that, and
+// broken arcs where objects meet (Rhythm Heaven's parts on the conveyor belt).
 float EdgeFlag()
 {
     if ((uDispCnt & (1<<5)) == 0) return 0.0;
