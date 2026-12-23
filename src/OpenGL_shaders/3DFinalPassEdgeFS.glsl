@@ -66,6 +66,43 @@ bool isgood(ivec2 coord, int refPolyID, float refDepth)
     return false;
 }
 
+// NX2: the clear plane, inside the screen
+bool isclear(ivec2 coord)
+{
+    if (isoutside(coord)) return false;
+
+    // the depth buffer has 24 bits
+    return getpolyid(texelFetch(AttrBuffer, coord, 0)) == uClearPolyID &&
+        abs(texelFetch(DepthBuffer, coord, 0).r - uClearDepth) < (1.5 / 16777216.0);
+}
+
+// NX2: above 1x, polygons that meet on the DS may leave a gap that shows the clear
+// plane (a long side beside several short ones: the ground in the 4th generation of
+// Pokemon). Lines on both sides of it would make it several times as wide. The DS has
+// no gap narrower than one of its pixels, and marks no edge between equal polygon IDs.
+bool isgap(ivec2 coord, int refPolyID)
+{
+    int dspixel = int(uScreenSize.x / 256.0);
+    if (dspixel < 2 || !isclear(coord)) return false;
+
+    for (int i = 0; i < 2; i++)
+    {
+        ivec2 dir = (i == 0) ? ivec2(1,0) : ivec2(0,1);
+        ivec2 a = coord - dir;
+        ivec2 b = coord + dir;
+        int width = 1;
+        while (width < dspixel && isclear(a)) { a -= dir; width++; }
+        while (width < dspixel && isclear(b)) { b += dir; width++; }
+
+        if (width < dspixel && !isoutside(a) && !isoutside(b) &&
+            getpolyid(texelFetch(AttrBuffer, a, 0)) == refPolyID &&
+            getpolyid(texelFetch(AttrBuffer, b, 0)) == refPolyID)
+            return true;
+    }
+
+    return false;
+}
+
 void main()
 {
     ivec2 coord = ivec2(gl_FragCoord.xy);
@@ -88,7 +125,7 @@ void main()
     for (int i = 0; i < 4; i++)
     {
         ivec2 c = coord + offsets[i];
-        if (found < 2 && isgood(c, polyid, depth.r))
+        if (found < 2 && isgood(c, polyid, depth.r) && !isgap(c, polyid))
         {
             int kind = isoutside(c) ? 1 : 2;
             if (kind > found) { found = kind; behind = c; }
