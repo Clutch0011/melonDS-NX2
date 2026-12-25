@@ -80,6 +80,7 @@ namespace
 constexpr u64 kFastForwardBudgetUS = 15000;
 // How long a message stays up, and how long it fades.
 constexpr u64 kToastMS = 1800;
+constexpr u64 kSaveToastMS = 4000; // a save that could not be written
 constexpr u64 kToastFadeMS = 300;
 // The speed shown during fast-forward: measured over the last two of these
 // steps, so that the number follows the game but can still be read.
@@ -542,10 +543,10 @@ int main(int argc, char* argv[])
     // fast-forward is on and there is no other message, its speed.
     std::string toastText;
     u64 toastUntilMS = 0;
-    auto showToast = [&](const std::string& text)
+    auto showToast = [&](const std::string& text, u64 ms = kToastMS)
     {
         toastText = text;
-        toastUntilMS = TimeMS() + kToastMS;
+        toastUntilMS = TimeMS() + ms;
         LogPrint("message: %s\n", text.c_str());
     };
     auto drawToast = [&](UiRender& r)
@@ -895,6 +896,13 @@ int main(int argc, char* argv[])
         currentGame.clear();
         gbaError.clear();
         applySettings(); // back to those of all games, the clock to the system's
+        if (const std::vector<std::string> lost = emu.TakeLostSaves(); !lost.empty())
+        {
+            std::string text = T("What the game saved last could not be written to the SD card and is lost. Check the card's free space and condition.");
+            for (const std::string& name : lost)
+                text += "\n" + name;
+            library->ShowNotice(T("The save could not be written"), text);
+        }
     };
 
     // The in-game menu: the game waits (no frames, no sound, no latency
@@ -1065,6 +1073,21 @@ int main(int argc, char* argv[])
         }
         if (emu.TakeMicFailure())
             showToast(T("The microphone did not open"));
+        // Not over the menu, which has no such messages: once it is closed.
+        if (inGame && !inMenu)
+        {
+            switch (emu.TakeSaveNotice())
+            {
+            case Emulator::SaveNotice::Failed:
+                showToast(T("The save could not be written; trying again"), kSaveToastMS);
+                break;
+            case Emulator::SaveNotice::Written:
+                showToast(T("The save was written"));
+                break;
+            case Emulator::SaveNotice::None:
+                break;
+            }
+        }
         if (std::string note; netProbe.TakeNotice(note))
             library->SetMessage(note);
         if (std::string note; micProbe.TakeNotice(note))

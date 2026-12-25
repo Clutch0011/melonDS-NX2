@@ -31,8 +31,9 @@ namespace Switch2
 class UiFont;
 
 // A question over a menu (reset, close, exit...): a title, a text, and two
-// buttons, the one that does nothing selected at first. While it is open the
-// menu passes its input here and draws it last.
+// buttons, the one that does nothing selected at first. Without Confirm it is
+// a notice, with the first button only. While it is open the menu passes its
+// input here and draws it last.
 struct Question
 {
     enum class Answer { None, No, Yes };
@@ -43,6 +44,8 @@ struct Question
     int Choice = 0;     // 0: Cancel (the default), 1: Confirm
     float ButtonX[2] = {}, ButtonY = 0, ButtonW = 0, ButtonH = 0; // set when drawn, for taps
 
+    bool IsNotice() const { return Confirm.empty(); }
+    int Buttons() const { return IsNotice() ? 1 : 2; }
     // Left and Right choose (nav: pressed or repeated), A answers, B is No. An answer closes it.
     Answer Update(u64 down, u64 nav);
     // Selects the button there; true when there is one (it then counts as A).

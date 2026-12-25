@@ -574,11 +574,21 @@ void Library::ActivatePage(Action& action)
 
 void Library::AskExit()
 {
-    ExitPrompt = Question();
-    ExitPrompt.Open = true;
-    ExitPrompt.Title = T("Exit melonDS NX2?");
-    ExitPrompt.Text = T("You return to the homebrew menu.");
-    ExitPrompt.Confirm = T("Exit");
+    Prompt = Question();
+    Prompt.Open = true;
+    Prompt.Title = T("Exit melonDS NX2?");
+    Prompt.Text = T("You return to the homebrew menu.");
+    Prompt.Confirm = T("Exit");
+    Touch.Interrupt();
+}
+
+void Library::ShowNotice(const std::string& title, const std::string& text)
+{
+    Prompt = Question();
+    Prompt.Open = true;
+    Prompt.Title = title;
+    Prompt.Text = text;
+    Prompt.Cancel = T("OK");
     Touch.Interrupt();
 }
 
@@ -625,7 +635,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
 std::array<int, 9> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
-            Cfg.Get(SettingId::FileNames), CategoryIndex, (int)ExitPrompt.Open, ExitPrompt.Choice};
+            Cfg.Get(SettingId::FileNames), CategoryIndex, (int)Prompt.Open, Prompt.Choice};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -640,8 +650,8 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     if (action != Action::None)
         return action;
 
-    if (ExitPrompt.Open)
-        return ExitPrompt.Update(down, down) == Question::Answer::Yes ? Action::Quit : Action::None;
+    if (Prompt.Open)
+        return Prompt.Update(down, down) == Question::Answer::Yes ? Action::Quit : Action::None;
     if (down & HidNpadButton_Plus)
     {
         AskExit();
@@ -759,7 +769,7 @@ void Library::HandleTouch(bool touching, float x, float y, Action& action)
 {
     const int li = ListIndex();
     TouchScroll::Area list = {};
-    if (IsListPage() && !ExitPrompt.Open)
+    if (IsListPage() && !Prompt.Open)
     {
         const Box rows = Layout().Rows;
         list = {rows.X, rows.Y, rows.W, rows.H};
@@ -779,9 +789,9 @@ void Library::Tap(float x, float y, Action& action)
         }
     }
 
-    if (ExitPrompt.Open)
+    if (Prompt.Open)
     {
-        if (ExitPrompt.Tap(x, y))
+        if (Prompt.Tap(x, y))
             PendingDown |= HidNpadButton_A;
         return;
     }
@@ -1069,8 +1079,8 @@ void Library::Render(UiRender& ui)
     else
         DrawSidebar(ui);
     DrawFooter(ui);
-    if (ExitPrompt.Open)
-        ExitPrompt.Render(ui, Font);
+    if (Prompt.Open)
+        Prompt.Render(ui, Font);
 }
 
 void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u32 back)
@@ -1707,7 +1717,9 @@ void Library::DrawFooter(UiRender& ui)
     // What the buttons do here.
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
-    if (ExitPrompt.Open)
+    if (Prompt.Open && Prompt.IsNotice())
+        add("A", "OK", HidNpadButton_A);
+    else if (Prompt.Open)
     {
         add("A", "Choose", HidNpadButton_A);
         add("B", "Cancel", HidNpadButton_B);
@@ -1749,7 +1761,7 @@ void Library::DrawFooter(UiRender& ui)
 
     // In portrait the pages are below the list: that sideways leads to them
     // from any row, at the left.
-    const bool toPages = g.Tall && !ExitPrompt.Open && FocusOn == Focus::Content && HasContent();
+    const bool toPages = g.Tall && !Prompt.Open && FocusOn == Focus::Content && HasContent();
     if (toPages)
         Hints.insert(Hints.begin(), {kSideways, T("Menu"), HidNpadButton_Left, 0, 0, 0, 0});
 

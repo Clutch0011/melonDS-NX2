@@ -984,9 +984,10 @@ void Emulator::Unload()
     NDS.reset();
     Log(LogLevel::Info, "console: freed (its renderer too) in %.1f ms\n", (TimeUS() - start) / 1000.0);
     // After the console, so that nothing it reports while shutting down is
-    // lost; SaveManager's destructor writes whatever is still pending.
-    Save.reset();
-    GbaSave.reset();
+    // lost; CloseSave writes whatever is still pending.
+    CloseSave(Save);
+    CloseSave(GbaSave);
+    SaveFailureTold = false;
     GbaInserted = GbaSlotOptions();
     GbaGameTitle.clear();
     GbaNote.clear();
@@ -1036,6 +1037,25 @@ void Emulator::CheckSaveFlush()
         GbaSave->CheckFlush();
     if (FirmwareSave)
         FirmwareSave->CheckFlush();
+}
+
+void Emulator::CloseSave(std::unique_ptr<SaveManager>& save)
+{
+    if (save && !save->Finish())
+    {
+        LostSaves.push_back(FileNameOf(save->GetPath()));
+        SaveFailureTold = false; // it does not work again: it is over
+    }
+    save.reset();
+}
+
+Emulator::SaveNotice Emulator::TakeSaveNotice()
+{
+    const bool failing = (Save && Save->IsFailing()) || (GbaSave && GbaSave->IsFailing());
+    if (failing == SaveFailureTold)
+        return SaveNotice::None;
+    SaveFailureTold = failing;
+    return failing ? SaveNotice::Failed : SaveNotice::Written;
 }
 
 void Emulator::OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength)
@@ -1704,7 +1724,7 @@ void Emulator::EjectGba()
         Log(LogLevel::Info, "gba: slot emptied\n");
     }
     // After the cartridge: its save may still have changes to write.
-    GbaSave.reset();
+    CloseSave(GbaSave);
     GbaInserted = GbaSlotOptions();
     GbaGameTitle.clear();
     GuitarKeys = 0;
