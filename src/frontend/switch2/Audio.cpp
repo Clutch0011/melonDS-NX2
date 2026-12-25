@@ -100,8 +100,8 @@ bool Audio::Init()
         kNumBuffers, kBufferFrames, kBufferFrames * 1000.0 / Rate, kRingFrames, kRingFrames * 1000.0 / Rate);
     Log(LogLevel::Info, "audio: smooth pacing keeps %d frames (%.1f ms) ahead of the speaker; the old pacing waits above %d frames (%.1f ms)\n",
         kPaceFrames, kPaceFrames * 1000.0 / Rate, kSyncFrames, kSyncFrames * 1000.0 / Rate);
-    Log(LogLevel::Info, "audio: vsync pacing steers the queue to %d frames (%.1f ms), +-%.1f%% rate, waits above target + %d, refills below %d\n",
-        TargetFrames(), TargetFrames() * 1000.0 / Rate, kAdjustLimit * 100, kCapMargin, kDryFrames);
+    Log(LogLevel::Info, "audio: vsync pacing steers the queue to %d frames (%.1f ms), +-%.1f%% rate, waits above target + %d, refills below %d or when short twice in %d frames\n",
+        TargetFrames(), TargetFrames() * 1000.0 / Rate, kAdjustLimit * 100, kCapMargin, kDryFrames, kShortWindow);
 
     // The same size as SPU::InitOutput picks: the power of two (at least 512)
     // that holds one 60 Hz frame of output, doubled.
@@ -180,10 +180,12 @@ void Audio::Attach(NDS* nds)
     RingCount = 0;
     LevelSum = 0;
     LevelCount = 0;
+    RanShort = false;
     mutexUnlock(&Lock);
     HaveLevel = false;
     Integral = 0;
     RateTicks = 0;
+    ShortAgo = kShortWindow;
     condvarWakeAll(&Drained);
 }
 
@@ -212,6 +214,7 @@ void Audio::Push()
         if (RingCount == kRingFrames && Source->SPU.GetOutputSize() > 0)
             Stats.RingFull++;
     }
+    RanShort = false;
     mutexUnlock(&Lock);
 }
 
@@ -404,11 +407,13 @@ void Audio::Regulate(u64 heldUS)
     LevelSum = 0;
     LevelCount = 0;
 
-    // Ran dry (a stall long enough to use up the queue, before this frame's
-    // sound is pushed): a little silence now rather than one underrun after
-    // another while the slow rate change catches up.
+    // Ran dry (see Audio.h), before this frame's sound is pushed: a little
+    // silence now rather than one underrun after another while the slow rate
+    // change catches up.
     const int waiting = RingCount + Source->SPU.GetOutputSize();
-    const bool dry = waiting < kDryFrames;
+    const bool shortAgain = RanShort && ShortAgo < kShortWindow;
+    ShortAgo = RanShort ? 0 : std::min(ShortAgo + 1, kShortWindow);
+    const bool dry = waiting < kDryFrames || shortAgain;
     if (dry)
     {
         InsertSilence(target / 2);
@@ -563,6 +568,8 @@ void Audio::Fill(AudioOutBuffer* buffer, u64 now)
             Stats.Underruns++;
             Stats.PaddedFrames += kBufferFrames - got;
         }
+        if (got < kBufferFrames)
+            RanShort = true;
 
         if (LastFinishUS && now - LastFinishUS > Stats.LongestGapUS)
             Stats.LongestGapUS = now - LastFinishUS;

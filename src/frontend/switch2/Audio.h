@@ -81,6 +81,14 @@ struct AudioStats
 // past the target (when vsync does not hold frames back, as for a second or
 // two after starting); a dry queue is refilled with a little silence.
 //
+// Dry: hardly any sound is left before Push(), or the audio thread ran short
+// of sound in two frames close together. The second is what a scene the CPU
+// cannot keep up with looks like: the frame's sound is there by the time
+// Regulate() looks, but it came too late (log-iron1: 53 fps, 30 underruns a
+// second for 10 s and no refill). A single stall is left alone: the display
+// queue ran empty too, so the next frames come faster and bring the level
+// back by themselves; silence on top would only push it towards CapWait().
+//
 // The integral only learns the steady difference between the screen and the
 // audio clock (measured: under 0.1%). It holds still while something else
 // moves the level: a CapWait() wait, a refill, a frame vsync did not pace
@@ -103,6 +111,7 @@ public:
     static constexpr int kDefaultTarget = 1;
     static constexpr int kCapMargin = 1600; // CapWait() waits above target + this
     static constexpr int kDryFrames = 200;  // a queue below this before Push() is refilled
+    static constexpr int kShortWindow = 30; // so is one that ran short twice within this many video frames
 
     bool Init();
     void Shutdown();
@@ -177,6 +186,10 @@ private:
     int RingRead = 0;  // first frame
     int RingCount = 0; // frames waiting
 
+    // The audio thread had less than a buffer of sound since the last Push();
+    // guarded by Lock.
+    bool RanShort = false;
+
     // The output side of Pace()'s estimate, guarded by Lock: when the audio
     // thread last handed a buffer to audout, and how many frames the burst
     // it belongs to has handed over.
@@ -192,6 +205,7 @@ private:
     double LevelEma = 0;
     double Integral = 0;
     int RateTicks = 0;
+    int ShortAgo = kShortWindow; // frames since Regulate() saw RanShort, up to kShortWindow
     bool CapWaited = false; // CapWait() waited since the last Regulate()
 
     AudioOutBuffer Buffers[kNumBuffers];
