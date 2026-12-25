@@ -881,6 +881,7 @@ int main(int argc, char* argv[])
         perf.EndSession();
         audio.Attach(nullptr);
         emu.Unload();
+        library->RefreshSave(); // the save is on the card now
         // Started by the game's first frame through melonAP (Platform
         // Net_SendPacket): the sockets would stay up for nothing.
         Network::StopInternet();

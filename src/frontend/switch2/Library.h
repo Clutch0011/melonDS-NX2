@@ -90,6 +90,8 @@ public:
     void SetSystemFonts(const std::string& summary) { SystemFonts = summary; }
     // A game started: it goes to the top of Recent.
     void NoteLaunched(const std::string& path);
+    // A game ended: the selected ROM's save details are read again.
+    void RefreshSave() { SelectedFile.clear(); }
     // A ROM's title as the list shows it, and its details when known (for
     // the in-game menu).
     std::string GameTitle(const std::string& path, RomInfo* info);
