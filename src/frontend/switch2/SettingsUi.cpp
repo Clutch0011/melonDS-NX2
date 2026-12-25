@@ -510,6 +510,14 @@ bool SettingsScreen::Change(int direction, bool wrap)
     if (nv == v)
         return false;
     SetValue(id, nv);
+    // Auto-rotate off: the picture stays the way it is turned now, as in the
+    // in-game menu, not that of a position chosen some other time. A game's
+    // own setting only when it, or auto-rotate for all games, turned what is
+    // on the screen now.
+    if (id == SettingId::AutoRotate && !nv &&
+        (GameKeyName.empty() || Context.InGame || Cfg.Get(SettingId::AutoRotate)) &&
+        Value(SettingId::SwitchPosition) != ChoiceOfTurns(Turn))
+        SetValue(SettingId::SwitchPosition, ChoiceOfTurns(Turn));
     BuildRows();
     return true;
 }
@@ -725,7 +733,7 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
             return action;
         if (down & HidNpadButton_A)
             StartCapture(b);
-        else if ((down & HidNpadButton_X) && Cfg.GetBind(b, GameKeyName))
+        else if ((down & HidNpadButton_X) && Config::BindClearable(b) && Cfg.GetBind(b, GameKeyName))
         {
             SetBind(b, 0);
             action = Action::Changed;
@@ -1700,7 +1708,7 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         if (BindChangeable(b))
         {
             add("A", "Change", HidNpadButton_A);
-            if (Cfg.GetBind(b, GameKeyName))
+            if (Config::BindClearable(b) && Cfg.GetBind(b, GameKeyName))
                 add("X", "Clear", HidNpadButton_X);
             if (!GameKeyName.empty() ? Cfg.OverridesBind(b, GameKeyName) : Cfg.GetBind(b) != Binding(b).Default)
                 add("Y", GameKeyName.empty() ? "Default" : "Use all games", HidNpadButton_Y);

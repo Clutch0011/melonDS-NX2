@@ -191,6 +191,9 @@ public:
 
     // Looks at the files in the data folder.
     static BiosStatus CheckBios();
+    // Once at startup, before CheckBios(): puts back a firmware file whose last
+    // write was cut off (RecoverFile).
+    static void RecoverFirmwareFiles();
 
     // Writes the save and destroys the console.
     void Unload();

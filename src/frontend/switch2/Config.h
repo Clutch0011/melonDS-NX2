@@ -296,6 +296,8 @@ public:
     // The buttons, for all games and one game's own, as with the settings;
     // but Menu is for all games only: the way out is the same everywhere.
     static bool BindPerGame(Bind id) { return id != Bind::Menu; }
+    // Nor can it be without buttons: nothing else opens the in-game menu.
+    static bool BindClearable(Bind id) { return id != Bind::Menu; }
     u64 GetBind(Bind id) const { return Binds[(size_t)id]; }
     const BindValues& GetBinds() const { return Binds; }
     void SetBind(Bind id, u64 buttons);

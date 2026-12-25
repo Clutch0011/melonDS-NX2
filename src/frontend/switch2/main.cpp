@@ -26,6 +26,7 @@
 #include <string>
 
 #include <arpa/inet.h>
+#include <sys/iosupport.h>
 #include <switch.h>
 
 #include "MPInterface.h"
@@ -319,8 +320,12 @@ void SaveLastDirectory(const std::string& dir)
 void ShowFatalError(const char* message)
 {
     consoleInit(nullptr);
-    printf("melonDS NX2 " MELONDS_NX2_VERSION " (melonDS " MELONDS_VERSION ")\n\n%s\n\nLog: %s\n\nPress + to exit.\n",
-           message, DataPath("melonDS.log").c_str());
+    const std::string text = std::string("melonDS NX2 " MELONDS_NX2_VERSION " (melonDS " MELONDS_VERSION ")\n\n") +
+                             message + "\n\nLog: " + DataPath("melonDS.log") + "\n\nPress + to exit.\n";
+    // Not printf: OpenStdio() sent stdout to stdout.log. This is the device
+    // consoleInit() has just put on the screen.
+    if (const devoptab_t* screen = devoptab_list[STD_OUT]; screen && screen->write_r)
+        screen->write_r(__getreent(), nullptr, text.c_str(), text.size());
 
     PadState pad;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
@@ -423,6 +428,7 @@ int main(int argc, char* argv[])
     auto library = std::make_unique<Library>(roms, font, config, StartDirectory());
     library->SetJITAvailable(Emulator::JITAvailable());
     library->SetSystemFonts(systemFonts);
+    Emulator::RecoverFirmwareFiles();
     library->SetBios(Emulator::CheckBios());
     SettingsScreen settings(font, config);
     bool inSettings = false;
@@ -875,6 +881,7 @@ int main(int argc, char* argv[])
         perf.EndSession();
         audio.Attach(nullptr);
         emu.Unload();
+        library->RefreshSave(); // the save is on the card now
         // Started by the game's first frame through melonAP (Platform
         // Net_SendPacket): the sockets would stay up for nothing.
         Network::StopInternet();

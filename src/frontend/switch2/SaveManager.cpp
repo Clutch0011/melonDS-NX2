@@ -19,11 +19,13 @@
 #include "SaveManager.h"
 
 #include <algorithm>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <vector>
 
 #include "Platform.h"
+#include "SafeFile.h"
 #include "Util.h"
 
 using namespace melonDS;
@@ -178,12 +180,17 @@ void SaveManager::Run()
     }
 }
 
-void SaveManager::CopyBackup()
+bool SaveManager::CopyBackup()
 {
     // Whole: a GBA save is at most 128 KB (and 16 bytes).
     FILE* in = fopen(Path.c_str(), "rb");
     if (!in)
-        return; // nothing to keep yet
+    {
+        if (NoSuchFile(Path, errno))
+            return true; // nothing to keep yet
+        Log(LogLevel::Error, "save: cannot open %s for its backup\n", Path.c_str());
+        return false;
+    }
     std::vector<u8> data;
     u8 chunk[16384];
     size_t n;
@@ -194,18 +201,19 @@ void SaveManager::CopyBackup()
     if (!readOK)
     {
         Log(LogLevel::Error, "save: cannot read %s for its backup\n", Path.c_str());
-        return;
+        return false;
     }
-    FILE* out = fopen(BackupPath.c_str(), "wb");
-    bool ok = out && fwrite(data.data(), 1, data.size(), out) == data.size();
-    if (out)
-        ok = fclose(out) == 0 && ok;
+    const bool ok = ReplaceFile(BackupPath, data.data(), data.size());
     Log(ok ? LogLevel::Info : LogLevel::Error, "save: %s %s (%zu bytes) before the first write\n",
         ok ? "kept a copy of" : "could not copy", Path.c_str(), data.size());
+    return ok;
 }
 
 void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
 {
+    // A copy of its own to write, so that the emulation thread (CheckFlush)
+    // does not wait for the card. Only one thread at a time comes here: the
+    // writer, or the destructor after it.
     mutexLock(&SecondaryBufferLock);
 
     // Nothing to write, or the file already holds this copy.
@@ -215,27 +223,26 @@ void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
         return;
     }
 
+    const std::vector<u8> data(SecondaryBuffer.get(), SecondaryBuffer.get() + SecondaryBufferLength);
+    const u32 version = FlushVersion;
+    mutexUnlock(&SecondaryBufferLock);
+
+    // Without its backup the file stays as it is.
     if (!BackupPath.empty() && !BackupDone)
-    {
-        BackupDone = true;
-        CopyBackup();
-    }
+        BackupDone = CopyBackup();
 
     const u64 start = TimeUS();
-    bool ok = false;
-    if (Platform::FileHandle* f = Platform::OpenFile(Path, Platform::FileMode::Write))
-    {
-        ok = Platform::FileWrite(SecondaryBuffer.get(), SecondaryBufferLength, 1, f) == 1;
-        ok = Platform::CloseFile(f) && ok;
-    }
+    const bool ok = (BackupPath.empty() || BackupDone) && ReplaceFile(Path, data.data(), data.size());
 
+    mutexLock(&SecondaryBufferLock);
     if (ok)
     {
-        Log(LogLevel::Info, "Wrote save %s (%u bytes, changed in %u frames) in %.2f ms\n",
-            Path.c_str(), SecondaryBufferLength, FlushVersion - PreviousFlushVersion,
-            (TimeUS() - start) / 1000.0);
-        PreviousFlushVersion = FlushVersion;
-        TimeAtLastFlushRequest = 0;
+        Log(LogLevel::Info, "Wrote save %s (%zu bytes, changed in %u frames) in %.2f ms\n",
+            Path.c_str(), data.size(), version - PreviousFlushVersion, (TimeUS() - start) / 1000.0);
+        PreviousFlushVersion = version;
+        // Changed again meanwhile: CheckFlush has set the time for that.
+        if (FlushVersion == version)
+            TimeAtLastFlushRequest = 0;
     }
     else if (retryOnFailure)
     {
@@ -248,7 +255,6 @@ void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
     {
         Log(LogLevel::Error, "Could not write save %s\n", Path.c_str());
     }
-
     mutexUnlock(&SecondaryBufferLock);
 }
 

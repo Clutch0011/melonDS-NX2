@@ -159,7 +159,10 @@ bool BoostClock::SetMax(bool on)
     }
     else
     {
-        rc = PrevHz ? clkrstSetClockRate(&Session, PrevHz) : 0;
+        // Not the rate seen last: the system has set its own since the last
+        // Check() (docked or undocked, for one), and that one stays.
+        const bool bySystem = before && before != LastHz;
+        rc = PrevHz && !bySystem ? clkrstSetClockRate(&Session, PrevHz) : 0;
     }
     const u32 after = ReadHz();
     LogPrint("clock: %s %u -> %u MHz (%s, rc 0x%x)\n",
@@ -180,6 +183,8 @@ u32 BoostClock::Check()
     u32 hz = ReadHz();
     if (WantMax && hz && hz + kToleranceHz < MaxHz)
     {
+        if (hz != LastHz)
+            PrevHz = hz; // that of the dock or of handheld mode, as it is now
         const Result rc = clkrstSetClockRate(&Session, MaxHz);
         const u32 after = ReadHz();
         LogPrint("clock: the system set the %s to %u MHz; set to max again: %u MHz (rc 0x%x)\n",

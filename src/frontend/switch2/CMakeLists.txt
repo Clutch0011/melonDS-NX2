@@ -49,6 +49,7 @@ set(SOURCES_SWITCH2
     Network.cpp
     Perf.cpp
     Rumble.cpp
+    SafeFile.cpp
     SaveManager.cpp
     Util.cpp
 
