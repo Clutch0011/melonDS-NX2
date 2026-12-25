@@ -307,6 +307,12 @@ public:
     void ClearGame(const std::string& game);
     bool HasGame(const std::string& game) const;
 
+    // A whole category, Input with the buttons: for all games back to the
+    // defaults, for one game without values of its own there. Whether that
+    // would change anything, and doing it.
+    bool CanReset(SettingCategory category, const std::string& game) const;
+    void Reset(SettingCategory category, const std::string& game);
+
     // The buttons, for all games and one game's own, as with the settings;
     // but Menu is for all games only: the way out is the same everywhere.
     static bool BindPerGame(Bind id) { return id != Bind::Menu; }

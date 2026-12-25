@@ -1081,6 +1081,40 @@ bool Config::HasGame(const std::string& game) const
     return it != Games.end() && (!it->second.Values.empty() || !it->second.Binds.empty());
 }
 
+bool Config::CanReset(SettingCategory category, const std::string& game) const
+{
+    for (const SettingDef& d : Settings())
+        if (d.Category == category && (game.empty() ? Get(d.Id) != d.Default : Overrides(d.Id, game)))
+            return true;
+    if (category == SettingCategory::Input)
+        for (const BindDef& b : kBinds)
+            if (game.empty() ? GetBind(b.Id) != b.Default : OverridesBind(b.Id, game))
+                return true;
+    return false;
+}
+
+void Config::Reset(SettingCategory category, const std::string& game)
+{
+    for (const SettingDef& d : Settings())
+    {
+        if (d.Category != category)
+            continue;
+        if (game.empty())
+            Reset(d.Id);
+        else
+            ClearGame(d.Id, game);
+    }
+    if (category != SettingCategory::Input)
+        return;
+    for (const BindDef& b : kBinds)
+    {
+        if (game.empty())
+            ResetBind(b.Id);
+        else
+            ClearGameBind(b.Id, game);
+    }
+}
+
 std::string Config::GameKey(const char* gameCode, const std::string& romPath)
 {
     bool proper = gameCode != nullptr;

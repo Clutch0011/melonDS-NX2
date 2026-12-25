@@ -58,6 +58,8 @@ constexpr float kRowsX = 20;
 constexpr float kRowsTop = 92;
 constexpr float kRowH = 56;
 constexpr float kRowStep = 62;
+constexpr float kHeadingH = 44; // the name of the rows below it
+constexpr float kResetGap = 16; // above the last row, which resets the others
 // The picture of the screens at the bottom of the help panel (DrawPreview):
 // below the longest help of its settings in every language (333).
 constexpr float kPreviewH = 310;
@@ -154,6 +156,7 @@ void SettingsScreen::Open(const std::string& game, const std::string& title, con
     Shown = Level::Home;
     Category = std::clamp(Category, 0, CategoryCount() - 1);
     PopupKind = Popup::None;
+    Prompt = Question();
     RepeatFrames = 0;
     PendingDown = 0;
     Touch.Reset();
@@ -314,9 +317,18 @@ BindValues SettingsScreen::ButtonsShown() const
     return WithPointer(Cfg.EffectiveBinds(GameKeyName), Value(SettingId::StickPointer) != 0);
 }
 
+static bool SomeApplyAtNextStart(SettingCategory category)
+{
+    for (int i = 0; i < (int)SettingId::Count; i++)
+        if (Setting((SettingId)i).Category == category && AppliesAtNextStart((SettingId)i))
+            return true;
+    return false;
+}
+
 void SettingsScreen::BuildRows()
 {
     Rows.clear();
+    RowsLanguage = UiLanguage();
     if (Category >= kCategories)
         return;
 
@@ -363,6 +375,11 @@ void SettingsScreen::BuildRows()
 
     if (cat == SettingCategory::Input)
     {
+        Row heading;
+        heading.IsSetting = false;
+        heading.IsHeading = true;
+        heading.Name = T("Button mapping");
+        Rows.push_back(heading);
         // The Guitar Grip's only for a game that has it.
         const bool grip = GripShown() != ButtonMap::Grip::Out;
         for (Bind b : BindingRows())
@@ -398,6 +415,37 @@ void SettingsScreen::BuildRows()
                       "start games directly.");
         Rows.push_back(bios);
     }
+
+    Row reset;
+    reset.IsSetting = false;
+    reset.IsReset = true;
+    reset.Name = TF("Reset all %s settings", CategoryName(cat));
+    const bool all = GameKeyName.empty();
+    reset.Help = T(all ? "Puts every setting of this category back to its default."
+                       : "Removes every value set for this game alone in this category. It then uses the settings of all "
+                         "games.");
+    if (!Cfg.CanReset(cat, GameKeyName))
+        reset.Disabled = T(all ? "Everything here is at its default." : "This game has no values of its own here.");
+    Rows.push_back(reset);
+    PlaceRows();
+}
+
+void SettingsScreen::PlaceRows()
+{
+    float y = 0;
+    for (Row& r : Rows)
+    {
+        if (r.IsReset)
+            y += kResetGap;
+        r.Y = y;
+        r.H = r.IsHeading ? kHeadingH : kRowH;
+        y += r.H + (kRowStep - kRowH);
+    }
+}
+
+float SettingsScreen::RowsHeight() const
+{
+    return Rows.empty() ? 0 : Rows.back().Y + Rows.back().H;
 }
 
 void SettingsScreen::SetGbaRom(const std::string& path)
@@ -429,20 +477,27 @@ void SettingsScreen::SelectRow(int index)
         Selected = 0;
         return;
     }
-    Selected = std::clamp(index, 0, (int)Rows.size() - 1);
+    index = std::clamp(index, 0, (int)Rows.size() - 1);
+    if (Rows[index].IsHeading) // never the first or the last
+        index += index < Selected ? -1 : 1;
+    Selected = index;
     KeepRowVisible();
 }
 
 float SettingsScreen::MaxScroll() const
 {
-    return std::max(0.f, Rows.size() * kRowStep - (kRowStep - kRowH) - Layout().Rows.H);
+    return std::max(0.f, RowsHeight() - Layout().Rows.H);
 }
 
 void SettingsScreen::KeepRowVisible()
 {
     const float view = Layout().Rows.H;
-    const float top = Selected * kRowStep;
-    const float bottom = top + kRowH;
+    if (Rows.empty())
+        return;
+    // With the heading above it, and the space above the last row.
+    const int first = Selected > 0 && Rows[Selected - 1].IsHeading ? Selected - 1 : Selected;
+    const float top = Rows[first].Y;
+    const float bottom = Rows[Selected].Y + Rows[Selected].H;
     Touch.Stop();
     if (top < ScrollTarget)
         ScrollTarget = top;
@@ -453,7 +508,7 @@ void SettingsScreen::KeepRowVisible()
 
 float SettingsScreen::RowTop(int index) const
 {
-    return kRowsTop + index * kRowStep - Scroll;
+    return kRowsTop + (index < (int)Rows.size() ? Rows[index].Y : 0) - Scroll;
 }
 
 bool SettingsScreen::Changeable() const
@@ -472,6 +527,18 @@ void SettingsScreen::SetBind(Bind bind, u64 buttons)
         Cfg.SetBind(bind, buttons);
     else
         Cfg.SetGameBind(bind, GameKeyName, buttons);
+    BuildRows();
+}
+
+void SettingsScreen::AskReset()
+{
+    if (!Rows[Selected].Disabled.empty())
+        return;
+    Prompt = Question();
+    Prompt.Open = true;
+    Prompt.Title = Rows[Selected].Name;
+    Prompt.Text = Rows[Selected].Help;
+    Prompt.Confirm = T("Reset all");
 }
 
 int SettingsScreen::ChoiceCount(const SettingDef& d) const
@@ -543,11 +610,12 @@ bool SettingsScreen::ResetSelected()
             if (!Cfg.OverridesBind(b, GameKeyName))
                 return false;
             Cfg.ClearGameBind(b, GameKeyName);
-            return true;
         }
-        if (Cfg.GetBind(b) == Binding(b).Default)
+        else if (Cfg.GetBind(b) == Binding(b).Default)
             return false;
-        Cfg.ResetBind(b);
+        else
+            Cfg.ResetBind(b);
+        BuildRows();
         return true;
     }
     if (Rows.empty() || !Rows[Selected].IsSetting)
@@ -621,7 +689,7 @@ SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching,
     if (Capture != CapturePhase::None)
         return UpdateInput(down, held, touching, touchX, touchY);
     const u64 pressed = down | PendingDown;
-    const std::array<int, 6> before = MenuState();
+    const std::array<int, 8> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight | HidNpadButton_L | HidNpadButton_R;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
@@ -632,9 +700,9 @@ SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching,
     return action;
 }
 
-std::array<int, 6> SettingsScreen::MenuState() const
+std::array<int, 8> SettingsScreen::MenuState() const
 {
-    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue, (int)Capture};
+    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue, (int)Capture, (int)Prompt.Open, Prompt.Choice};
 }
 
 SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -673,6 +741,15 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
         RepeatFrames = 0;
     }
 
+    if (Prompt.Open)
+    {
+        if (Prompt.Update(down, nav) != Question::Answer::Yes)
+            return Action::None;
+        Cfg.Reset((SettingCategory)Category, GameKeyName);
+        BuildRows();
+        SelectRow((int)Rows.size() - 1); // where it was asked
+        return Action::Changed;
+    }
     if (PopupKind != Popup::None)
         return UpdatePopup(down, nav);
     if (Shown == Level::Home)
@@ -761,6 +838,13 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
         return action;
     }
 
+    if (!Rows.empty() && Rows[Selected].IsReset)
+    {
+        if (down & HidNpadButton_A)
+            AskReset();
+        return action;
+    }
+
     if (!Rows.empty() && Rows[Selected].IsGbaRom)
     {
         if ((down & HidNpadButton_A) && Rows[Selected].Disabled.empty())
@@ -815,7 +899,7 @@ SettingsScreen::Action SettingsScreen::UpdatePopup(u64 down, u64 nav)
 void SettingsScreen::HandleTouch(bool touching, float x, float y, Action& action)
 {
     TouchScroll::Area list = {};
-    if (Shown == Level::Category && PopupKind == Popup::None)
+    if (Shown == Level::Category && PopupKind == Popup::None && !Prompt.Open)
     {
         const Box rows = Layout().Rows;
         list = {rows.X, rows.Y, rows.W, rows.H};
@@ -834,6 +918,13 @@ void SettingsScreen::Tap(float x, float y, Action& action)
             PendingDown |= h.Button;
             return;
         }
+    }
+
+    if (Prompt.Open)
+    {
+        if (Prompt.Tap(x, y))
+            PendingDown |= HidNpadButton_A;
+        return;
     }
 
     if (PopupKind != Popup::None)
@@ -877,8 +968,10 @@ void SettingsScreen::Tap(float x, float y, Action& action)
     if (g.Rows.Contains(x, y))
     {
         const float offset = y - kRowsTop + Scroll;
-        const int index = (int)floorf(offset / kRowStep);
-        if (index < 0 || index >= (int)Rows.size() || offset - index * kRowStep >= kRowH)
+        int index = 0;
+        while (index < (int)Rows.size() && offset >= Rows[index].Y + Rows[index].H)
+            index++;
+        if (index >= (int)Rows.size() || offset < Rows[index].Y || Rows[index].IsHeading)
             return;
         if (index != Selected)
         {
@@ -893,6 +986,8 @@ void SettingsScreen::Tap(float x, float y, Action& action)
         }
         else if (Rows[index].IsMap)
             Shown = Level::Map;
+        else if (Rows[index].IsReset)
+            AskReset();
         else if (Rows[index].IsGbaRom)
         {
             if (Rows[index].Disabled.empty())
@@ -1071,6 +1166,8 @@ void SettingsScreen::DrawCapture(UiRender& ui)
 
 void SettingsScreen::Render(UiRender& ui)
 {
+    if (Shown != Level::Home && UiLanguage() != RowsLanguage)
+        BuildRows(); // Language was changed here
     Font.SetScale(ui.Scale());
     Touch.Step(Scroll, ScrollTarget, MaxScroll());
 
@@ -1098,6 +1195,8 @@ void SettingsScreen::Render(UiRender& ui)
     DrawGripNote(ui);
     if (Capture != CapturePhase::None)
         DrawCapture(ui);
+    if (Prompt.Open)
+        Prompt.Render(ui, Font);
 }
 
 void SettingsScreen::DrawHeader(UiRender& ui)
@@ -1180,6 +1279,17 @@ void SettingsScreen::DrawRows(UiRender& ui)
         if (y > g.ListBottom)
             break;
         const Row& r = Rows[i];
+        if (r.IsHeading)
+        {
+            // Its name low, close to its rows, and a line beside it.
+            const float textY = y + kHeadingH - 26;
+            Font.Draw(ui, g.RowX + 8, textY, r.Name.c_str(), 16, c.Dim, FontWeight::Medium);
+            const float lineX = g.RowX + 8 + Font.Measure(r.Name.c_str(), 16, FontWeight::Medium) + 16;
+            ui.Rect(lineX, textY + 11, g.RowX + g.RowW - lineX, 1, c.Line);
+            continue;
+        }
+        if (r.IsReset)
+            ui.Rect(g.RowX + 8, y - (kResetGap + kRowStep - kRowH) / 2, g.RowW - 8, 1, c.Line);
         const bool selected = i == Selected;
         if (selected)
         {
@@ -1226,7 +1336,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
             ui.Rect(g.RowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
         const bool choosable = r.IsSetting || r.IsGbaRom; // a value the row changes
         const bool inherited = !GameKeyName.empty() && (choosable || r.IsBind) && !own;
-        const u32 ink = disabled ? c.Faint : c.Ink;
+        const u32 ink = disabled ? c.Faint : r.IsReset ? c.Warn : c.Ink;
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
         if (r.IsGbaRom && !disabled && Cfg.GbaRom(GameKeyName).empty())
             valueInk = c.Warn;
@@ -1266,7 +1376,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
 
     // Scroll position.
     const float view = g.Rows.H;
-    const float content = Rows.size() * kRowStep;
+    const float content = RowsHeight();
     if (content > view)
     {
         const float barH = std::max(40.f, view * view / content);
@@ -1292,7 +1402,7 @@ void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, 
         if (Setting((SettingId)i).Category == category)
             names.push_back(T(Setting((SettingId)i).Name));
     if (category == SettingCategory::Input)
-        names.push_back(T("Buttons and hotkeys"));
+        names.push_back(T("Button mapping"));
     // One column after the other, closer together where they would not fit.
     const int lines = ((int)names.size() + columns - 1) / columns;
     const float columnW = w / columns;
@@ -1373,6 +1483,9 @@ void SettingsScreen::DrawHelp(UiRender& ui)
     else if (Context.InGame && (r.IsSetting ? AppliesAtNextStart(r.Id) : r.IsGbaRom))
         y = Font.DrawWrapped(ui, x, y + 12, w,
                              T("The game is running: this takes effect the next time it starts."), 16, c.Warn);
+    else if (Context.InGame && r.IsReset && SomeApplyAtNextStart((SettingCategory)Category))
+        y = Font.DrawWrapped(ui, x, y + 12, w,
+                             T("The game is running: some of these take effect the next time it starts."), 16, c.Warn);
 
     if (!GameKeyName.empty() && (r.IsSetting ? Setting(r.Id).PerGame : r.IsBind && BindChangeable(r.BindId)))
     {
@@ -1686,7 +1799,12 @@ void SettingsScreen::DrawFooter(UiRender& ui)
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
     const char* left = nullptr;
-    if (PopupKind == Popup::Choice)
+    if (Prompt.Open)
+    {
+        add("A", "Choose", HidNpadButton_A);
+        add("B", "Cancel", HidNpadButton_B);
+    }
+    else if (PopupKind == Popup::Choice)
     {
         add("A", "Select", HidNpadButton_A);
         add("B", "Cancel", HidNpadButton_B);
@@ -1743,6 +1861,8 @@ void SettingsScreen::DrawFooter(UiRender& ui)
             add("A", "Choose", HidNpadButton_A);
         else if (!Rows.empty() && Rows[Selected].IsMap)
             add("A", "Open", HidNpadButton_A);
+        else if (!Rows.empty() && Rows[Selected].IsReset && Rows[Selected].Disabled.empty())
+            add("A", "Reset all", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
     }
     if (!left && Shown == Level::Category)
