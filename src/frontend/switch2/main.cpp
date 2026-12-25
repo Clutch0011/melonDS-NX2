@@ -590,8 +590,6 @@ int main(int argc, char* argv[])
     u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
     bool gpuMaxHeldBack = false; // GPU clock Maximum chosen, but on battery (see applySettings)
 
-    SwappedSizing swappedSizing; // the Swap screens hotkey's
-
     // Puts the settings that take effect at once into place: those of the
     // running game (its own over those of all games), or of all games
     // outside a game. The CPU clock only changes during a game.
@@ -691,11 +689,7 @@ int main(int argc, char* argv[])
             LogPrint("lang: %s\n", LanguageName(language));
         }
         tilt.SetActive(get(SettingId::AutoRotate) != 0);
-        DisplaySettings display = DisplayFrom(v, tilt.Turn());
-        if (!inGame)
-            swappedSizing.Clear();
-        swappedSizing.Apply(display);
-        video.SetDisplay(display);
+        video.SetDisplay(DisplayFrom(v, tilt.Turn()));
         rotateButtons = get(SettingId::RotateButtons) != 0;
         stickPointer = get(SettingId::StickPointer) != 0;
         touchPointer.SetLook(get(SettingId::PointerSpeed), get(SettingId::PointerStyle), get(SettingId::PointerSize));
@@ -1127,7 +1121,7 @@ int main(int argc, char* argv[])
         tilt.Update();
         if (tilt.Active() && tilt.Turn() != video.GetDisplay().Turn)
         {
-            DisplaySettings display = video.GetDisplay(); // with the Swap screens hotkey's change
+            DisplaySettings display = video.GetDisplay();
             display.Turn = tilt.Turn();
             video.SetDisplay(display);
         }
@@ -1525,16 +1519,6 @@ int main(int argc, char* argv[])
             }
             else
                 showToast(T("Quick load failed"));
-        }
-        if (ctl.SwapScreens)
-        {
-            // The other screen large, for this game only (as in the Switch 1
-            // port): Settings > Display keeps its value (see SwappedSizing).
-            DisplaySettings display = video.GetDisplay();
-            swappedSizing.Press(display, video.AutoSizingGuess());
-            video.SetDisplay(display);
-            const bool top = display.Sizing == screenSizing_EmphTop || display.Sizing == screenSizing_TopOnly;
-            showToast(T(top ? "Top screen large" : "Bottom screen large"));
         }
         emu.SetMicBlow(ctl.Mic);
         emu.SetGuitarKeys(ctl.GuitarKeys);

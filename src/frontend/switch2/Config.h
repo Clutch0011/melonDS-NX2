@@ -230,7 +230,7 @@ constexpr u64 All = (1ull << 28) - 1; // the ones that can be bound
 enum class Bind
 {
     DSA, DSB, DSSelect, DSStart, DSRight, DSLeft, DSUp, DSDown, DSR, DSL, DSX, DSY,
-    Menu, QuickSave, QuickLoad, FastForward, SwapScreens, Mic,
+    Menu, QuickSave, QuickLoad, FastForward, Mic,
     // The right stick's pointer touches the screen (while held, and only with
     // StickPointer on).
     PointerTouch,

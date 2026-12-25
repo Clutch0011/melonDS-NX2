@@ -135,7 +135,6 @@ ControlsFrame Controls::Update(u64 held)
     out.Menu = fired[Hotkey(Bind::Menu)];
     out.QuickSave = fired[Hotkey(Bind::QuickSave)];
     out.QuickLoad = fired[Hotkey(Bind::QuickLoad)];
-    out.SwapScreens = fired[Hotkey(Bind::SwapScreens)];
     out.SunUp = fired[Hotkey(Bind::SunUp)];
     out.SunDown = fired[Hotkey(Bind::SunDown)];
     out.Mic = effective[Hotkey(Bind::Mic)];

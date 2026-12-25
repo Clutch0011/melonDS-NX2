@@ -117,9 +117,6 @@ public:
     // Lays the screens out anew from the next frame on.
     void SetDisplay(const DisplaySettings& display);
     const DisplaySettings& GetDisplay() const { return Screens; }
-    // Which screen Auto sizing would make large now (screenSizing_Even when
-    // the game shows 3D on both).
-    ScreenSizing AutoSizingGuess() const { return AutoSizing; }
 
     // The eglSwapInterval set by Init (1: present at the next vsync).
     int SwapInterval() const { return Interval; }

@@ -310,10 +310,6 @@ const BindDef kBinds[] = {
     {Bind::FastForward, "hotkey.fast_forward", "Fast-forward",
      "Runs the game faster, while held or until pressed again (Fast-forward above).",
      Button::ZR, true},
-    {Bind::SwapScreens, "hotkey.swap_screens", "Swap large screen",
-     "Makes the other screen the large one (or the one shown, with Top only or Bottom only), for this "
-     "game. Settings > Display keeps its own value.",
-     0, true},
     {Bind::Mic, "hotkey.mic", "Blow into the mic",
      "Sends the sound of blowing to the DS's microphone while held, for games that ask you to blow or "
      "shout.",
@@ -518,8 +514,7 @@ const BindDef& Binding(Bind id)
 const std::vector<Bind>& BindingRows()
 {
     static const std::vector<Bind> rows = {
-        Bind::Menu, Bind::QuickSave, Bind::QuickLoad, Bind::FastForward, Bind::SwapScreens, Bind::Mic,
-        Bind::PointerTouch,
+        Bind::Menu, Bind::QuickSave, Bind::QuickLoad, Bind::FastForward, Bind::Mic, Bind::PointerTouch,
         Bind::DSA, Bind::DSB, Bind::DSX, Bind::DSY, Bind::DSL, Bind::DSR, Bind::DSStart, Bind::DSSelect,
         Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight,
         Bind::SunUp, Bind::SunDown, Bind::GuitarGreen, Bind::GuitarRed, Bind::GuitarYellow, Bind::GuitarBlue,

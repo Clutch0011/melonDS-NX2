@@ -34,7 +34,6 @@ struct ControlsFrame
     bool Menu = false;
     bool QuickSave = false;
     bool QuickLoad = false;
-    bool SwapScreens = false;
     bool SunUp = false;   // the solar sensor's light, a step up or down
     bool SunDown = false;
     // States.
