@@ -42,6 +42,32 @@ DisplaySettings DisplayFrom(const SettingValues& v, int autoTurn)
     return d;
 }
 
+void SwappedSizing::Press(DisplaySettings& display, ScreenSizing autoSizing)
+{
+    if (!On)
+        Set = display.Sizing;
+    On = true;
+    switch (display.Sizing)
+    {
+    case screenSizing_Even: Now = autoSizing == screenSizing_Even ? screenSizing_EmphTop : autoSizing; break;
+    case screenSizing_EmphTop: Now = screenSizing_EmphBot; break;
+    case screenSizing_EmphBot: Now = screenSizing_EmphTop; break;
+    case screenSizing_Auto: Now = autoSizing == screenSizing_EmphBot ? screenSizing_EmphTop : screenSizing_EmphBot; break;
+    case screenSizing_TopOnly: Now = screenSizing_BotOnly; break;
+    case screenSizing_BotOnly: Now = screenSizing_TopOnly; break;
+    default: Now = display.Sizing; break;
+    }
+    display.Sizing = Now;
+}
+
+void SwappedSizing::Apply(DisplaySettings& display)
+{
+    if (On && display.Sizing != Set)
+        On = false;
+    if (On)
+        display.Sizing = Now;
+}
+
 void SetupLayout(ScreenLayout& layout, const DisplaySettings& display, const View& view, ScreenSizing autoSizing)
 {
     // The gap is set for the 720p screen: scaled with the surface.

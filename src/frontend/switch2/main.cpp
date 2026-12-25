@@ -580,6 +580,8 @@ int main(int argc, char* argv[])
     u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
     bool gpuMaxHeldBack = false; // GPU clock Maximum chosen, but on battery (see applySettings)
 
+    SwappedSizing swappedSizing; // the Swap screens hotkey's
+
     // Puts the settings that take effect at once into place: those of the
     // running game (its own over those of all games), or of all games
     // outside a game. The CPU clock only changes during a game.
@@ -679,7 +681,11 @@ int main(int argc, char* argv[])
             LogPrint("lang: %s\n", LanguageName(language));
         }
         tilt.SetActive(get(SettingId::AutoRotate) != 0);
-        video.SetDisplay(DisplayFrom(v, tilt.Turn()));
+        DisplaySettings display = DisplayFrom(v, tilt.Turn());
+        if (!inGame)
+            swappedSizing.Clear();
+        swappedSizing.Apply(display);
+        video.SetDisplay(display);
         rotateButtons = get(SettingId::RotateButtons) != 0;
         controls.SetBindings(config.EffectiveBinds(inGame ? currentGame : ""), get(SettingId::FastForwardMode) == kFastForwardToggle);
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
@@ -1487,19 +1493,9 @@ int main(int argc, char* argv[])
         if (ctl.SwapScreens)
         {
             // The other screen large, for this game only (as in the Switch 1
-            // port): Settings > Display keeps its value.
+            // port): Settings > Display keeps its value (see SwappedSizing).
             DisplaySettings display = video.GetDisplay();
-            const ScreenSizing guess = video.AutoSizingGuess();
-            switch (display.Sizing)
-            {
-            case screenSizing_Even: display.Sizing = guess == screenSizing_Even ? screenSizing_EmphTop : guess; break;
-            case screenSizing_EmphTop: display.Sizing = screenSizing_EmphBot; break;
-            case screenSizing_EmphBot: display.Sizing = screenSizing_EmphTop; break;
-            case screenSizing_Auto: display.Sizing = guess == screenSizing_EmphBot ? screenSizing_EmphTop : screenSizing_EmphBot; break;
-            case screenSizing_TopOnly: display.Sizing = screenSizing_BotOnly; break;
-            case screenSizing_BotOnly: display.Sizing = screenSizing_TopOnly; break;
-            default: break;
-            }
+            swappedSizing.Press(display, video.AutoSizingGuess());
             video.SetDisplay(display);
             const bool top = display.Sizing == screenSizing_EmphTop || display.Sizing == screenSizing_TopOnly;
             showToast(T(top ? "Top screen large" : "Bottom screen large"));

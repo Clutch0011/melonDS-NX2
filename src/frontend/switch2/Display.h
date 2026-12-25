@@ -52,6 +52,26 @@ struct DisplaySettings
 // (Tilt::Turn).
 DisplaySettings DisplayFrom(const SettingValues& v, int autoTurn);
 
+// The Swap screens hotkey: the other screen large, or the one shown, for the
+// running game only. Settings > Display keeps its value; the hotkey's holds,
+// whatever else changes, until Sizing is set to something else.
+class SwappedSizing
+{
+public:
+    // The hotkey, for the screens as they are now. autoSizing: what
+    // screenSizing_Auto is now.
+    void Press(DisplaySettings& display, ScreenSizing autoSizing);
+    // For the screens as the settings have them.
+    void Apply(DisplaySettings& display);
+    // The game has ended.
+    void Clear() { On = false; }
+
+private:
+    bool On = false;
+    ScreenSizing Set = screenSizing_Even; // the setting it stands in for
+    ScreenSizing Now = screenSizing_Even;
+};
+
 // Where the DS screens go on the view (the surface with display.Turn), for
 // the game (Video) and the picture of it in Settings. autoSizing: what
 // screenSizing_Auto is now.
