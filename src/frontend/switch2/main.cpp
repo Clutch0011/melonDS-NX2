@@ -61,6 +61,7 @@
 #include "SettingsUi.h"
 #include "Theme.h"
 #include "Tilt.h"
+#include "TouchPointer.h"
 #include "UiFont.h"
 #include "UiRender.h"
 #include "UiSound.h"
@@ -502,6 +503,8 @@ int main(int argc, char* argv[])
     bool rotateButtons = false; // Turn buttons too: the D-pad and buttons turn as far as the DS's pictures
     int menuTurn = 0;        // the same for the D-pad in the menus, as the menus themselves (View::Turn)
     Controls controls;
+    TouchPointer touchPointer;
+    bool stickPointer = false; // Right stick pointer
     bool fastForward = false;     // this frame
     int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
     // What a stretch of fast-forward achieved, logged when it ends.
@@ -577,11 +580,15 @@ int main(int argc, char* argv[])
         r.Rect(x, y, w, 52, fade(c.Panel & 0xF0FFFFFF), 26);
         font.Draw(r, x + 24, y + 13, text.c_str(), 20, fade(c.Ink), FontWeight::Medium);
     };
+    auto drawOverGame = [&](UiRender& r)
+    {
+        if (stickPointer)
+            touchPointer.Draw(r, video.BottomScreen());
+        drawToast(r);
+    };
     u64 lastFrameEnd = 0;
     u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
     bool gpuMaxHeldBack = false; // GPU clock Maximum chosen, but on battery (see applySettings)
-
-    SwappedSizing swappedSizing; // the Swap screens hotkey's
 
     // Puts the settings that take effect at once into place: those of the
     // running game (its own over those of all games), or of all games
@@ -682,13 +689,12 @@ int main(int argc, char* argv[])
             LogPrint("lang: %s\n", LanguageName(language));
         }
         tilt.SetActive(get(SettingId::AutoRotate) != 0);
-        DisplaySettings display = DisplayFrom(v, tilt.Turn());
-        if (!inGame)
-            swappedSizing.Clear();
-        swappedSizing.Apply(display);
-        video.SetDisplay(display);
+        video.SetDisplay(DisplayFrom(v, tilt.Turn()));
         rotateButtons = get(SettingId::RotateButtons) != 0;
-        controls.SetBindings(config.EffectiveBinds(inGame ? currentGame : ""), get(SettingId::FastForwardMode) == kFastForwardToggle);
+        stickPointer = get(SettingId::StickPointer) != 0;
+        touchPointer.SetLook(get(SettingId::PointerSpeed), get(SettingId::PointerStyle), get(SettingId::PointerSize));
+        controls.SetBindings(WithPointer(config.EffectiveBinds(inGame ? currentGame : ""), stickPointer),
+                             get(SettingId::FastForwardMode) == kFastForwardToggle);
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
         fastForwardFrames = kFastForwardFrames[std::clamp(get(SettingId::FastForwardSpeed), 0, 3)];
         emu.SetCheatsEnabled(inGame && get(SettingId::Cheats) != 0);
@@ -707,6 +713,7 @@ int main(int argc, char* argv[])
         toastUntilMS = 0; // before applySettings, whose messages are for this game
         applySettings();
         controls.Reset();
+        touchPointer.Reset();
         fastForward = false;
         audio.Attach(emu.GetNDS());
         audio.ResetRate();
@@ -1114,7 +1121,7 @@ int main(int argc, char* argv[])
         tilt.Update();
         if (tilt.Active() && tilt.Turn() != video.GetDisplay().Turn)
         {
-            DisplaySettings display = video.GetDisplay(); // with the Swap screens hotkey's change
+            DisplaySettings display = video.GetDisplay();
             display.Turn = tilt.Turn();
             video.SetDisplay(display);
         }
@@ -1513,16 +1520,6 @@ int main(int argc, char* argv[])
             else
                 showToast(T("Quick load failed"));
         }
-        if (ctl.SwapScreens)
-        {
-            // The other screen large, for this game only (as in the Switch 1
-            // port): Settings > Display keeps its value (see SwappedSizing).
-            DisplaySettings display = video.GetDisplay();
-            swappedSizing.Press(display, video.AutoSizingGuess());
-            video.SetDisplay(display);
-            const bool top = display.Sizing == screenSizing_EmphTop || display.Sizing == screenSizing_TopOnly;
-            showToast(T(top ? "Top screen large" : "Bottom screen large"));
-        }
         emu.SetMicBlow(ctl.Mic);
         emu.SetGuitarKeys(ctl.GuitarKeys);
         if ((ctl.SunUp || ctl.SunDown) && emu.SolarLevel() >= 0)
@@ -1555,6 +1552,17 @@ int main(int argc, char* argv[])
         int touchX = 0, touchY = 0;
         bool touching = input.GetTouch(video.Width(), video.Height(), touchX, touchY) &&
                         video.MapTouch(touchX, touchY);
+        if (stickPointer)
+        {
+            float stickX = 0, stickY = 0;
+            input.GetRightStick(stickX, stickY);
+            stickY = -stickY; // down
+            // On the console held turned, the stick is turned as well.
+            if (input.Attached())
+                View{shown.Turn}.DirectionFromSurface(stickX, stickY);
+            touchPointer.Update(stickX, stickY, ctl.PointerTouch, touching, video.BottomScreen(), TimeUS());
+            touching = touching || touchPointer.Touching(touchX, touchY);
+        }
 
         // One frame, timed by stage (see FrameTiming in Perf.h). With
         // fast-forward, several (2, 3, 4, or for kFastForwardBudgetUS), and
@@ -1602,11 +1610,11 @@ int main(int argc, char* argv[])
             const u64 s0 = TimeUS();
             audio.Pace();
             syncUS = TimeUS() - s0;
-            video.PresentEmulator(*emu.GetNDS(), frameOverlay, overlayChanged, &ui, drawToast);
+            video.PresentEmulator(*emu.GetNDS(), frameOverlay, overlayChanged, &ui, drawOverGame);
         }
         else
         {
-            video.PresentEmulator(*emu.GetNDS(), frameOverlay, overlayChanged, &ui, drawToast);
+            video.PresentEmulator(*emu.GetNDS(), frameOverlay, overlayChanged, &ui, drawOverGame);
             if ((pacing == Pacing::OldAudio || pacing == Pacing::Vsync) && !fastForward)
             {
                 // Vsync: only when the queue is far past its target.

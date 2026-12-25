@@ -862,6 +862,23 @@ bool Video::MapTouch(int& x, int& y)
     return Layout.GetTouchCoords(x, y, false);
 }
 
+const float* Video::BottomScreen() const
+{
+    const float* found = nullptr;
+    float largest = 0;
+    for (int i = 0; i < NumScreens && !LayoutDirty; i++)
+    {
+        const float* m = ScreenMatrix[i];
+        const float area = fabsf(m[0] * m[3] - m[1] * m[2]);
+        if (ScreenKind[i] == 1 && area > largest)
+        {
+            found = m;
+            largest = area;
+        }
+    }
+    return found;
+}
+
 void Video::UploadCanvas(GLuint texture, int& texWidth, int& texHeight, const Canvas& canvas)
 {
     glBindTexture(GL_TEXTURE_2D, texture);

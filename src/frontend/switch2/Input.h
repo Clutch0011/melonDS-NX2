@@ -35,6 +35,12 @@ public:
     u64 Down() const { return ButtonsDown; }
     u64 Held() const { return ButtonsHeld; }
 
+    // The right stick, -1 to 1: x to the right, y up.
+    void GetRightStick(float& x, float& y) const;
+    // Played with the Joy-Con attached to the console, whose sticks turn with
+    // the screen when the console is held in portrait.
+    bool Attached() const { return padIsHandheld(&Pad); }
+
     // The first finger on the screen until it is lifted, then another that is
     // down; scaled to a surface of the given size.
     bool GetTouch(int surfaceWidth, int surfaceHeight, int& x, int& y) const;

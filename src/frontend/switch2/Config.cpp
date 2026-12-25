@@ -200,6 +200,23 @@ std::vector<SettingDef> MakeSettings()
                  "How strongly the controller vibrates for a game that uses the Rumble Pak (GBA slot in the "
                  "in-game menu).",
                  false, kRumbleStrong, {"off", "weak", "strong"}, {"Off", "Weak", "Strong"}});
+    s.push_back({S::StickPointer, C::Input, T::Toggle, "pointer", "Right stick pointer",
+                 "Moves a pointer over the DS's touch screen with the right stick. Press the stick in to touch, hold "
+                 "it to drag. The pointer disappears after 3 seconds without use; a press then only shows it again. "
+                 "When on, the stick does nothing else.",
+                 true, 1});
+    s.push_back({S::PointerSpeed, C::Input, T::Choice, "pointer.speed", "Pointer speed",
+                 "How fast the pointer moves. With the stick pushed all the way it crosses the touch screen in 1, "
+                 "0.7, 0.5 or 0.35 seconds; pushed less, it is much slower.",
+                 false, 1, {"slow", "normal", "fast", "faster"}, {"Slow", "Normal", "Fast", "Very fast"}});
+    s.push_back({S::PointerStyle, C::Input, T::Choice, "pointer.style", "Pointer style",
+                 "What the pointer looks like. The inverting cross turns the colors below it into their "
+                 "opposites; on a medium gray it is hard to see.",
+                 false, 0, {"invert", "cross", "ring", "arrow", "crosshair"},
+                 {"Inverting cross", "White cross", "Ring", "Arrow", "Crosshair"}});
+    s.push_back({S::PointerSize, C::Input, T::Choice, "pointer.size", "Pointer size",
+                 "The size of the pointer. It also grows and shrinks with the touch screen's picture.",
+                 false, 0, {"1", "1.5", "2.5"}, {"1\xC3\x97", "1.5\xC3\x97", "2.5\xC3\x97"}});
 
     // ---------------------------------------------------------- Performance
     s.push_back({S::CpuClock, C::Performance, T::Choice, "cpu_clock", "CPU clock",
@@ -293,14 +310,14 @@ const BindDef kBinds[] = {
     {Bind::FastForward, "hotkey.fast_forward", "Fast-forward",
      "Runs the game faster, while held or until pressed again (Fast-forward above).",
      Button::ZR, true},
-    {Bind::SwapScreens, "hotkey.swap_screens", "Swap large screen",
-     "Makes the other screen the large one (or the one shown, with Top only or Bottom only), for this "
-     "game. Settings > Display keeps its own value.",
-     Button::StickR, true},
     {Bind::Mic, "hotkey.mic", "Blow into the mic",
      "Sends the sound of blowing to the DS's microphone while held, for games that ask you to blow or "
      "shout.",
      Button::StickL, true},
+    {Bind::PointerTouch, "hotkey.pointer_touch", "Touch with the pointer",
+     "Touches the DS's touch screen where the right stick's pointer is, while held. When the pointer is on, "
+     "these buttons do nothing else.",
+     Button::StickR, true},
     {Bind::SunUp, "hotkey.sun_up", "More sunlight",
      "With a solar sensor in the GBA slot (Boktai): one step more light on the sensor. The in-game menu "
      "sets it too.",
@@ -497,12 +514,34 @@ const BindDef& Binding(Bind id)
 const std::vector<Bind>& BindingRows()
 {
     static const std::vector<Bind> rows = {
-        Bind::Menu, Bind::QuickSave, Bind::QuickLoad, Bind::FastForward, Bind::SwapScreens, Bind::Mic,
+        Bind::Menu, Bind::QuickSave, Bind::QuickLoad, Bind::FastForward, Bind::Mic, Bind::PointerTouch,
         Bind::DSA, Bind::DSB, Bind::DSX, Bind::DSY, Bind::DSL, Bind::DSR, Bind::DSStart, Bind::DSSelect,
         Bind::DSUp, Bind::DSDown, Bind::DSLeft, Bind::DSRight,
         Bind::SunUp, Bind::SunDown, Bind::GuitarGreen, Bind::GuitarRed, Bind::GuitarYellow, Bind::GuitarBlue,
     };
     return rows;
+}
+
+BindValues WithPointer(BindValues binds, bool pointer)
+{
+    u64& touch = binds[(size_t)Bind::PointerTouch];
+    if (!pointer)
+    {
+        touch = 0;
+        return binds;
+    }
+    constexpr u64 kStick = Button::StickRLeft | Button::StickRUp | Button::StickRRight | Button::StickRDown;
+    for (const BindDef& b : kBinds)
+    {
+        u64& mask = binds[(size_t)b.Id];
+        if (b.Id == Bind::PointerTouch)
+            continue;
+        if (!b.Hotkey)
+            mask &= ~(kStick | touch); // any one of its buttons works: the others stay
+        else if ((mask & kStick) || mask == touch)
+            mask = 0;
+    }
+    return binds;
 }
 
 std::string ButtonsLabel(u64 buttons, bool together)
@@ -619,6 +658,8 @@ void Config::SetGameBind(Bind id, const std::string& game, u64 buttons)
         return;
     }
     buttons &= Button::All;
+    if (!buttons && !BindClearable(id))
+        return;
     auto& binds = Games[game].Binds;
     auto it = binds.find(id);
     if (it == binds.end() || it->second != buttons)
@@ -654,8 +695,9 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
         if (!ButtonsFromText(value, buttons))
             LogPrint("config: line %d: \"%s\" is not a list of buttons for %s; using %s\n",
                      line, value.c_str(), key.c_str(), global ? "the default" : "the one for all games");
-        else if (global && !(buttons & Button::All) && !BindClearable(b->Id))
-            LogPrint("config: line %d: %s cannot be without buttons; using the default\n", line, key.c_str());
+        else if (!(buttons & Button::All) && !BindClearable(b->Id))
+            LogPrint("config: line %d: %s cannot be without buttons; using %s\n",
+                     line, key.c_str(), global ? "the default" : "the one for all games");
         else if (global)
             Binds[(size_t)b->Id] = buttons & Button::All;
         else if (BindPerGame(b->Id))
@@ -718,6 +760,26 @@ void Config::MoveOldRotation()
         LogPrint("config: the screen rotation of 2.0 and before is now the Switch position\n");
         Changed = true;
     }
+}
+
+void Config::KeepRightStick()
+{
+    if (GlobalSection.Values.count(SettingId::StickPointer)) // written by every version that has it
+        return;
+    auto loses = [](const BindValues& binds) { return WithPointer(binds, true) != binds; };
+    auto off = [&](const std::string& name, Section& s) {
+        s.Values[SettingId::StickPointer] = 0;
+        LogPrint("config: the right stick has other buttons in [%s]: its pointer is off there\n", name.c_str());
+        Changed = true;
+    };
+    if (loses(Binds))
+    {
+        off("global", GlobalSection);
+        return;
+    }
+    for (auto& [name, section] : Games)
+        if (!section.Values.count(SettingId::StickPointer) && loses(EffectiveBinds(name)))
+            off(name, section);
 }
 
 void Config::Load()
@@ -783,6 +845,7 @@ void Config::Load()
     fclose(f);
 
     MoveOldRotation();
+    KeepRightStick();
     for (const auto& [id, value] : GlobalSection.Values)
         if (AllowedForAllGames(id, value))
             Global[(size_t)id] = value;
@@ -1016,6 +1079,40 @@ bool Config::HasGame(const std::string& game) const
 {
     auto it = Games.find(game);
     return it != Games.end() && (!it->second.Values.empty() || !it->second.Binds.empty());
+}
+
+bool Config::CanReset(SettingCategory category, const std::string& game) const
+{
+    for (const SettingDef& d : Settings())
+        if (d.Category == category && (game.empty() ? Get(d.Id) != d.Default : Overrides(d.Id, game)))
+            return true;
+    if (category == SettingCategory::Input)
+        for (const BindDef& b : kBinds)
+            if (game.empty() ? GetBind(b.Id) != b.Default : OverridesBind(b.Id, game))
+                return true;
+    return false;
+}
+
+void Config::Reset(SettingCategory category, const std::string& game)
+{
+    for (const SettingDef& d : Settings())
+    {
+        if (d.Category != category)
+            continue;
+        if (game.empty())
+            Reset(d.Id);
+        else
+            ClearGame(d.Id, game);
+    }
+    if (category != SettingCategory::Input)
+        return;
+    for (const BindDef& b : kBinds)
+    {
+        if (game.empty())
+            ResetBind(b.Id);
+        else
+            ClearGameBind(b.Id, game);
+    }
 }
 
 std::string Config::GameKey(const char* gameCode, const std::string& romPath)

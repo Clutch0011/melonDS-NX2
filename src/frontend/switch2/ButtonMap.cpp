@@ -274,7 +274,11 @@ std::vector<Line> Lines(const BindValues& allBinds, Grip grip, bool left, const 
     };
     if (!left && !small)
         addEach(kFaces);
-    AddGroup(lines, binds, left ? kStickL : kStickR, values, small);
+    // The pointer takes the whole stick (WithPointer).
+    if (!left && binds[(size_t)Bind::PointerTouch])
+        lines.push_back({kStickR.Icon, kStickR.All(), T("Touch pointer")});
+    else
+        AddGroup(lines, binds, left ? kStickL : kStickR, values, small);
     add(left ? Button::StickL : Button::StickR);
     if (left && !small)
         addEach(kDirections);

@@ -28,6 +28,8 @@
 #include "ButtonMap.h"
 #include "Config.h"
 #include "Emulator.h"
+#include "Lang.h"
+#include "Question.h"
 #include "TouchScroll.h"
 
 namespace Switch2
@@ -120,8 +122,13 @@ private:
         bool IsGbaRom = false;
         // Opens Level::Map.
         bool IsMap = false;
+        // Puts the whole category back (Config::Reset), after a question.
+        bool IsReset = false;
+        // The name of the rows below it: the cursor passes over it.
+        bool IsHeading = false;
         // Rows that only show something (not settings).
         std::string Name, Value, Help, Disabled;
+        float Y = 0, H = 0; // from the top of the list (PlaceRows)
     };
 
     struct Hint
@@ -152,6 +159,7 @@ private:
     Shape Layout() const;
 
     void BuildRows();
+    void PlaceRows();
     int Value(SettingId id) const;
     void SetValue(SettingId id, int value);
     // Why the setting cannot be changed here; empty when it can.
@@ -165,6 +173,7 @@ private:
     // whose buttons then do nothing else (false for all games).
     bool HasGuitarGrip(int slot) const;
     ButtonMap::Grip GripShown() const; // on the pictures of the buttons
+    BindValues ButtonsShown() const;
     bool Changeable() const; // the selected row is a setting that can change
     bool BindChangeable(Bind bind) const; // here; Menu is for all games only
     void SetBind(Bind bind, u64 buttons); // for all games or this one
@@ -175,12 +184,14 @@ private:
     void KeepRowVisible();
     float RowTop(int index) const; // on screen
     float MaxScroll() const;
+    float RowsHeight() const; // all of them
+    void AskReset(); // the selected row's question
     int CategoryCount() const; // with the "use all-game settings" entry for one game
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 6> MenuState() const;
+    std::array<int, 8> MenuState() const;
     Action UpdateHome(u64 down, u64 nav);
     Action UpdateCategory(u64 down, u64 nav);
     Action UpdatePopup(u64 down, u64 nav);
@@ -223,6 +234,8 @@ private:
     int Selected = 0;
     float Scroll = 0, ScrollTarget = 0;
     std::vector<Row> Rows;
+    Language RowsLanguage = Language::English; // that they were made in
+    Question Prompt; // whether to reset the category
 
     int Turn = 0, PadTurn = 0; // SetTurn
     int RepeatFrames = 0;

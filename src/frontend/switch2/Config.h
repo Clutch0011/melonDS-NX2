@@ -68,6 +68,10 @@ enum class SettingId
     FastForwardMode,
     FastForwardSpeed,
     Rumble,
+    StickPointer,
+    PointerSpeed,
+    PointerStyle,
+    PointerSize,
     // Performance
     CpuClock,
     GpuClock,
@@ -173,6 +177,8 @@ enum RendererChoice { kRendererSoftware, kRendererOpenGL };
 constexpr int kMaxRenderScale = 4;
 // FastForwardSpeed: 2x, 3x, 4x, or as fast as each frame's time allows.
 enum FastForwardSpeedChoice { kFastForward2x, kFastForward3x, kFastForward4x, kFastForwardMax };
+// PointerSpeed, PointerStyle, PointerSize: the right stick's pointer, as
+// TouchPointer's kTravel, Style and kSizes.
 // SwitchPosition: how the console is held, when AutoRotate (the motion
 // sensor, see Tilt) is off; the game, touch, the in-game menu and the
 // messages turn with it. GameRotation: the DS's pictures only, for
@@ -224,7 +230,10 @@ constexpr u64 All = (1ull << 28) - 1; // the ones that can be bound
 enum class Bind
 {
     DSA, DSB, DSSelect, DSStart, DSRight, DSLeft, DSUp, DSDown, DSR, DSL, DSX, DSY,
-    Menu, QuickSave, QuickLoad, FastForward, SwapScreens, Mic,
+    Menu, QuickSave, QuickLoad, FastForward, Mic,
+    // The right stick's pointer touches the screen (while held, and only with
+    // StickPointer on).
+    PointerTouch,
     // The GBA slot's add-ons: the solar sensor's light (fire once per
     // press), and the Guitar Grip's four buttons (while held, and only with
     // the grip in the slot).
@@ -251,6 +260,11 @@ const BindDef& Binding(Bind id);
 const std::vector<Bind>& BindingRows();
 
 using BindValues = std::array<u64, (size_t)Bind::Count>;
+
+// The buttons as they work with the right stick's pointer on or off. On: the
+// stick and the pointer's button do nothing else, whatever they are set to.
+// Off: PointerTouch has no buttons.
+BindValues WithPointer(BindValues binds, bool pointer);
 
 // "ZL + L" (together) or "Right / LS Right" (any of them); "None" for 0.
 std::string ButtonsLabel(u64 buttons, bool together);
@@ -293,11 +307,18 @@ public:
     void ClearGame(const std::string& game);
     bool HasGame(const std::string& game) const;
 
+    // A whole category, Input with the buttons: for all games back to the
+    // defaults, for one game without values of its own there. Whether that
+    // would change anything, and doing it.
+    bool CanReset(SettingCategory category, const std::string& game) const;
+    void Reset(SettingCategory category, const std::string& game);
+
     // The buttons, for all games and one game's own, as with the settings;
     // but Menu is for all games only: the way out is the same everywhere.
     static bool BindPerGame(Bind id) { return id != Bind::Menu; }
     // Nor can it be without buttons: nothing else opens the in-game menu.
-    static bool BindClearable(Bind id) { return id != Bind::Menu; }
+    // The pointer's button is not cleared either: the pointer has its own switch.
+    static bool BindClearable(Bind id) { return id != Bind::Menu && id != Bind::PointerTouch; }
     u64 GetBind(Bind id) const { return Binds[(size_t)id]; }
     const BindValues& GetBinds() const { return Binds; }
     void SetBind(Bind id, u64 buttons);
@@ -363,6 +384,11 @@ private:
     // stay where they were. (Not with vertical or hybrid at 90 or 270 degrees:
     // those made the screens small, and are stacked now.)
     void MoveOldRotation();
+    // The right stick's pointer is on by default, and takes the stick from
+    // everything else set to it (WithPointer). A file from before there was a
+    // pointer, with something set to the stick, starts with it off: for all
+    // games, or for the game whose own buttons they are.
+    void KeepRightStick();
 
     SettingValues Global = Defaults();
     BindValues Binds = DefaultBinds();

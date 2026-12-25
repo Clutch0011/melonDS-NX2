@@ -109,13 +109,14 @@ public:
     // Converts a touch position in surface pixels to bottom-screen
     // coordinates. Returns false when the touch is outside the bottom screen.
     bool MapTouch(int& x, int& y);
+    // Where the DS's touch screen is drawn, the larger one of two (hybrid): the
+    // 2x3 matrix from its pixels to those of the view (ScreenLayout's
+    // GetScreenTransforms). Null when it is not shown.
+    const float* BottomScreen() const;
 
     // Lays the screens out anew from the next frame on.
     void SetDisplay(const DisplaySettings& display);
     const DisplaySettings& GetDisplay() const { return Screens; }
-    // Which screen Auto sizing would make large now (screenSizing_Even when
-    // the game shows 3D on both).
-    ScreenSizing AutoSizingGuess() const { return AutoSizing; }
 
     // The eglSwapInterval set by Init (1: present at the next vsync).
     int SwapInterval() const { return Interval; }
