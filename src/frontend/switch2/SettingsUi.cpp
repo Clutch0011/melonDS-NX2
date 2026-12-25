@@ -510,6 +510,14 @@ bool SettingsScreen::Change(int direction, bool wrap)
     if (nv == v)
         return false;
     SetValue(id, nv);
+    // Auto-rotate off: the picture stays the way it is turned now, as in the
+    // in-game menu, not that of a position chosen some other time. A game's
+    // own setting only when it, or auto-rotate for all games, turned what is
+    // on the screen now.
+    if (id == SettingId::AutoRotate && !nv &&
+        (GameKeyName.empty() || Context.InGame || Cfg.Get(SettingId::AutoRotate)) &&
+        Value(SettingId::SwitchPosition) != ChoiceOfTurns(Turn))
+        SetValue(SettingId::SwitchPosition, ChoiceOfTurns(Turn));
     BuildRows();
     return true;
 }
