@@ -1149,9 +1149,15 @@ void GameMenu::DrawEntries(UiRender& ui)
         }
         if (!value.empty())
         {
-            const float vw = Font.Measure(value.c_str(), 15);
+            float vw = Font.Measure(value.c_str(), 15), most = 0;
+            // Some cartridges have long names: the entry's own name comes first.
+            if ((Entry)i == Entry::GbaSlot)
+            {
+                most = right - 12 - (x + 22) - Font.Measure(EntryName(i, LidClosed), 18, FontWeight::Medium) - 1;
+                vw = std::min(vw, most);
+            }
             right -= vw;
-            Font.Draw(ui, right, y + 14, value.c_str(), 15, c.Dim);
+            Font.Draw(ui, right, y + 14, value.c_str(), 15, c.Dim, FontWeight::Regular, most);
             right -= 12;
         }
         const bool dim = (((Entry)i == Entry::SaveStates || (Entry)i == Entry::Cheats) && !Game.HasROM) ||
