@@ -16,7 +16,7 @@ This is an unofficial fork and is not affiliated with the melonDS team.
 
 ## Status
 
-Current version: **3.0**, based on upstream melonDS `master` at commit
+Current version: **4.0**, based on upstream melonDS `master` at commit
 [068ef390](https://github.com/melonDS-emu/melonDS/commit/068ef39083b4983819ee4ee25c748ff4be59f049) (2026-12-10), which is
 newer than the melonDS 1.1 release. melonDS NX2's version numbers are its own.
 
@@ -26,7 +26,8 @@ and play at full speed. DSi mode is experimental.
 ## Features
 
 - **Renderers:** software and OpenGL (desktop GL 4.6 through Zink, up to 4× internal resolution), drawn at 1080p in
-  both handheld and docked mode
+  both handheld and docked mode. OpenGL can draw the outlines some games ask for (Settings > Display > Outlines, off by
+  default)
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
@@ -70,7 +71,9 @@ and play at full speed. DSi mode is experimental.
   a charger is connected: on battery it makes the console halve its CPU and GPU clocks
 - **Menu sounds:** a short click when the cursor moves or a button does something in the menus (Settings > Interface >
   Menu sounds: off, quiet, normal or loud)
-- Asynchronous save writing, RTC kept in sync with the Switch clock, fast-forward, touch screen support
+- **Saves** are written in the background and replaced as a whole, so that a battery running out in the middle does not
+  leave half a save; if one cannot be written, a message says so
+- RTC kept in sync with the Switch clock, fast-forward, touch screen support
 - Interface in the eight languages of the DS's own settings: English, Japanese, French, German, Italian, Spanish,
   Simplified Chinese and Korean (System follows the console's language). Game titles come from the ROM banner in the
   interface's language where the game has one. The translations were made with an LLM; corrections are welcome
