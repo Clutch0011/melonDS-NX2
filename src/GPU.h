@@ -68,6 +68,26 @@ public:
     const Renderer& GetRenderer() const noexcept { return *Rend; }
     Renderer& GetRenderer() noexcept { return *Rend; }
 
+    // Switch 2: a display capture that the game copies to main RAM long
+    // before it uses the copy.
+    //
+    // Golden Sun: Dark Dawn draws both screens in 3D: at each VBlank a DMA
+    // copies the capture to one of two buffers in main RAM, and HBlank DMAs
+    // show that buffer one frame later. The capture is on the GPU, and
+    // waiting for it at the copy took 2 to 3.6 ms of every frame.
+    //
+    // For a buffer that HBlank DMA was seen to read, the DMA copy takes its
+    // time but moves no data: the renderer starts reading the capture back,
+    // and FinishCaptureCopy fills VRAM and the buffer in at the start of the
+    // next frame's first line, or before the first DMA that reads the buffer
+    // or the first access to the VRAM. What the game writes to the buffer in
+    // between stays. Only a CPU read of the buffer in the rest of the VBlank
+    // would see the difference: the buffer's old picture.
+
+    // Every DMA start. True: the DMA only has to take its time.
+    bool StartCaptureCopy(u32 src, u32 dst, u32 len, bool copy, bool hblank);
+    void FinishCaptureCopy();
+
     // return value for GetFramebuffers:
     // true -> pointers to RAM framebuffers are returned via the parameters
     // false -> this renderer doesn't use RAM framebuffers
@@ -790,6 +810,7 @@ private:
     void CheckCaptureEnd();
     void SyncVRAMCaptureBlock(u32 block, bool write);
     void SyncAllVRAMCaptures();
+    void SyncCapture(u32 bank, u32 start, u32 len, bool complete);
     void GetCaptureInfo(int* info, u16** cbf, int len);
 
     void SetDispStatIRQ(int cpu, int num);
@@ -812,6 +833,23 @@ private:
     // mmap, such as the Switch 2's, can hand a new console the old one's
     // memory; glibc gives blocks this large fresh zeroed pages).
     u16 VRAMCaptureBlockFlags[16] {};
+
+    // Switch 2: see StartCaptureCopy. Addresses are offsets in main RAM.
+    struct CaptureCopyBuffer
+    {
+        u32 Addr, Len;    // Len 0: not used
+        u32 StreamFrame;  // when HBlank DMA last read from it
+        bool Streamed;
+    } CaptureCopyBuffers[4] {};
+    u32 NextCaptureCopyBuffer = 0;
+
+    struct
+    {
+        bool Active;
+        u32 Bank, Start, Len; // the capture, in blocks of 32 KB
+        u32 Addr;             // the buffer
+    } PendingCopy {};
+    std::unique_ptr<u32[]> PendingCopyOld; // what the buffer held at the copy
 
     u16* VRAMCBF_ABG[0x20] {};
     u16* VRAMCBF_AOBJ[0x10] {};
@@ -865,6 +903,11 @@ public:
 
     virtual void AllocCapture(u32 bank, u32 start, u32 len) = 0;
     virtual void SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete) = 0;
+
+    // Switch 2: SyncVRAMCapture of a complete capture in two steps, so that
+    // the GPU has the time between them. One at a time. False: not possible.
+    virtual bool StartCaptureRead(u32 bank, u32 start, u32 len) { return false; }
+    virtual void FinishCaptureRead(u32 bank, u32 start, u32 len) {}
 
     // a renderer may render to RAM buffers, or to something else (ie. OpenGL)
     // if the renderer uses RAM buffers, they should be 32-bit BGRA, 256x192 for each screen

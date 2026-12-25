@@ -181,6 +181,11 @@ bool GLRenderer::Init()
     glGenFramebuffers(1, &CaptureSyncFB);
     glBindFramebuffer(GL_FRAMEBUFFER, CaptureSyncFB);
     glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, CaptureSyncTex, 0);
+
+    glGenBuffers(1, &CaptureReadBuffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, CaptureReadBuffer);
+    glBufferData(GL_PIXEL_PACK_BUFFER, 256 * 256 * 4, nullptr, GL_STREAM_READ);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     glDrawBuffer(GL_COLOR_ATTACHMENT0);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
 
@@ -273,6 +278,7 @@ GLRenderer::~GLRenderer()
     glDeleteTextures(1, &CaptureOutput128Tex);
     glDeleteFramebuffers(16, CaptureOutput128FB);
     glDeleteTextures(1, &CaptureSyncTex);
+    glDeleteBuffers(1, &CaptureReadBuffer);
     glDeleteFramebuffers(1, &CaptureSyncFB);
 
     glDeleteBuffers(1, &FPConfigUBO);
@@ -881,6 +887,17 @@ void GLRenderer::DownscaleCapture(int width, int height, int layer)
     glDrawArrays(GL_TRIANGLES, 0, 2*3);
 }
 
+static void CaptureTo1555(const u32* in, u8* dst, int count)
+{
+    // 5-bit steps in 8 bits: the upper 5 bits are the color
+    u16* out = (u16*)dst;
+    for (int i = 0; i < count; i++)
+    {
+        const u32 p = in[i];
+        out[i] = (u16)(((p >> 3) & 0x1F) | ((p >> 6) & 0x3E0) | ((p >> 9) & 0x7C00) | ((p >> 16) & 0x8000));
+    }
+}
+
 // Switch 2: reads rows rows of the given width, from row y of the bound read
 // framebuffer (CaptureSyncFB, GL_RGBA8), into VRAM at dst as 1555 colors.
 // Upstream reads a GL_RGB5_A1 target as GL_UNSIGNED_SHORT_1_5_5_5_REV. On
@@ -893,15 +910,7 @@ static void ReadCaptureRGBA8(int y, int width, int rows, u8* dst)
 {
     static u32 bytes[256 * 256];
     glReadPixels(0, y, width, rows, GL_RGBA, GL_UNSIGNED_BYTE, bytes);
-    u16* out = (u16*)dst;
-    for (int i = 0; i < width * rows; i++)
-    {
-        const u32 p = bytes[i];
-        const u32 r = ((p & 0xFF) * 31 + 127) / 255;
-        const u32 g = (((p >> 8) & 0xFF) * 31 + 127) / 255;
-        const u32 b = (((p >> 16) & 0xFF) * 31 + 127) / 255;
-        out[i] = (u16)(r | (g << 5) | (b << 10) | ((p >> 31) ? 0x8000 : 0));
-    }
+    CaptureTo1555(bytes, dst, width * rows);
 }
 
 void GLRenderer::SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete)
@@ -948,6 +957,38 @@ void GLRenderer::SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete)
             pos &= 3;
         }
     }
+}
+
+
+bool GLRenderer::StartCaptureRead(u32 bank, u32 start, u32 len)
+{
+    glDisable(GL_DITHER);
+    DownscaleCapture(256, 256, bank);
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, CaptureSyncFB);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, CaptureReadBuffer);
+    glReadPixels(0, start * 64, 256, len * 64, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    glFlush();
+    return true;
+}
+
+void GLRenderer::FinishCaptureRead(u32 bank, u32 start, u32 len)
+{
+    const int count = 256 * 64 * len;
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, CaptureReadBuffer);
+    if (const void* pixels = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, count * 4, GL_MAP_READ_BIT))
+    {
+        CaptureTo1555((const u32*)pixels, &GPU.VRAM[bank][start * 64 * 512], count);
+        glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    else
+        Log(LogLevel::Error, "GPU_OpenGL: a display capture could not be read back\n");
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+
+    for (u32 j = start * 64; j < (start + len) * 64; j++)
+        GPU.VRAMDirty[bank][j] = true;
+    CaptureInVRAM[bank] = (start == 0) && (len == 3);
 }
 
 

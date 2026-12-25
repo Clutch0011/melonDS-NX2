@@ -168,11 +168,25 @@ public:
     {
         const u64 t0 = armGetSystemTick();
         GLRenderer::SyncVRAMCapture(bank, start, len, complete);
-        const u64 ticks = armGetSystemTick() - t0;
-        Stats.TicksCapture += ticks;
-        Stats.CaptureMaxTicks = std::max(Stats.CaptureMaxTicks, ticks);
+        AddCapture(t0);
         Stats.CaptureSyncs++;
-        FrameTicks += ticks;
+    }
+
+    bool StartCaptureRead(u32 bank, u32 start, u32 len) override
+    {
+        const u64 t0 = armGetSystemTick();
+        const bool started = GLRenderer::StartCaptureRead(bank, start, len);
+        Stats.TicksCaptureStart += AddCapture(t0);
+        return started;
+    }
+
+    void FinishCaptureRead(u32 bank, u32 start, u32 len) override
+    {
+        const u64 t0 = armGetSystemTick();
+        GLRenderer::FinishCaptureRead(bank, start, len);
+        Stats.TicksCaptureFinish += AddCapture(t0);
+        Stats.CaptureSyncs++;
+        Stats.CapturesAhead++;
     }
 
     // Right after RunFrame: also counts the time left after the final pass
@@ -213,6 +227,15 @@ private:
         Add(Stats.TicksFlush, start);
         Stats.Flushes++;
         return armGetSystemTick();
+    }
+
+    u64 AddCapture(u64 start)
+    {
+        const u64 ticks = armGetSystemTick() - start;
+        Stats.TicksCapture += ticks;
+        Stats.CaptureMaxTicks = std::max(Stats.CaptureMaxTicks, ticks);
+        FrameTicks += ticks;
+        return ticks;
     }
 
     void Add(u64& to, u64 start)

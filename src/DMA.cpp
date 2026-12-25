@@ -80,6 +80,7 @@ void DMA::Reset()
     Running = false;
     Executing = false;
     InProgress = false;
+    TimeOnly = false;
     MRAMBurstCount = 0;
     MRAMBurstTable = DMATiming::MRAMDummy;
 }
@@ -110,6 +111,9 @@ void DMA::DoSavestate(Savestate* file)
     file->Bool32(&Stall);
 
     file->VarArray(MRAMBurstTable.data(), sizeof(MRAMBurstTable));
+
+    if (!file->Saving)
+        TimeOnly = false;
 }
 
 void DMA::WriteCnt(u32 val)
@@ -186,6 +190,11 @@ void DMA::Start()
     //printf("ARM%d DMA%d %08X %02X %08X->%08X %d bytes %dbit\n", CPU?7:9, Num, Cnt, StartMode, CurSrcAddr, CurDstAddr, RemCount*((Cnt&0x04000000)?4:2), (Cnt&0x04000000)?32:16);
 
     IsGXFIFODMA = (CPU == 0 && (CurSrcAddr>>24) == 0x02 && CurDstAddr == 0x04000400 && DstAddrInc == 0);
+
+    const bool words = Cnt & (1<<26);
+    TimeOnly = NDS.GPU.StartCaptureCopy(CurSrcAddr, CurDstAddr, RemCount << (words ? 2 : 1),
+        CPU == 0 && StartMode == 0 && words && SrcAddrInc == 1 && DstAddrInc == 1,
+        CPU == 0 && StartMode == 2);
 
     // TODO eventually: not stop if we're running code in ITCM
 
@@ -586,7 +595,8 @@ void DMA::Run9()
             NDS.ARM9Timestamp += (UnitTimings9_32(burststart) << NDS.ARM9ClockShift);
             burststart = false;
 
-            NDS.ARM9Write32(CurDstAddr, NDS.ARM9Read32(CurSrcAddr));
+            if (!TimeOnly)
+                NDS.ARM9Write32(CurDstAddr, NDS.ARM9Read32(CurSrcAddr));
 
             CurSrcAddr += SrcAddrInc<<2;
             CurDstAddr += DstAddrInc<<2;

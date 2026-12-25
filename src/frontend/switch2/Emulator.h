@@ -104,6 +104,11 @@ struct RendererStats
     u64 TicksCapture = 0; // SyncVRAMCapture: reading a display capture back for the game (glReadPixels)
     u64 CaptureMaxTicks = 0;
     u32 CaptureSyncs = 0;
+    // The read-backs in two steps, without waiting for the GPU between them
+    // (StartCaptureRead, FinishCaptureRead): in the three above too.
+    u32 CapturesAhead = 0;
+    u64 TicksCaptureStart = 0;
+    u64 TicksCaptureFinish = 0;
     // The early flush (see TimedGLRenderer): the glFlush calls after the
     // final pass and after the 3D start, and their time (in the totals above
     // too, as TakeRender2DTicks).

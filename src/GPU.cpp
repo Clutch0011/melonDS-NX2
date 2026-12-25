@@ -180,6 +180,10 @@ void GPU::Reset() noexcept
 
     memset(VRAMCaptureBlockFlags, 0, sizeof(VRAMCaptureBlockFlags));
 
+    PendingCopy = {};
+    memset(CaptureCopyBuffers, 0, sizeof(CaptureCopyBuffers));
+    NextCaptureCopyBuffer = 0;
+
     memset(VRAMCBF_ABG, 0, sizeof(VRAMCBF_ABG));
     memset(VRAMCBF_AOBJ, 0, sizeof(VRAMCBF_AOBJ));
     memset(VRAMCBF_BBG, 0, sizeof(VRAMCBF_BBG));
@@ -199,6 +203,7 @@ void GPU::Reset() noexcept
 
 void GPU::Stop() noexcept
 {
+    FinishCaptureCopy();
     Rend->Stop();
 }
 
@@ -591,6 +596,7 @@ void GPU::MapVRAM_AB(u32 bank, u8 cnt) noexcept
     VRAMCNT[bank] = cnt;
 
     if (oldcnt == cnt) return;
+    if (PendingCopy.Bank == bank) FinishCaptureCopy();
 
     u8 oldofs = (oldcnt >> 3) & 0x3;
     u8 ofs = (cnt >> 3) & 0x3;
@@ -655,6 +661,7 @@ void GPU::MapVRAM_CD(u32 bank, u8 cnt) noexcept
     VRAMCNT[bank] = cnt;
 
     if (oldcnt == cnt) return;
+    if (PendingCopy.Bank == bank) FinishCaptureCopy();
 
     VRAMSTAT &= ~(1 << (bank-2));
 
@@ -1241,7 +1248,10 @@ void GPU::StartScanline(u32 line) noexcept
     // update hardware status
 
     if (line == 0)
+    {
         VCount = 0;
+        FinishCaptureCopy();
+    }
     else
     {
         VCount++;
@@ -1582,7 +1592,7 @@ void GPU::CheckCaptureStart()
         // we have an old capture here, and it was at a different offset/size
         // sync it and invalidate it
 
-        Rend->SyncVRAMCapture(dstbank, oldstart, oldsize, (oldflags & CBFlag_Complete));
+        SyncCapture(dstbank, oldstart, oldsize, (oldflags & CBFlag_Complete));
         VRAMCBFlagsClear(dstbank, oldstart);
     }
 
@@ -1629,7 +1639,7 @@ void GPU::SyncVRAMCaptureBlock(u32 block, bool write)
         return;
     }
 
-    Rend->SyncVRAMCapture(bank, start, len, (flags & CBFlag_Complete));
+    SyncCapture(bank, start, len, (flags & CBFlag_Complete));
 
     if (write)
     {
@@ -1644,8 +1654,105 @@ void GPU::SyncVRAMCaptureBlock(u32 block, bool write)
     }
 }
 
+void GPU::SyncCapture(u32 bank, u32 start, u32 len, bool complete)
+{
+    if (PendingCopy.Active && PendingCopy.Bank == bank && PendingCopy.Start == start)
+        FinishCaptureCopy(); // already on its way
+    else
+        Rend->SyncVRAMCapture(bank, start, len, complete);
+}
+
+bool GPU::StartCaptureCopy(u32 src, u32 dst, u32 len, bool copy, bool hblank)
+{
+    if ((src >> 24) == 0x02)
+    {
+        // a DMA that reads main RAM (whichever way: on both sides of src)
+        const u32 addr = src & NDS.MainRAMMask;
+        if (PendingCopy.Active && addr + len > PendingCopy.Addr
+            && addr < PendingCopy.Addr + (PendingCopy.Len * 0x8000) + len)
+            FinishCaptureCopy();
+
+        if (hblank)
+        {
+            for (CaptureCopyBuffer& buf : CaptureCopyBuffers)
+            {
+                if (addr - buf.Addr >= buf.Len) continue;
+                buf.StreamFrame = NDS.NumFrames;
+                buf.Streamed = true;
+            }
+        }
+        return false;
+    }
+
+    // only a copy of one complete capture, from its start
+    if (!copy || (dst >> 24) != 0x02 || (dst & 0x3) || (src >> 19) != (0x06800000 >> 19) || (src & 0x7FFF))
+        return false;
+
+    const u32 block = (src >> 15) & 0xF;
+    const u32 bank = block >> 2;
+    const u16 flags = VRAMCaptureBlockFlags[block];
+    if (!(VRAMMap_LCDC & (1<<bank)) || !(flags & CBFlag_IsCapture) || !(flags & CBFlag_Complete) || (flags & CBFlag_Synced))
+        return false;
+
+    const u32 start = flags & 0x3;
+    const u32 size = (flags >> 6) & 0x3; // 0: 128x128
+    const u32 addr = dst & NDS.MainRAMMask;
+    if (start != (block & 0x3) || size == 0 || start + size > 4 || len != size * 0x8000 || addr + len > NDS.MainRAMMask + 1)
+        return false;
+
+    CaptureCopyBuffer* buffer = nullptr;
+    for (CaptureCopyBuffer& buf : CaptureCopyBuffers)
+    {
+        if (buf.Addr == addr && buf.Len == len)
+            buffer = &buf;
+    }
+    if (!buffer)
+    {
+        // new: see first what the game does with it
+        CaptureCopyBuffers[NextCaptureCopyBuffer] = {addr, len, 0, false};
+        NextCaptureCopyBuffer = (NextCaptureCopyBuffer + 1) & 0x3;
+        return false;
+    }
+    if (!buffer->Streamed || NDS.NumFrames - buffer->StreamFrame > 4)
+        return false;
+
+    FinishCaptureCopy();
+    if (!Rend->StartCaptureRead(bank, start, size))
+        return false;
+
+    if (!PendingCopyOld)
+        PendingCopyOld = std::make_unique<u32[]>(3 * 0x8000 / 4);
+    memcpy(PendingCopyOld.get(), &NDS.MainRAM[addr], len);
+    PendingCopy = {true, bank, start, size, addr};
+    return true;
+}
+
+void GPU::FinishCaptureCopy()
+{
+    if (!PendingCopy.Active) return;
+    PendingCopy.Active = false;
+
+    const u32 bank = PendingCopy.Bank;
+    const u32 start = PendingCopy.Start;
+    Rend->FinishCaptureRead(bank, start, PendingCopy.Len);
+    if (VRAMCaptureBlockFlags[(bank << 2) | start] & CBFlag_IsCapture)
+        VRAMCBFlagsOr(bank, start, CBFlag_Synced);
+
+    const u32 len = PendingCopy.Len * 0x8000;
+    for (u32 i = 0; i < len; i += 16)
+        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_MainRAM>(0x02000000 + PendingCopy.Addr + i);
+
+    const u32* capture = (const u32*)&VRAM[bank][start * 0x8000];
+    const u32* old = PendingCopyOld.get();
+    u32* buffer = (u32*)&NDS.MainRAM[PendingCopy.Addr];
+    for (u32 i = 0; i < len / 4; i++)
+        buffer[i] = (buffer[i] == old[i]) ? capture[i] : buffer[i];
+}
+
 void GPU::SyncAllVRAMCaptures()
 {
+    FinishCaptureCopy();
+
     for (u32 b = 0; b < 16; b++)
     {
         u16 flags = VRAMCaptureBlockFlags[b];
@@ -1658,7 +1765,7 @@ void GPU::SyncAllVRAMCaptures()
         u32 start = flags & 0x3;
         u32 len = (flags >> 6) & 0x3;
 
-        Rend->SyncVRAMCapture(bank, start, len, (flags & CBFlag_Complete));
+        SyncCapture(bank, start, len, (flags & CBFlag_Complete));
         VRAMCBFlagsClear(bank, start);
     }
 }
