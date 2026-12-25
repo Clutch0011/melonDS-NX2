@@ -733,7 +733,7 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
             return action;
         if (down & HidNpadButton_A)
             StartCapture(b);
-        else if ((down & HidNpadButton_X) && Cfg.GetBind(b, GameKeyName))
+        else if ((down & HidNpadButton_X) && Config::BindClearable(b) && Cfg.GetBind(b, GameKeyName))
         {
             SetBind(b, 0);
             action = Action::Changed;
@@ -1708,7 +1708,7 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         if (BindChangeable(b))
         {
             add("A", "Change", HidNpadButton_A);
-            if (Cfg.GetBind(b, GameKeyName))
+            if (Config::BindClearable(b) && Cfg.GetBind(b, GameKeyName))
                 add("X", "Clear", HidNpadButton_X);
             if (!GameKeyName.empty() ? Cfg.OverridesBind(b, GameKeyName) : Cfg.GetBind(b) != Binding(b).Default)
                 add("Y", GameKeyName.empty() ? "Default" : "Use all games", HidNpadButton_Y);

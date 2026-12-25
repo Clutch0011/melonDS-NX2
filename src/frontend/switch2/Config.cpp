@@ -579,6 +579,8 @@ BindValues Config::DefaultBinds()
 void Config::SetBind(Bind id, u64 buttons)
 {
     buttons &= Button::All;
+    if (!buttons && !BindClearable(id))
+        return;
     if (Binds[(size_t)id] != buttons)
     {
         Binds[(size_t)id] = buttons;
@@ -652,6 +654,8 @@ void Config::ParseLine(Section& section, const std::string& key, const std::stri
         if (!ButtonsFromText(value, buttons))
             LogPrint("config: line %d: \"%s\" is not a list of buttons for %s; using %s\n",
                      line, value.c_str(), key.c_str(), global ? "the default" : "the one for all games");
+        else if (global && !(buttons & Button::All) && !BindClearable(b->Id))
+            LogPrint("config: line %d: %s cannot be without buttons; using the default\n", line, key.c_str());
         else if (global)
             Binds[(size_t)b->Id] = buttons & Button::All;
         else if (BindPerGame(b->Id))
