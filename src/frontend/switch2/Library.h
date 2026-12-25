@@ -76,13 +76,15 @@ public:
     // is in it, its category (the one to open after OpenSettingsCategory),
     // going there, and going back to where the player was before.
     // Not while the question to exit is open: the cursor is in that.
-    bool AtSettings() const { return CurrentPage == Page::Settings && FocusOn == Focus::Content && !ExitPrompt.Open; }
+    bool AtSettings() const { return CurrentPage == Page::Settings && FocusOn == Focus::Content && !Prompt.Open; }
     int SettingsCategory() const { return CategoryIndex; }
     void ShowSettings(int category);
     void LeaveSettings();
 
     // A line shown in the footer, such as a load error.
     void SetMessage(const std::string& message) { Message = message; }
+    // A window over the library, until OK.
+    void ShowNotice(const std::string& title, const std::string& text);
     void SetJITAvailable(bool available) { JITAvailable = available; }
     // The BIOS files, for the firmware page (read again when it opens).
     void SetBios(const BiosStatus& bios) { Bios = bios; }
@@ -246,7 +248,7 @@ private:
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
 
-    Question ExitPrompt;   // the plus button's
+    Question Prompt;       // the plus button's, or ShowNotice's
     int CategoryIndex = 0; // AtSettings
     // Where ShowSettings was called from, until the player picks a page.
     bool HaveBackPage = false;

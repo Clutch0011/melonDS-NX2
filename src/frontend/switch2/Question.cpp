@@ -34,7 +34,7 @@ Question::Answer Question::Update(u64 down, u64 nav)
     if (nav & (HidNpadButton_Left | HidNpadButton_StickLLeft))
         Choice = 0;
     else if (nav & (HidNpadButton_Right | HidNpadButton_StickLRight))
-        Choice = 1;
+        Choice = Buttons() - 1;
     if (!(down & (HidNpadButton_A | HidNpadButton_B)))
         return Answer::None;
     Open = false;
@@ -43,7 +43,7 @@ Question::Answer Question::Update(u64 down, u64 nav)
 
 bool Question::Tap(float x, float y)
 {
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < Buttons(); i++)
     {
         if (x >= ButtonX[i] && x < ButtonX[i] + ButtonW && y >= ButtonY && y < ButtonY + ButtonH)
         {
@@ -76,9 +76,9 @@ void Question::Render(UiRender& ui, UiFont& font)
     ButtonW = bw;
     ButtonH = bh;
     ButtonY = by;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < Buttons(); i++)
     {
-        const float bx = x + w - 32 - bw - (1 - i) * (bw + 16);
+        const float bx = x + w - 32 - bw - (Buttons() - 1 - i) * (bw + 16);
         ButtonX[i] = bx;
         const bool sel = Choice == i;
         ui.Rect(bx, by, bw, bh, sel ? c.Chip : c.Active, bh / 2);

@@ -23,6 +23,8 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <switch/types.h>
 #include "Config.h"
@@ -306,6 +308,20 @@ public:
     // True once after the Switch's microphone did not open.
     bool TakeMicFailure() { return HostMic.TakeFailure(); }
 
+    // The writing of the game's save, and of the GBA game's in the slot: when
+    // it starts to fail (it is tried again every two seconds), and when it
+    // works again. Each once.
+    enum class SaveNotice
+    {
+        None,
+        Failed,
+        Written,
+    };
+    SaveNotice TakeSaveNotice();
+    // The save files whose last changes were lost since the last call: they
+    // could not be written when the game ended or the GBA game was taken out.
+    std::vector<std::string> TakeLostSaves() { return std::exchange(LostSaves, {}); }
+
     // The GBA slot, as the Qt frontend's Cart menu (a DS only: the DSi has
     // none). InsertGba takes out what is there and puts the cartridge of
     // gba in: a GBA game (its save, the .sav next to its ROM, kept up to date
@@ -402,6 +418,11 @@ private:
     std::string GbaGameTitle;
     std::string GbaNote;
     std::unique_ptr<SaveManager> GbaSave;
+    // Ends save, which goes into LostSaves if its last changes could not be
+    // written.
+    void CloseSave(std::unique_ptr<SaveManager>& save);
+    std::vector<std::string> LostSaves; // file names
+    bool SaveFailureTold = false;       // by TakeSaveNotice
     u32 GuitarKeys = 0;
     bool RumbleMoved = false;
     bool StopReasonGba = false;

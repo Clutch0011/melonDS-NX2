@@ -80,6 +80,7 @@ namespace
 constexpr u64 kFastForwardBudgetUS = 15000;
 // How long a message stays up, and how long it fades.
 constexpr u64 kToastMS = 1800;
+constexpr u64 kSaveToastMS = 4000; // a save that could not be written
 constexpr u64 kToastFadeMS = 300;
 // The speed shown during fast-forward: measured over the last two of these
 // steps, so that the number follows the game but can still be read.
@@ -542,10 +543,10 @@ int main(int argc, char* argv[])
     // fast-forward is on and there is no other message, its speed.
     std::string toastText;
     u64 toastUntilMS = 0;
-    auto showToast = [&](const std::string& text)
+    auto showToast = [&](const std::string& text, u64 ms = kToastMS)
     {
         toastText = text;
-        toastUntilMS = TimeMS() + kToastMS;
+        toastUntilMS = TimeMS() + ms;
         LogPrint("message: %s\n", text.c_str());
     };
     auto drawToast = [&](UiRender& r)
@@ -579,6 +580,8 @@ int main(int argc, char* argv[])
     u64 lastFrameEnd = 0;
     u64 lastSwapUS = 0; // the previous frame's eglSwapBuffers
     bool gpuMaxHeldBack = false; // GPU clock Maximum chosen, but on battery (see applySettings)
+
+    SwappedSizing swappedSizing; // the Swap screens hotkey's
 
     // Puts the settings that take effect at once into place: those of the
     // running game (its own over those of all games), or of all games
@@ -679,7 +682,11 @@ int main(int argc, char* argv[])
             LogPrint("lang: %s\n", LanguageName(language));
         }
         tilt.SetActive(get(SettingId::AutoRotate) != 0);
-        video.SetDisplay(DisplayFrom(v, tilt.Turn()));
+        DisplaySettings display = DisplayFrom(v, tilt.Turn());
+        if (!inGame)
+            swappedSizing.Clear();
+        swappedSizing.Apply(display);
+        video.SetDisplay(display);
         rotateButtons = get(SettingId::RotateButtons) != 0;
         controls.SetBindings(config.EffectiveBinds(inGame ? currentGame : ""), get(SettingId::FastForwardMode) == kFastForwardToggle);
         static const int kFastForwardFrames[] = {2, 3, 4, 0};
@@ -889,6 +896,13 @@ int main(int argc, char* argv[])
         currentGame.clear();
         gbaError.clear();
         applySettings(); // back to those of all games, the clock to the system's
+        if (const std::vector<std::string> lost = emu.TakeLostSaves(); !lost.empty())
+        {
+            std::string text = T("What the game saved last could not be written to the SD card and is lost. Check the card's free space and condition.");
+            for (const std::string& name : lost)
+                text += "\n" + name;
+            library->ShowNotice(T("The save could not be written"), text);
+        }
     };
 
     // The in-game menu: the game waits (no frames, no sound, no latency
@@ -1059,6 +1073,21 @@ int main(int argc, char* argv[])
         }
         if (emu.TakeMicFailure())
             showToast(T("The microphone did not open"));
+        // Not over the menu, which has no such messages: once it is closed.
+        if (inGame && !inMenu)
+        {
+            switch (emu.TakeSaveNotice())
+            {
+            case Emulator::SaveNotice::Failed:
+                showToast(T("The save could not be written; trying again"), kSaveToastMS);
+                break;
+            case Emulator::SaveNotice::Written:
+                showToast(T("The save was written"));
+                break;
+            case Emulator::SaveNotice::None:
+                break;
+            }
+        }
         if (std::string note; netProbe.TakeNotice(note))
             library->SetMessage(note);
         if (std::string note; micProbe.TakeNotice(note))
@@ -1487,19 +1516,9 @@ int main(int argc, char* argv[])
         if (ctl.SwapScreens)
         {
             // The other screen large, for this game only (as in the Switch 1
-            // port): Settings > Display keeps its value.
+            // port): Settings > Display keeps its value (see SwappedSizing).
             DisplaySettings display = video.GetDisplay();
-            const ScreenSizing guess = video.AutoSizingGuess();
-            switch (display.Sizing)
-            {
-            case screenSizing_Even: display.Sizing = guess == screenSizing_Even ? screenSizing_EmphTop : guess; break;
-            case screenSizing_EmphTop: display.Sizing = screenSizing_EmphBot; break;
-            case screenSizing_EmphBot: display.Sizing = screenSizing_EmphTop; break;
-            case screenSizing_Auto: display.Sizing = guess == screenSizing_EmphBot ? screenSizing_EmphTop : screenSizing_EmphBot; break;
-            case screenSizing_TopOnly: display.Sizing = screenSizing_BotOnly; break;
-            case screenSizing_BotOnly: display.Sizing = screenSizing_TopOnly; break;
-            default: break;
-            }
+            swappedSizing.Press(display, video.AutoSizingGuess());
             video.SetDisplay(display);
             const bool top = display.Sizing == screenSizing_EmphTop || display.Sizing == screenSizing_TopOnly;
             showToast(T(top ? "Top screen large" : "Bottom screen large"));

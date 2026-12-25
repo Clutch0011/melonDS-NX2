@@ -85,6 +85,15 @@ SaveManager::SaveManager(const std::string& path, const std::string& backupPath)
 
 SaveManager::~SaveManager()
 {
+    Finish();
+}
+
+bool SaveManager::Finish()
+{
+    if (Finished)
+        return !Failing;
+    Finished = true;
+
     // Take this frame's changes too, then stop the writer thread and write
     // whatever it has not written yet.
     CheckFlush();
@@ -98,6 +107,7 @@ SaveManager::~SaveManager()
     }
 
     FlushSecondaryBuffer(false);
+    return !Failing;
 }
 
 void SaveManager::RequestFlush(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen)
@@ -233,6 +243,8 @@ void SaveManager::FlushSecondaryBuffer(bool retryOnFailure)
 
     const u64 start = TimeUS();
     const bool ok = (BackupPath.empty() || BackupDone) && ReplaceFile(Path, data.data(), data.size());
+
+    Failing = !ok;
 
     mutexLock(&SecondaryBufferLock);
     if (ok)

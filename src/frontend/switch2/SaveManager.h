@@ -41,7 +41,7 @@ namespace Switch2
 //   not changed the save for kFlushDelayMS. A game writes its save in many
 //   small pieces; this turns them into one file write, and the emulation
 //   thread does not wait for it.
-// - The destructor writes whatever is still pending.
+// - Finish, or the destructor, writes whatever is still pending.
 //
 // The file is replaced as a whole (ReplaceFile): a full card, or the console
 // going off meanwhile, does not leave a part of a save.
@@ -66,6 +66,13 @@ public:
     // Both on the emulation thread.
     void RequestFlush(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen);
     void CheckFlush();
+
+    // Whether the last try to write the file failed. The writer thread tries
+    // again every kFlushDelayMS meanwhile.
+    bool IsFailing() const { return Failing; }
+    // Stops the writer thread and writes what is still pending, once. False
+    // if that failed: those changes are lost.
+    bool Finish();
 
 private:
     static void ThreadEntry(void* arg);
@@ -96,8 +103,11 @@ private:
     // When CheckFlush last copied changes (TimeMS), or 0 if nothing is pending.
     std::atomic<u64> TimeAtLastFlushRequest {0};
 
+    std::atomic<bool> Failing {false};
+
     std::atomic<bool> Running {false};
     bool WriterStarted = false;
+    bool Finished = false;
     ::Thread Writer;
 };
 
