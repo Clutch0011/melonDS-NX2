@@ -378,6 +378,11 @@ private:
     // stay where they were. (Not with vertical or hybrid at 90 or 270 degrees:
     // those made the screens small, and are stacked now.)
     void MoveOldRotation();
+    // The right stick's pointer is on by default, and takes the stick from
+    // everything else set to it (WithPointer). A file from before there was a
+    // pointer, with something set to the stick, starts with it off: for all
+    // games, or for the game whose own buttons they are.
+    void KeepRightStick();
 
     SettingValues Global = Defaults();
     BindValues Binds = DefaultBinds();

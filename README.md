@@ -43,9 +43,10 @@ and play at full speed. DSi mode is experimental.
   (Settings > Audio > Microphone; works docked too). The Switch takes steady noise out of its microphone, so a long
   blow fades at once: holding L Stick Click sends the sound of blowing instead. "Blowing sound only" uses just that,
   as before
-- **Touch with the right stick** (Settings > Input > Right stick pointer, off by default; for all games or per game):
+- **Touch with the right stick** (Settings > Input > Right stick pointer, on by default; for all games or per game):
   the stick moves a pointer over the DS's touch screen, pressing the stick in touches there, and holding it drags. The
-  pointer's speed, style and size can be set; its movement and looks come from Kaizhar
+  pointer's speed, style and size can be set; its movement and looks come from Kaizhar. While it is on, nothing else
+  set to the right stick works, so it starts off for those who had set something to it before
 - **GBA slot**, as on PC: a GBA game (`.gba`, also in zips, with its `.sav` next to it) for DS games that read one,
   such as Pokémon Diamond/Pearl/Platinum's Pal Park, or an add-on: Rumble Pak (the Switch's vibration), Memory
   Expansion Pak, the Boktai solar sensor (sunlight level in the menu or two hotkeys) and Guitar Grip (the D-pad by
@@ -113,7 +114,7 @@ Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a
 | ZL + ZR | In-game menu |
 | ZL + L / ZR + R | Quick save / quick load |
 | ZR | Fast-forward (hold, or toggle in settings); the speed it reaches is shown at the top right |
-| Right stick, R Stick Click | Move a pointer over the touch screen, and touch there (off by default: Settings > Input > Right stick pointer) |
+| Right stick, R Stick Click | Move a pointer over the touch screen, and touch there (Settings > Input > Right stick pointer turns it off) |
 | L Stick Click | Blow into the microphone (hold): the sound of blowing in place of the Switch's microphone |
 
 All buttons and hotkeys can be remapped in Settings > Input, for all games or (except the in-game menu's) for one game in

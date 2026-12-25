@@ -204,7 +204,7 @@ std::vector<SettingDef> MakeSettings()
                  "Moves a pointer over the DS's touch screen with the right stick. Press the stick in to touch, hold "
                  "it to drag. The pointer disappears after 3 seconds without use; a press then only shows it again. "
                  "When on, the stick does nothing else.",
-                 true, 0});
+                 true, 1});
     s.push_back({S::PointerSpeed, C::Input, T::Choice, "pointer.speed", "Pointer speed",
                  "How fast the pointer moves. With the stick pushed all the way it crosses the touch screen in 1, "
                  "0.7, 0.5 or 0.35 seconds; pushed less, it is much slower.",
@@ -762,6 +762,26 @@ void Config::MoveOldRotation()
     }
 }
 
+void Config::KeepRightStick()
+{
+    if (GlobalSection.Values.count(SettingId::StickPointer)) // written by every version that has it
+        return;
+    auto loses = [](const BindValues& binds) { return WithPointer(binds, true) != binds; };
+    auto off = [&](const std::string& name, Section& s) {
+        s.Values[SettingId::StickPointer] = 0;
+        LogPrint("config: the right stick has other buttons in [%s]: its pointer is off there\n", name.c_str());
+        Changed = true;
+    };
+    if (loses(Binds))
+    {
+        off("global", GlobalSection);
+        return;
+    }
+    for (auto& [name, section] : Games)
+        if (!section.Values.count(SettingId::StickPointer) && loses(EffectiveBinds(name)))
+            off(name, section);
+}
+
 void Config::Load()
 {
     Global = Defaults();
@@ -825,6 +845,7 @@ void Config::Load()
     fclose(f);
 
     MoveOldRotation();
+    KeepRightStick();
     for (const auto& [id, value] : GlobalSection.Values)
         if (AllowedForAllGames(id, value))
             Global[(size_t)id] = value;
