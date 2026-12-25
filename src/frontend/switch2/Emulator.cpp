@@ -19,6 +19,7 @@
 #include "Emulator.h"
 
 #include <algorithm>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,6 +54,7 @@
 #include "Config.h"
 #include "Lang.h"
 #include "Log.h"
+#include "SafeFile.h"
 #include "SaveManager.h"
 #include "Util.h"
 
@@ -241,29 +243,41 @@ const char* RendererKindName(RendererKind kind)
 // Larger files are not DS ROMs (the biggest retail cartridge is 512 MiB).
 constexpr long kMaxROMSize = 512 * 1024 * 1024;
 
-static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, u32& length,
-                          long maxSize = kMaxROMSize)
+// What came of reading a file. A save that is there but cannot be read must
+// not pass for none: the game would start without it and write over it.
+enum class FileRead { OK, Missing, Empty, TooLarge, Failed };
+
+// data and length only change when all of the file was read.
+static FileRead ReadFile(const std::string& path, std::unique_ptr<u8[]>& data, u32& length,
+                         long maxSize = kMaxROMSize)
 {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f)
-        return false;
+        return NoSuchFile(path, errno) ? FileRead::Missing : FileRead::Failed;
 
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    if (size <= 0 || size > maxSize)
+    const bool atEnd = fseek(f, 0, SEEK_END) == 0;
+    const long size = atEnd ? ftell(f) : -1;
+    if (size <= 0 || size > maxSize || fseek(f, 0, SEEK_SET) != 0)
     {
         fclose(f);
-        return false;
+        return size == 0 ? FileRead::Empty : size > maxSize ? FileRead::TooLarge : FileRead::Failed;
     }
 
-    data = std::make_unique<u8[]>(size);
-    bool ok = fread(data.get(), size, 1, f) == 1;
+    auto contents = std::make_unique<u8[]>(size);
+    const bool ok = fread(contents.get(), size, 1, f) == 1;
     fclose(f);
+    if (!ok)
+        return FileRead::Failed;
 
+    data = std::move(contents);
     length = (u32)size;
-    return ok;
+    return FileRead::OK;
+}
+
+static bool ReadWholeFile(const std::string& path, std::unique_ptr<u8[]>& data, u32& length,
+                          long maxSize = kMaxROMSize)
+{
+    return ReadFile(path, data, length, maxSize) == FileRead::OK;
 }
 
 // BIOS, firmware and NAND files in the data directory. The DSi files go by
@@ -308,6 +322,14 @@ static const char* FindDataFile(const char* const (&names)[N], bool (*sizeFits)(
         if (sizeFits(FileSizeOf(DataPath(name))))
             return name;
     return nullptr;
+}
+
+void Emulator::RecoverFirmwareFiles()
+{
+    RecoverFile(DataPath(kFirmware));
+    RecoverFile(DataPath(kWifiSettings));
+    for (const char* name : kDSiFirmwareNames)
+        RecoverFile(DataPath(name));
 }
 
 BiosStatus Emulator::CheckBios()
@@ -815,8 +837,23 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     std::string savePath = SavePathForROM(path);
     std::unique_ptr<u8[]> saveData;
     u32 saveLength = 0;
-    if (ReadWholeFile(savePath, saveData, saveLength))
+    RecoverFile(savePath);
+    switch (ReadFile(savePath, saveData, saveLength))
+    {
+    case FileRead::OK:
         Log(LogLevel::Info, "Loaded save %s (%u bytes)\n", savePath.c_str(), saveLength);
+        break;
+    case FileRead::Missing:
+        break;
+    case FileRead::Empty: // nothing in it to lose
+        Log(LogLevel::Warn, "save: %s is empty; the game starts without a save\n", savePath.c_str());
+        break;
+    default:
+        // The game would start without it, and then write over it.
+        Log(LogLevel::Error, "save: %s is there but cannot be read; the game is not started\n", savePath.c_str());
+        err = TF("Could not read %s", FileNameOf(savePath).c_str());
+        return false;
+    }
 
     NDSCart::NDSCartArgs cartArgs {
         .SDCard = std::nullopt,
@@ -992,7 +1029,7 @@ void Emulator::RunFrame()
 void Emulator::CheckSaveFlush()
 {
     // The time this takes (copying a changed save for the writer thread, or
-    // waiting while it writes the file) is "save" in the frame statistics.
+    // waiting while it takes them) is "save" in the frame statistics.
     if (Save)
         Save->CheckFlush();
     if (GbaSave)
@@ -1622,10 +1659,18 @@ bool Emulator::InsertGba(const GbaSlotOptions& gba, std::string& err)
     const std::string savePath = SavePathForROM(gba.RomPath);
     std::unique_ptr<u8[]> save;
     u32 saveLength = 0;
-    if (!ReadWholeFile(savePath, save, saveLength, kMaxGbaSaveSize))
+    RecoverFile(savePath);
+    switch (ReadFile(savePath, save, saveLength, kMaxGbaSaveSize))
     {
-        save.reset();
-        saveLength = 0;
+    case FileRead::TooLarge: // not a GBA save; it is not written either
+        Log(LogLevel::Warn, "gba: %s is too large for a GBA save; not used\n", savePath.c_str());
+        break;
+    case FileRead::Failed:
+        Log(LogLevel::Error, "gba: %s is there but cannot be read\n", savePath.c_str());
+        err = TF("Could not read %s", FileNameOf(savePath).c_str());
+        return false;
+    default:
+        break;
     }
 
     auto cart = GBACart::ParseROM(std::move(rom), romLength, std::move(save), saveLength, this);

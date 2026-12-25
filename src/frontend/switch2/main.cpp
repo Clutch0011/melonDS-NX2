@@ -423,6 +423,7 @@ int main(int argc, char* argv[])
     auto library = std::make_unique<Library>(roms, font, config, StartDirectory());
     library->SetJITAvailable(Emulator::JITAvailable());
     library->SetSystemFonts(systemFonts);
+    Emulator::RecoverFirmwareFiles();
     library->SetBios(Emulator::CheckBios());
     SettingsScreen settings(font, config);
     bool inSettings = false;

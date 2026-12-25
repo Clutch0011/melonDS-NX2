@@ -43,11 +43,15 @@ namespace Switch2
 //   thread does not wait for it.
 // - The destructor writes whatever is still pending.
 //
+// The file is replaced as a whole (ReplaceFile): a full card, or the console
+// going off meanwhile, does not leave a part of a save.
+//
 // Create and destroy it on the emulation (main) thread.
 //
 // With a backup path, the writer first copies the file as it was to that
 // path, once, before its first write (the GBA slot's saves, which other
-// games and emulators share).
+// games and emulators share). While that copy cannot be made, the file is not
+// written.
 class SaveManager
 {
 public:
@@ -68,20 +72,21 @@ private:
     void Run();
     // Writes SecondaryBuffer if it holds changes the file does not have.
     void FlushSecondaryBuffer(bool retryOnFailure);
-    // Copies the file at Path to BackupPath (writer side).
-    void CopyBackup();
+    // Copies the file at Path to BackupPath (writer side). True if there is
+    // nothing to copy.
+    bool CopyBackup();
 
     std::string Path;
     std::string BackupPath;
-    bool BackupDone = false; // writer side (under SecondaryBufferLock)
+    bool BackupDone = false; // writer side
 
     // Emulation thread only.
     std::unique_ptr<u8[]> Buffer;
     u32 Length = 0;
     bool FlushRequested = false;
 
-    // Guarded by SecondaryBufferLock, which the writer thread holds while it
-    // writes the file.
+    // Guarded by SecondaryBufferLock, which the writer thread holds only to
+    // take its copy.
     ::Mutex SecondaryBufferLock;
     std::unique_ptr<u8[]> SecondaryBuffer;
     u32 SecondaryBufferLength = 0;
