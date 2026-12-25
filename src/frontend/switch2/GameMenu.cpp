@@ -1539,8 +1539,8 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     {
         ty = Font.DrawWrapped(ui, g.Card.X + 28, ty, g.Card.W - 56,
                               T("Puts in the add-on this game is known to use: the Rumble Pak, the Memory Expansion "
-                                "Pak or the Guitar Grip. For other games the slot stays empty; a solar sensor or a "
-                                "GBA game you choose yourself."),
+                                "Pak, the Guitar Grip or the Motion Pack. For other games the slot stays empty; a "
+                                "solar sensor or a GBA game you choose yourself."),
                               15, c.Dim) + 10;
         shown = AutoGbaAddon(Game.GameKey);
     }
@@ -1571,6 +1571,15 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     case kGbaGuitar:
         help = "The Guitar Grip of Guitar Hero: On Tour. Its four buttons are in Settings > Input (the D-pad unless "
                "you change them); while it is in the slot, they do nothing else.";
+        break;
+    case kGbaMotion:
+        help = "The Motion Pack of Tony Hawk's Motion, which does not start without it. Tilt the Switch, or the "
+               "controller you play with, as you would the DS. Auto-rotate waits while you play and works again in "
+               "this menu.";
+        break;
+    case kGbaMotionHomebrew:
+        help = "The DS Motion Pak, which some homebrew reads. Tilt the Switch, or the controller you play with, as "
+               "you would the DS. Auto-rotate waits while you play and works again in this menu.";
         break;
     default:
         break;

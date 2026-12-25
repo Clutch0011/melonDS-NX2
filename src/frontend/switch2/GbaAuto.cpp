@@ -49,12 +49,18 @@ struct AutoAddon
 //
 // Not here, to be chosen by hand: the solar sensors (Lunar Knights takes any
 // of the three, each with another effect), the Guitar Grip for Band Hero
-// (which may not need it), and GBA games.
+// (which may not need it), the Motion Pak that some homebrew reads, and GBA
+// games.
 constexpr AutoAddon kAutoAddons[] = {
     {"AOSJ", kGbaNone},   // Osu! Tatakae! Ouendan, which shares Elite Beat Agents' code
     {"CLJJ", kGbaRumble}, // Mario & Luigi RPG 3 (Bowser's Inside Story): in Japan only
 
     {"UBR", kGbaExpansion}, // Nintendo DS Browser, which does not run without it
+
+    // Tony Hawk's Motion, which does not start without it, in all its regions.
+    // Not by three letters: CTWJ is The Tower DS.
+    {"CTWE", kGbaMotion},
+    {"CTWP", kGbaMotion},
 
     // These do not play without it.
     {"YGH", kGbaGuitar}, // Guitar Hero: On Tour

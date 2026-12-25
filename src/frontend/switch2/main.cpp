@@ -51,6 +51,7 @@
 #include "Library.h"
 #include "Log.h"
 #include "MicProbe.h"
+#include "Motion.h"
 #include "NetProbe.h"
 #include "Network.h"
 #include "Perf.h"
@@ -500,6 +501,8 @@ int main(int argc, char* argv[])
     bool inGame = false;
     std::string currentGame; // its Config::GameKey; empty for the firmware
     Tilt tilt;               // for Auto-rotate
+    int autoTurn = 0;        // its turn that counts (Tilt::Turn, held while the player tilts for the motion pak)
+    Motion motion;           // for the Motion Pack or Motion Pak in the GBA slot
     bool rotateButtons = false; // Turn buttons too: the D-pad and buttons turn as far as the DS's pictures
     int menuTurn = 0;        // the same for the D-pad in the menus, as the menus themselves (View::Turn)
     Controls controls;
@@ -689,7 +692,8 @@ int main(int argc, char* argv[])
             LogPrint("lang: %s\n", LanguageName(language));
         }
         tilt.SetActive(get(SettingId::AutoRotate) != 0);
-        video.SetDisplay(DisplayFrom(v, tilt.Turn()));
+        motion.SetActive(emu.MotionPakInserted(), tilt.Active());
+        video.SetDisplay(DisplayFrom(v, autoTurn));
         rotateButtons = get(SettingId::RotateButtons) != 0;
         stickPointer = get(SettingId::StickPointer) != 0;
         touchPointer.SetLook(get(SettingId::PointerSpeed), get(SettingId::PointerStyle), get(SettingId::PointerSize));
@@ -759,6 +763,7 @@ int main(int argc, char* argv[])
         if (!(want == emu.InsertedGba()) && !emu.InsertGba(want, gbaError))
             LogPrint("gba: %s\n", gbaError.c_str());
         controls.SetGuitarGrip(emu.GuitarGripInserted());
+        motion.SetActive(emu.MotionPakInserted(), tilt.Active());
         menu.SetGba(gbaView());
     };
     // The list of GBA ROMs, from the chosen ROM's folder (or zip), the
@@ -1117,12 +1122,18 @@ int main(int argc, char* argv[])
         const u64 down = input.Down();
         const u64 held = input.Held();
 
-        // Auto-rotate.
+        // Auto-rotate. Not while the game is played by tilting the console
+        // (the Motion Pack): the picture then stays as it was, and turns
+        // again in the menu. The first reading always counts.
+        motion.Update();
+        const bool holdTurn = running && motion.OnConsole() && tilt.Known();
         tilt.Update();
-        if (tilt.Active() && tilt.Turn() != video.GetDisplay().Turn)
+        if (!holdTurn)
+            autoTurn = tilt.Turn();
+        if (tilt.Active() && autoTurn != video.GetDisplay().Turn)
         {
             DisplaySettings display = video.GetDisplay();
-            display.Turn = tilt.Turn();
+            display.Turn = autoTurn;
             video.SetDisplay(display);
         }
 
@@ -1564,6 +1575,11 @@ int main(int argc, char* argv[])
             touching = touching || touchPointer.Touching(touchX, touchY);
         }
 
+        // The DS is held as its picture is seen: turned with the console and
+        // by Game rotation. A controller is held the same way as ever.
+        if (motion.Active())
+            emu.SetMotion(motion.Reading((motion.OnConsole() ? shown.Turn : 0) + (int)shown.Rotation));
+
         // One frame, timed by stage (see FrameTiming in Perf.h). With
         // fast-forward, several (2, 3, 4, or for kFastForwardBudgetUS), and
         // the loop does not wait for the screen: the swap then holds it only
@@ -1671,6 +1687,7 @@ int main(int argc, char* argv[])
     stopGame();
     rumble.Stop();
     trace.Step("motion sensors");
+    motion.SetActive(false, false);
     tilt.Shutdown();
     trace.Step("stop the probes");
     micProbe.Stop();

@@ -582,7 +582,7 @@ void AAC_DeInit(AACDecoder* dec) {}
 bool AAC_Configure(AACDecoder* dec, int frequency, int channels) { return false; }
 bool AAC_DecodeFrame(AACDecoder* dec, const void* input, int inputlen, void* output, int outputlen) { return false; }
 
-// The GBA slot's add-ons (Emulator::InsertGba). No Motion Pak: a still DS.
+// The GBA slot's add-ons (Emulator::InsertGba).
 bool Addon_KeyDown(KeyType type, void* userdata)
 {
     return userdata && EmulatorFor(userdata)->OnAddonKey((int)type);
@@ -602,8 +602,7 @@ void Addon_RumbleStop(void* userdata)
 
 float Addon_MotionQuery(MotionQueryType type, void* userdata)
 {
-    // At rest, flat: gravity only (as the Qt frontend without a sensor).
-    return type == MotionAccelerationZ ? 9.80665f : 0.0f;
+    return userdata ? EmulatorFor(userdata)->OnMotionQuery((int)type) : 0.0f;
 }
 
 // ---------------------------------------------------------------------------

@@ -993,6 +993,8 @@ void Emulator::Unload()
     GbaNote.clear();
     GuitarKeys = 0;
     RumbleMoved = false;
+    MotionValues = kMotionAtRest;
+    MotionRead = false;
     FirmwareSave.reset();
     FirmwarePath.clear();
 }
@@ -1566,6 +1568,8 @@ int AddonType(int kind)
     case kGbaSolar2: return GBAAddon_SolarSensorBoktai2;
     case kGbaSolar3: return GBAAddon_SolarSensorBoktai3;
     case kGbaGuitar: return GBAAddon_GuitarGrip;
+    case kGbaMotion: return GBAAddon_MotionPakRetail;
+    case kGbaMotionHomebrew: return GBAAddon_MotionPakHomebrew;
     default: return 0;
     }
 }
@@ -1580,6 +1584,8 @@ const char* AddonName(int kind)
     case kGbaSolar2: return "solar sensor (Boktai 2)";
     case kGbaSolar3: return "solar sensor (Boktai 3)";
     case kGbaGuitar: return "Guitar Grip";
+    case kGbaMotion: return "Motion Pack (retail)";
+    case kGbaMotionHomebrew: return "Motion Pak (homebrew)";
     default: return "?";
     }
 }
@@ -1729,6 +1735,8 @@ void Emulator::EjectGba()
     GbaGameTitle.clear();
     GuitarKeys = 0;
     RumbleMoved = false;
+    MotionValues = kMotionAtRest;
+    MotionRead = false;
 }
 
 int Emulator::SolarLevel() const
@@ -1759,6 +1767,14 @@ bool Emulator::GuitarGripInserted() const
     return cart && cart->Type() == GBACart::GuitarGrip;
 }
 
+bool Emulator::MotionPakInserted() const
+{
+    if (!NDS || ConsoleDSi)
+        return false;
+    const GBACart::CartCommon* cart = NDS->GetGBACart();
+    return cart && (cart->Type() == GBACart::MotionPakRetail || cart->Type() == GBACart::MotionPakHomebrew);
+}
+
 bool Emulator::TakeRumble()
 {
     const bool moved = RumbleMoved;
@@ -1787,6 +1803,16 @@ void Emulator::OnRumbleStop()
 bool Emulator::OnAddonKey(int key) const
 {
     return key >= 0 && key < 4 && (GuitarKeys & (1u << key));
+}
+
+float Emulator::OnMotionQuery(int type)
+{
+    if (!MotionRead)
+    {
+        MotionRead = true;
+        Log(LogLevel::Info, "gba: the game reads the motion pak\n");
+    }
+    return type >= 0 && type < (int)MotionValues.size() ? MotionValues[type] : 0.f;
 }
 
 void Emulator::LoadRTC()

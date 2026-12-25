@@ -43,6 +43,8 @@ public:
     // View::Turn for the way it is held: 0 landscape, 3 left side up, 1
     // right side up, 2 upside down. On a TV it is 0.
     int Turn() const { return Held; }
+    // Whether there has been a reading since the start.
+    bool Known() const { return !First; }
 
     // The turn for a reading (in G; x to the console's right, y to its top,
     // z out of the screen; at rest it points down), when the picture is
