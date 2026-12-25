@@ -504,7 +504,10 @@ bool GLRenderer2D::IsScreenOn()
     u16 masterbright = GPU2D.Num ? GPU.MasterBrightnessB : GPU.MasterBrightnessA;
     u16 brightmode = masterbright >> 14;
     u16 brightness = masterbright & 0x1F;
-    if ((brightmode == 1 || brightmode == 2) && brightness >= 16)
+    // Switch 2 (NX2): a display capture takes the picture before the master
+    // brightness, so engine A counts as on while it is captured
+    const bool captured = (GPU2D.Num == 0) && GPU.CaptureEnable;
+    if (!captured && (brightmode == 1 || brightmode == 2) && brightness >= 16)
         return false;
 
     u16 layers = GPU2D.LayerEnable | 0x20;
