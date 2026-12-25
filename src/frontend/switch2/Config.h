@@ -161,6 +161,8 @@ enum GbaSlotChoice
     kGbaSolar2,
     kGbaSolar3,
     kGbaGuitar,
+    kGbaMotion,
+    kGbaMotionHomebrew,
     kGbaChoices,
 };
 // What a GBA game in the slot is for, and where its save is (without the

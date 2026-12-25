@@ -347,6 +347,10 @@ public:
     // 2 yellow, 3 blue.
     void SetGuitarKeys(u32 keys) { GuitarKeys = keys; }
     bool GuitarGripInserted() const;
+    // What the Motion Pack or Motion Pak in the slot measures from now on
+    // (Motion::Reading).
+    void SetMotion(const std::array<float, 6>& motion) { MotionValues = motion; }
+    bool MotionPakInserted() const;
     // The Rumble Pak: whether its motor moved since the last call (each
     // move is a pulse of about a frame, see OnRumbleStart).
     bool TakeRumble();
@@ -363,6 +367,7 @@ public:
     void OnRumbleStart(u32 ms);
     void OnRumbleStop();
     bool OnAddonKey(int key) const;
+    float OnMotionQuery(int type);
     // The game wrote the firmware (Platform::WriteFirmware): kept as the
     // Qt frontend keeps it, a dump whole in its file, the built-in
     // firmware's Wi-Fi settings in wfcsettings.bin.
@@ -424,6 +429,11 @@ private:
     std::vector<std::string> LostSaves; // file names
     bool SaveFailureTold = false;       // by TakeSaveNotice
     u32 GuitarKeys = 0;
+    // By Platform::MotionQueryType: a DS lying still, as the Qt frontend
+    // without a sensor.
+    static constexpr std::array<float, 6> kMotionAtRest = {0.f, 0.f, 9.80665f, 0.f, 0.f, 0.f};
+    std::array<float, 6> MotionValues = kMotionAtRest;
+    bool MotionRead = false; // the game has read the pak since it was put in
     bool RumbleMoved = false;
     bool StopReasonGba = false;
     // Made at the first firmware write of a console (few games write).

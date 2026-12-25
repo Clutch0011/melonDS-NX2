@@ -50,11 +50,13 @@ and play at full speed. DSi mode is experimental.
   set to the right stick works, so it starts off for those who had set something to it before
 - **GBA slot**, as on PC: a GBA game (`.gba`, also in zips, with its `.sav` next to it) for DS games that read one,
   such as Pokémon Diamond/Pearl/Platinum's Pal Park, or an add-on: Rumble Pak (the Switch's vibration), Memory
-  Expansion Pak, the Boktai solar sensor (sunlight level in the menu or two hotkeys) and Guitar Grip (the D-pad by
-  default). Auto, the default, puts in the Rumble Pak, Memory Expansion Pak or Guitar Grip for the games known to use
-  it (about 70, by game code), and can be turned off for all games; the rest is chosen for one game, in the in-game
-  menu > GBA slot or the game's settings, and put in again at every start. The game's details in the list show what the
-  slot will hold. Before the GBA save is first written in a session it is copied to `.sav.bak`. The DSi has no GBA slot
+  Expansion Pak, the Boktai solar sensor (sunlight level in the menu or two hotkeys), Guitar Grip (the D-pad by
+  default) and Motion Pack (Tony Hawk's Motion, or the DS Motion Pak of homebrew: tilt the Switch or the controller;
+  Auto-rotate waits meanwhile). Auto, the default, puts in the Rumble Pak, Memory Expansion Pak, Guitar Grip or Motion
+  Pack for the games known to use it (about 70, by game code), and can be turned off for all games; the rest is chosen
+  for one game, in the in-game menu > GBA slot or the game's settings, and put in again at every start. The game's
+  details in the list show what the slot will hold. Before the GBA save is first written in a session it is copied to
+  `.sav.bak`. The DSi has no GBA slot
 - **Firmware settings are saved** as on PC: changes a game or the DS menu makes (user settings, WFC connections) are
   written back into `firmware.bin` (keep a copy of your dump) or, with the built-in firmware, into `wfcsettings.bin`
 - **Settings** for all games or per game (emulation, display, audio, input, performance, interface), stored in

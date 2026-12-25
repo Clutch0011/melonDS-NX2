@@ -25,6 +25,7 @@ set(SOURCES_SWITCH2
     RomInfo.cpp
     Theme.cpp
     Tilt.cpp
+    Motion.cpp
     UiFont.cpp
     UiIcons.cpp
     UiSound.cpp

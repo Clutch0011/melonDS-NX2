@@ -84,16 +84,19 @@ std::vector<SettingDef> MakeSettings()
                  "ROM, in the format of melonDS on PC. Choose the codes in the menu during the game.",
                  true, 0});
     s.push_back({S::GbaSlot, C::Emulation, T::Choice, "gba.slot", "GBA slot",
-                 "Sets the pak in the DS's GBA slot. Auto puts in the Rumble Pak, the Memory Expansion Pak or the "
-                 "Guitar Grip for a game known to use it, and nothing for the others. A GBA game unlocks extras "
-                 "in some DS games (Pok\xC3\xA9mon Diamond, Pearl, Platinum, HeartGold and SoulSilver...); its ROM "
-                 "can be chosen in the GBA game row below or in the in-game menu under GBA slot. The add-ons: the "
-                 "Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), Boktai's solar sensor "
-                 "and the Guitar Grip (Guitar Hero: On Tour). Not available in DSi mode.",
+                 "Sets the pak in the DS's GBA slot. Auto puts in the Rumble Pak, the Memory Expansion Pak, the "
+                 "Guitar Grip or the Motion Pack for a game known to use it, and nothing for the others. A GBA game "
+                 "unlocks extras in some DS games (Pok\xC3\xA9mon Diamond, Pearl, Platinum, HeartGold and "
+                 "SoulSilver...); its ROM can be chosen in the GBA game row below or in the in-game menu under GBA "
+                 "slot. The add-ons: the Rumble Pak (the Switch vibrates), the Memory Expansion Pak (DS Browser), "
+                 "Boktai's solar sensor, the Guitar Grip (Guitar Hero: On Tour) and the Motion Pack (Tony Hawk's "
+                 "Motion). Not available in DSi mode.",
                  true, kGbaAuto,
-                 {"auto", "none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar"},
+                 {"auto", "none", "game", "rumble", "expansion", "solar1", "solar2", "solar3", "guitar",
+                  "motion", "motion_homebrew"},
                  {"Auto", "Empty", "GBA game", "Rumble Pak", "Memory Expansion Pak", "Solar sensor (Boktai 1)",
-                  "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip"}});
+                  "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip", "Motion Pack",
+                  "Motion Pak (homebrew)"}});
 
     // -------------------------------------------------------------- Display
     s.push_back({S::AutoRotate, C::Display, T::Toggle, "screen.auto_rotate", "Auto-rotate",

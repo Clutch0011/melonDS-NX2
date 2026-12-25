@@ -1149,9 +1149,15 @@ void GameMenu::DrawEntries(UiRender& ui)
         }
         if (!value.empty())
         {
-            const float vw = Font.Measure(value.c_str(), 15);
+            float vw = Font.Measure(value.c_str(), 15), most = 0;
+            // Some cartridges have long names: the entry's own name comes first.
+            if ((Entry)i == Entry::GbaSlot)
+            {
+                most = right - 12 - (x + 22) - Font.Measure(EntryName(i, LidClosed), 18, FontWeight::Medium) - 1;
+                vw = std::min(vw, most);
+            }
             right -= vw;
-            Font.Draw(ui, right, y + 14, value.c_str(), 15, c.Dim);
+            Font.Draw(ui, right, y + 14, value.c_str(), 15, c.Dim, FontWeight::Regular, most);
             right -= 12;
         }
         const bool dim = (((Entry)i == Entry::SaveStates || (Entry)i == Entry::Cheats) && !Game.HasROM) ||
@@ -1539,8 +1545,8 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     {
         ty = Font.DrawWrapped(ui, g.Card.X + 28, ty, g.Card.W - 56,
                               T("Puts in the add-on this game is known to use: the Rumble Pak, the Memory Expansion "
-                                "Pak or the Guitar Grip. For other games the slot stays empty; a solar sensor or a "
-                                "GBA game you choose yourself."),
+                                "Pak, the Guitar Grip or the Motion Pack. For other games the slot stays empty; a "
+                                "solar sensor or a GBA game you choose yourself."),
                               15, c.Dim) + 10;
         shown = AutoGbaAddon(Game.GameKey);
     }
@@ -1571,6 +1577,15 @@ void GameMenu::DrawGba(UiRender& ui, bool focused)
     case kGbaGuitar:
         help = "The Guitar Grip of Guitar Hero: On Tour. Its four buttons are in Settings > Input (the D-pad unless "
                "you change them); while it is in the slot, they do nothing else.";
+        break;
+    case kGbaMotion:
+        help = "The Motion Pack of Tony Hawk's Motion, which does not start without it. Tilt the Switch, or the "
+               "controller you play with, as you would the DS. Auto-rotate waits while you play and works again in "
+               "this menu.";
+        break;
+    case kGbaMotionHomebrew:
+        help = "The DS Motion Pak, which some homebrew reads. Tilt the Switch, or the controller you play with, as "
+               "you would the DS. Auto-rotate waits while you play and works again in this menu.";
         break;
     default:
         break;
