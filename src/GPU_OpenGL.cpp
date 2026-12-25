@@ -294,6 +294,7 @@ void GLRenderer::Reset()
     MasterBrightnessA = 0;
     MasterBrightnessB = 0;
     CaptureCnt = 0;
+    memset(CaptureInVRAM, 0, sizeof(CaptureInVRAM));
 
     NeedPartialRender = false;
     LastLine = 0;
@@ -552,6 +553,16 @@ void GLRenderer::RenderScreen(int ystart, int yend)
     }
     Aux0VRAMCap = vramcap;
 
+    // Switch 2 (NX2): Golden Sun: Dark Dawn shows each 3D picture for two
+    // frames, first the capture in VRAM, then the copy it made of it in main RAM,
+    // on engine B (GLRenderer2D::CanKeepRows). The copy is at the DS's
+    // resolution and in 15-bit colors, so with the hi-res capture for the first
+    // the picture changed sharpness on every frame. The capture's own data in
+    // VRAM, which the game had read back, is the same picture as the copy.
+    if ((vramcap != -1) && CaptureInVRAM[vramcap >> 2] &&
+        static_cast<GLRenderer2D*>(Rend2D_B.get())->ShowsKeptRows())
+        vramcap = -1;
+
     if (!GPU.ScreensEnabled)
     {
         glClearColor(0, 0, 0, 1);
@@ -671,6 +682,8 @@ void GLRenderer::DoCapture(int ystart, int yend)
         return;
     if (yend > dstheight)
         yend = dstheight;
+
+    CaptureInVRAM[dstblock] = false;
 
     glUseProgram(CaptureShader);
 
@@ -897,6 +910,7 @@ void GLRenderer::SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete)
         Log(LogLevel::Error, "GPU_OpenGL: !!! READING VRAM AS IT IS BEING CAPTURED TO\n");
 
     u8* vram = GPU.VRAM[bank];
+    CaptureInVRAM[bank] = complete && (start == 0) && (len == 3);
 
     glDisable(GL_DITHER);
 

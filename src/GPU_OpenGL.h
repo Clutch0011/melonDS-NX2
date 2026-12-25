@@ -143,6 +143,10 @@ private:
     int LastCapLine {};
     int Aux0VRAMCap {};
 
+    // Switch 2 (NX2): the bank's VRAM holds its last 256x192 capture, read back
+    // (see RenderScreen)
+    bool CaptureInVRAM[4] {};
+
     void SetScaleFactor(int scale);
 
     void RenderScreen(int ystart, int yend);
