@@ -29,9 +29,10 @@ namespace Switch2
 // highest rate without the system's boost mode, which would drop the GPU
 // clock), and the GPU, for the OpenGL renderer.
 //
-// It starts at the system's rate; SetMax() switches. Close() puts back the
-// rate the clock had before SetMax(true), so the next program hbloader starts
-// gets the normal clock.
+// It starts at the system's rate; SetMax() switches. SetMax(false) and Close()
+// put back the system's rate, so the next program hbloader starts gets the
+// normal clock: the one before SetMax(true), or the one the system set
+// meanwhile (it has other rates in the dock).
 class BoostClock
 {
 public:
@@ -59,7 +60,7 @@ private:
     bool Ready = false;
     ClkrstSession Session = {};
     u32 MaxHz = 0;
-    u32 PrevHz = 0; // the rate before SetMax(true)
+    u32 PrevHz = 0; // the system's rate, to go back to
     u32 LastHz = 0; // the rate Check() saw last
     bool WantMax = false;
 };
