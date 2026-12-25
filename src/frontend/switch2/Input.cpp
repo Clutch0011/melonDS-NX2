@@ -65,6 +65,13 @@ void Input::Update()
     }
 }
 
+void Input::GetRightStick(float& x, float& y) const
+{
+    const HidAnalogStickState stick = padGetStickPos(&Pad, 1);
+    x = (float)stick.x / JOYSTICK_MAX;
+    y = (float)stick.y / JOYSTICK_MAX;
+}
+
 bool Input::GetTouch(int surfaceWidth, int surfaceHeight, int& x, int& y) const
 {
     if (!Touching)

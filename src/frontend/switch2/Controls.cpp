@@ -115,7 +115,7 @@ ControlsFrame Controls::Update(u64 held)
         // start no lasting one: after ZL + ZR, letting go of ZL first does
         // not fast-forward on ZR.
         const bool guitar = IsGuitar(h);
-        const bool continuous = guitar || b == Bind::Mic || (b == Bind::FastForward && ffHold);
+        const bool continuous = guitar || b == Bind::Mic || b == Bind::PointerTouch || (b == Bind::FastForward && ffHold);
         // A grip button counts the buttons held, not all of its own.
         const u64 own = guitar ? (held & mask[h]) : mask[h];
         if (continuous && (own & Consumed))
@@ -139,6 +139,7 @@ ControlsFrame Controls::Update(u64 held)
     out.SunUp = fired[Hotkey(Bind::SunUp)];
     out.SunDown = fired[Hotkey(Bind::SunDown)];
     out.Mic = effective[Hotkey(Bind::Mic)];
+    out.PointerTouch = effective[Hotkey(Bind::PointerTouch)];
     if (ffHold)
         out.FastForward = effective[Hotkey(Bind::FastForward)];
     else

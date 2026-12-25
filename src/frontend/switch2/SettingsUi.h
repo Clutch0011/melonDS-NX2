@@ -165,6 +165,7 @@ private:
     // whose buttons then do nothing else (false for all games).
     bool HasGuitarGrip(int slot) const;
     ButtonMap::Grip GripShown() const; // on the pictures of the buttons
+    BindValues ButtonsShown() const;
     bool Changeable() const; // the selected row is a setting that can change
     bool BindChangeable(Bind bind) const; // here; Menu is for all games only
     void SetBind(Bind bind, u64 buttons); // for all games or this one

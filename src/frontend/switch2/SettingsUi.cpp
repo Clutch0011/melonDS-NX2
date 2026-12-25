@@ -309,6 +309,11 @@ ButtonMap::Grip SettingsScreen::GripShown() const
     return HasGuitarGrip(Value(SettingId::GbaSlot)) ? ButtonMap::Grip::In : ButtonMap::Grip::Out;
 }
 
+BindValues SettingsScreen::ButtonsShown() const
+{
+    return WithPointer(Cfg.EffectiveBinds(GameKeyName), Value(SettingId::StickPointer) != 0);
+}
+
 void SettingsScreen::BuildRows()
 {
     Rows.clear();
@@ -330,6 +335,10 @@ void SettingsScreen::BuildRows()
     {
         const SettingDef& d = Setting((SettingId)i);
         if (d.Category != cat)
+            continue;
+        // How the pointer is, only when there is one.
+        if ((d.Id == SettingId::PointerSpeed || d.Id == SettingId::PointerStyle || d.Id == SettingId::PointerSize) &&
+            !Value(SettingId::StickPointer))
             continue;
         Row r;
         r.Id = d.Id;
@@ -359,6 +368,8 @@ void SettingsScreen::BuildRows()
         for (Bind b : BindingRows())
         {
             if (b >= Bind::GuitarGreen && b <= Bind::GuitarBlue && !grip)
+                continue;
+            if (b == Bind::PointerTouch && !Value(SettingId::StickPointer))
                 continue;
             Row r;
             r.IsSetting = false;
@@ -1068,7 +1079,7 @@ void SettingsScreen::Render(UiRender& ui)
     if (Shown == Level::Map)
     {
         DrawHeader(ui);
-        ButtonMap::DrawLarge(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), Cfg.Effective(GameKeyName),
+        ButtonMap::DrawLarge(ui, Font, ButtonsShown(), GripShown(), Cfg.Effective(GameKeyName),
                              Held, kHeaderH + 8, Layout().Footer.Y - 14);
         DrawFooter(ui);
         return;
@@ -1632,8 +1643,10 @@ void SettingsScreen::DrawButtons(UiRender& ui)
     Bind selected = r.IsBind ? r.BindId : Bind::Count;
     if (r.IsSetting && (r.Id == SettingId::FastForwardMode || r.Id == SettingId::FastForwardSpeed))
         selected = Bind::FastForward;
+    if (r.IsSetting && r.Id >= SettingId::StickPointer && r.Id <= SettingId::PointerSize)
+        selected = Bind::PointerTouch;
     const Box box = Layout().Map;
-    ButtonMap::DrawSmall(ui, Font, Cfg.EffectiveBinds(GameKeyName), GripShown(), selected, box.X, box.Y, box.W, box.H);
+    ButtonMap::DrawSmall(ui, Font, ButtonsShown(), GripShown(), selected, box.X, box.Y, box.W, box.H);
 }
 
 void SettingsScreen::DrawGripNote(UiRender& ui)
@@ -1657,7 +1670,7 @@ void SettingsScreen::DrawGripNote(UiRender& ui)
     const float h = told ? full : kPad + kTitleH + kGripH + 4, y = bottom - h;
     ui.Rect(x, y, w, h, c.Ground, 14);
     Font.Draw(ui, textX, y + kPad, T("The buttons change"), 17, c.Accent, FontWeight::Medium, textW);
-    ButtonMap::DrawGrip(ui, Font, Cfg.EffectiveBinds(GameKeyName), textX, y + kPad + kTitleH + kGripH / 2 - 2, textW);
+    ButtonMap::DrawGrip(ui, Font, ButtonsShown(), textX, y + kPad + kTitleH + kGripH / 2 - 2, textW);
     if (told)
         Font.DrawWrapped(ui, textX, y + kPad + kTitleH + kGripH, textW, text, kSize, c.Ink);
     GripNoteTop = y;

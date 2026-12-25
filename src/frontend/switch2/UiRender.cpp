@@ -325,6 +325,15 @@ void UiRender::SetTurn(int turns, float x, float y)
     TurnY = roundf(y * PixelScale);
 }
 
+void UiRender::SetInvert(bool on)
+{
+    Flush();
+    if (on)
+        glBlendFuncSeparate(GL_ONE_MINUS_DST_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE);
+    else
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 void UiRender::PushClip(float x, float y, float w, float h)
 {
     Flush();

@@ -51,6 +51,19 @@ struct View
         }
     }
 
+    // A direction on the surface, x to the right and y down, in the view.
+    void DirectionFromSurface(float& x, float& y) const
+    {
+        const float sx = x, sy = y;
+        switch (Turn & 3)
+        {
+        case 1: x = sy; y = -sx; break;
+        case 2: x = -sx; y = -sy; break;
+        case 3: x = -sy; y = sx; break;
+        default: break;
+        }
+    }
+
     // A rectangle of the view on the surface, both from the top left.
     void RectToSurface(int& x, int& y, int& w, int& h) const
     {

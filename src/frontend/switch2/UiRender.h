@@ -77,6 +77,10 @@ public:
     // clockwise, until it is set back to 0 (text that stands sideways).
     void SetTurn(int turns, float x = 0.f, float y = 0.f);
 
+    // Images drawn next turn the colors under them into their opposites, as
+    // far as they are white, until it is set back to false.
+    void SetInvert(bool on);
+
     // Drawing outside the rectangle is cut away until the matching PopClip.
     void PushClip(float x, float y, float w, float h);
     void PopClip();

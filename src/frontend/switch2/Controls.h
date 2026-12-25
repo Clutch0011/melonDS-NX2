@@ -40,6 +40,7 @@ struct ControlsFrame
     // States.
     bool FastForward = false; // while held, or toggled on
     bool Mic = false;         // while held
+    bool PointerTouch = false; // while held (TouchPointer)
     u32 GuitarKeys = 0;       // the Guitar Grip's buttons held: bit 0 green ... 3 blue
 };
 
@@ -59,6 +60,7 @@ class Controls
 public:
     Controls() { Reset(); }
 
+    // binds: as WithPointer (Config.h) gives them.
     void SetBindings(const BindValues& binds, bool fastForwardToggle);
     // With the Guitar Grip in the GBA slot, its buttons work (each while any
     // of its Switch buttons is held, as a DS key) and those buttons then do
