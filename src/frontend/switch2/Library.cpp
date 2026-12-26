@@ -884,13 +884,16 @@ void Library::RefreshInfo(Item& item)
     else if (!Roms.Get(item.Path, info))
         return;
     item.InfoGen = gen;
-    const bool iconChanged = !item.HaveInfo || memcmp(info.Icon, item.Info.Icon, sizeof(info.Icon)) != 0;
+    const bool iconChanged = !item.HaveInfo || info.Animation != item.Info.Animation ||
+                             memcmp(info.Icon, item.Info.Icon, sizeof(info.Icon)) != 0;
     item.Info = info;
     item.HaveInfo = true;
     if (iconChanged || !item.Icon.Id)
     {
         UiRender::DeleteTexture(item.Icon);
-        if (info.HasIcon)
+        if (info.Animation)
+            item.Icon = UiRender::CreateTexture(32, 32 * info.Animation->Pictures, info.Animation->Pixels.data(), true);
+        else if (info.HasIcon)
             item.Icon = UiRender::CreateTexture(32, 32, info.Icon, true);
     }
 }
@@ -1256,7 +1259,7 @@ void Library::DrawIcon(UiRender& ui, const Item& item, float x, float y, float s
         // Whole steps of the 32-pixel icon keep its pixels even.
         const float inner = floorf(size / 32.f) * 32.f;
         const float off = floorf((size - inner) * 0.5f);
-        ui.Image(item.Icon, x + off, y + off, inner, inner);
+        ui.Picture(item.Icon, item.Info.Animation ? item.Info.Animation->PictureAt(TimeMS()) : 0, x + off, y + off, inner);
     }
     else
     {

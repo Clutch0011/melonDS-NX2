@@ -27,6 +27,7 @@
 #include "ARCodeFile.h"
 #include "GbaAuto.h"
 #include "Lang.h"
+#include "RomInfo.h"
 #include "Theme.h"
 #include "UiFont.h"
 #include "UiSound.h"
@@ -98,7 +99,9 @@ void GameMenu::Open(const GameInfo& info)
 {
     Close();
     Game = info;
-    if (info.Icon)
+    if (info.Animation)
+        Icon = UiRender::CreateTexture(32, 32 * info.Animation->Pictures, info.Animation->Pixels.data(), true);
+    else if (info.Icon)
         Icon = UiRender::CreateTexture(32, 32, info.Icon, true);
     Game.Icon = nullptr; // the caller's; the texture has it now
     Selected = Entry::Continue;
@@ -1093,7 +1096,7 @@ void GameMenu::DrawEntries(UiRender& ui)
     const float iconSize = 64, ix = 20, iy = g.Panel.Y + 22;
     ui.Rect(ix, iy, iconSize, iconSize, c.IconTile, 10);
     if (Icon.Id)
-        ui.Image(Icon, ix, iy, iconSize, iconSize);
+        ui.Picture(Icon, Game.Animation ? Game.Animation->PictureAt(TimeMS()) : 0, ix, iy, iconSize);
     const float tx = ix + iconSize + 16, tw = g.Panel.W - tx - 16;
     Font.Draw(ui, tx, iy + 8, Game.Title.c_str(), 19, c.Ink, FontWeight::Medium, tw);
     Font.Draw(ui, tx, iy + 38, Game.Detail.c_str(), 14, c.Dim, FontWeight::Regular, tw);

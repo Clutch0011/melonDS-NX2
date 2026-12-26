@@ -30,7 +30,8 @@ and play at full speed. DSi mode is experimental.
   default)
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
-  banner icon, title, game code, region, save info and last played time. Banners are read in the background and cached
+  banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
+  Banners are read in the background and cached
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
 - **Internet connection** for Nintendo WFC replacement servers, as on PC melonDS: the DS's Wi-Fi traffic through the

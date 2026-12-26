@@ -69,6 +69,8 @@ public:
     void Rect(float x, float y, float w, float h, u32 color, float radius = 0.f);
     void Outline(float x, float y, float w, float h, u32 color, float radius, float thickness);
     void Image(const UiTexture& texture, float x, float y, float w, float h, u32 tint = 0xFFFFFFFF);
+    // One of a texture's square pictures, which are one below the other.
+    void Picture(const UiTexture& texture, int index, float x, float y, float size);
     // An alpha-only glyph of the font atlas, tinted (UiFont).
     void Glyph(GLuint atlas, float x, float y, float w, float h,
                float u0, float v0, float u1, float v1, u32 color);

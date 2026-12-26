@@ -945,6 +945,7 @@ int main(int argc, char* argv[])
         {
             info.Title = library->GameTitle(path, &rom);
             info.Icon = rom.HasIcon ? rom.Icon : nullptr;
+            info.Animation = rom.Animation;
             info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
             info.StateName = FileNameOf(SaveStates::StatePath(path, 1));
             info.Cheats = emu.Cheats();
