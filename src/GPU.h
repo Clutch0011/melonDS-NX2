@@ -570,10 +570,18 @@ public:
     {
         addr &= 0x7FF;
 
+        // Switch 2 (NX2): a write of the value already there changes nothing.
+        // Pokemon Black/White's Game Sync screen writes one color again at every
+        // HBlank, and each write made the OpenGL renderer redraw the screen.
+        const T diff = *(T*)&Palette[addr] ^ val;
+        if (!diff)
+            return;
+
         *(T*)&Palette[addr] = val;
-        if (addr & 0x3FE)
+        // a 32-bit write to color 0 (the backdrop) writes color 1 too
+        if ((addr & 0x3FE) || (u32(diff) >> 16))
             PaletteDirty |= 1 << (addr / VRAMDirtyGranularity);
-        else
+        if (!(addr & 0x3FE))
             PaletteDirty |= 0x10 << (addr / VRAMDirtyGranularity);
     }
 
