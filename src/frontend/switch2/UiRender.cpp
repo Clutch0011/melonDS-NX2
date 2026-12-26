@@ -311,6 +311,15 @@ void UiRender::Image(const UiTexture& texture, float x, float y, float w, float 
     Quad(x, y, w, h, 0, 0, 1, 1, tint, 0.f, 0.f, ModeImage, 0.f);
 }
 
+void UiRender::Picture(const UiTexture& texture, int index, float x, float y, float size)
+{
+    if (!texture.Id)
+        return;
+    UseTexture(texture.Id);
+    const float step = (float)texture.Width / texture.Height;
+    Quad(x, y, size, size, 0, index * step, 1, (index + 1) * step, 0xFFFFFFFF, 0.f, 0.f, ModeImage, 0.f);
+}
+
 void UiRender::Glyph(GLuint atlas, float x, float y, float w, float h,
                      float u0, float v0, float u1, float v1, u32 color)
 {

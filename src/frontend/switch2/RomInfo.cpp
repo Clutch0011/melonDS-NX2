@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 
 #include "NDS_Header.h"
+#include "SPI_Firmware.h"
 
 #include "Archive.h"
 #include "Log.h"
@@ -38,7 +39,11 @@ namespace
 
 constexpr int kThreadPriority = 0x3B; // with the save writer: behind everything that keeps time
 constexpr size_t kStackSize = 0x10000;
-constexpr char kMagic[8] = {'N', 'X', '2', 'R', 'O', 'M', 'C', '2'}; // 2: zips
+constexpr char kMagic[8] = {'N', 'X', '2', 'R', 'O', 'M', 'C', '3'}; // 3: moving icons
+
+// A banner's DSi part: 8 pictures, 8 palettes and 64 steps.
+constexpr size_t kAnimationSize = 8 * 512 + 8 * 32 + 64 * 2;
+static_assert(offsetof(melonDS::NDSBanner, DSiIcon) + kAnimationSize == sizeof(melonDS::NDSBanner));
 
 std::string CachePath()
 {
@@ -118,11 +123,67 @@ void DecodeIcon(const u8* tiles, const u16* palette, u8* rgba)
     }
 }
 
+// The banner's moving icon. A step has its time in 1/60 s (bits 0-7), its
+// picture (8-10) and palette (11-13), and whether it is mirrored, left to
+// right (14) and top to bottom (15); 0 ends the list. Null if nothing moves.
+std::shared_ptr<const IconAnimation> DecodeAnimation(const std::vector<u8>& raw)
+{
+    if (raw.size() != kAnimationSize)
+        return nullptr;
+    const u8* palettes = raw.data() + 8 * 512;
+    const u8* steps = palettes + 8 * 32;
+
+    auto anim = std::make_shared<IconAnimation>();
+    std::vector<u8> looks; // of the pictures made so far: bits 8-15 of a step
+    u32 end = 0;
+    for (int i = 0; i < 64; i++)
+    {
+        u16 step;
+        memcpy(&step, steps + i * 2, 2);
+        if (!step)
+            break;
+        const u8 time = step & 0xFF, look = step >> 8;
+        if (!time)
+            continue;
+        const size_t picture = std::find(looks.begin(), looks.end(), look) - looks.begin();
+        if (picture == looks.size())
+        {
+            looks.push_back(look);
+            anim->Pixels.resize(looks.size() * 32 * 32 * 4);
+            u8* out = anim->Pixels.data() + picture * 32 * 32 * 4;
+            u16 palette[16];
+            memcpy(palette, palettes + ((look >> 3) & 7) * 32, 32);
+            DecodeIcon(raw.data() + (look & 7) * 512, palette, out);
+            u32 row[32];
+            if (look & 0x40)
+            {
+                for (int y = 0; y < 32; y++)
+                {
+                    memcpy(row, out + y * sizeof(row), sizeof(row));
+                    std::reverse(row, row + 32);
+                    memcpy(out + y * sizeof(row), row, sizeof(row));
+                }
+            }
+            if (look & 0x80)
+            {
+                for (int y = 0; y < 16; y++)
+                    std::swap_ranges(out + y * sizeof(row), out + (y + 1) * sizeof(row), out + (31 - y) * sizeof(row));
+            }
+        }
+        end += time;
+        anim->Steps.push_back({(u16)picture, (u16)end});
+    }
+    if (looks.size() < 2)
+        return nullptr;
+    anim->Pictures = (int)looks.size();
+    return anim;
+}
+
 // A ROM's header and banner, read through read(offset, buffer, length),
 // which returns the count read: from a file, or from a ROM in a zip.
 using ReadFn = std::function<size_t(u64 offset, void* out, size_t len)>;
 
-bool ReadRom(const ReadFn& read, u64 size, RomInfo& info, u8* rawIcon)
+bool ReadRom(const ReadFn& read, u64 size, RomInfo& info, RawIcons& raw)
 {
     info = RomInfo();
     info.FileSize = size;
@@ -156,16 +217,28 @@ bool ReadRom(const ReadFn& read, u64 size, RomInfo& info, u8* rawIcon)
             for (int i = 0; i < titles; i++)
                 info.Titles[i] = TitleToUTF8(all[i]);
 
-            memcpy(rawIcon, banner.Icon, 512);
-            memcpy(rawIcon + 512, banner.Palette, 32);
+            memcpy(raw.Icon, banner.Icon, 512);
+            memcpy(raw.Icon + 512, banner.Palette, 32);
             DecodeIcon(banner.Icon, banner.Palette, info.Icon);
             info.HasIcon = true;
+
+            // Only with the right checksum: homebrew and changed ROMs can
+            // have anything there.
+            const u8* moving = &banner.DSiIcon[0][0];
+            if (banner.Version == 0x0103 && got == sizeof(banner) &&
+                melonDS::CRC16(moving, kAnimationSize, 0xFFFF) == banner.CRC16[3])
+            {
+                raw.Animation.assign(moving, moving + kAnimationSize);
+                info.Animation = DecodeAnimation(raw.Animation);
+                if (!info.Animation)
+                    raw.Animation.clear();
+            }
         }
     }
     return true;
 }
 
-bool ReadRomFile(const std::string& path, u64 size, RomInfo& info, u8* rawIcon)
+bool ReadRomFile(const std::string& path, u64 size, RomInfo& info, RawIcons& raw)
 {
     FILE* f = fopen(path.c_str(), "rb");
     if (!f)
@@ -176,12 +249,12 @@ bool ReadRomFile(const std::string& path, u64 size, RomInfo& info, u8* rawIcon)
     }
     const bool ok = ReadRom([&](u64 offset, void* out, size_t len) -> size_t {
         return fseeko(f, (off_t)offset, SEEK_SET) == 0 ? fread(out, 1, len, f) : 0;
-    }, size, info, rawIcon);
+    }, size, info, raw);
     fclose(f);
     return ok;
 }
 
-bool ReadRomInZip(Archive::Zip& zip, const std::string& inner, RomInfo& info, u8* rawIcon)
+bool ReadRomInZip(Archive::Zip& zip, const std::string& inner, RomInfo& info, RawIcons& raw)
 {
     Archive::Member m;
     if (!zip.Find(inner, m))
@@ -190,7 +263,7 @@ bool ReadRomInZip(Archive::Zip& zip, const std::string& inner, RomInfo& info, u8
         return false;
     }
     return ReadRom([&](u64 offset, void* out, size_t len) { return zip.ReadAt(inner, offset, out, len); },
-                   m.Size, info, rawIcon);
+                   m.Size, info, raw);
 }
 
 bool FileStat(const std::string& path, u64& size, u64& mtime)
@@ -340,7 +413,7 @@ void RomInfoCache::Process(const std::string& path)
     if (exists && member)
     {
         if (Archive::Zip* zip = OpenZip(zipPath, size, mtime))
-            ReadRomInZip(*zip, inner, entry.Info, entry.RawIcon);
+            ReadRomInZip(*zip, inner, entry.Info, entry.Raw);
     }
     else if (exists && zipFile)
     {
@@ -359,13 +432,13 @@ void RomInfoCache::Process(const std::string& path)
                 single.StatSize = size;
                 single.MTime = mtime;
                 single.Verified = true;
-                ReadRomInZip(*zip, roms[0].Name, single.Info, single.RawIcon);
+                ReadRomInZip(*zip, roms[0].Name, single.Info, single.Raw);
             }
         }
     }
     else if (exists)
     {
-        ReadRomFile(path, size, entry.Info, entry.RawIcon);
+        ReadRomFile(path, size, entry.Info, entry.Raw);
     }
     else
     {
@@ -452,8 +525,9 @@ void RomInfoCache::Queue(const std::vector<std::string>& paths)
 
 // romcache.bin: the magic, a record count, then per record the path, the
 // file's size and time when read, the ROM's size, flags, game code, the 8
-// titles, (with an icon) its raw tiles and palette and (for a zip) its ROM
-// count and the first one's name. Lengths are u16, numbers little-endian.
+// titles, (with an icon) its raw tiles and palette, (when it moves) the
+// banner's DSi part and (for a zip) its ROM count and the first one's name.
+// Lengths are u16, numbers little-endian.
 void RomInfoCache::LoadFile()
 {
     FILE* f = fopen(CachePath().c_str(), "rb");
@@ -497,13 +571,20 @@ void RomInfoCache::LoadFile()
             ok = readString(e.Info.Titles[t]);
         if (ok && e.Info.HasIcon)
         {
-            ok = fread(e.RawIcon, 1, sizeof(e.RawIcon), f) == sizeof(e.RawIcon);
+            ok = fread(e.Raw.Icon, 1, sizeof(e.Raw.Icon), f) == sizeof(e.Raw.Icon);
             if (ok)
             {
                 u16 palette[16];
-                memcpy(palette, e.RawIcon + 512, 32);
-                DecodeIcon(e.RawIcon, palette, e.Info.Icon);
+                memcpy(palette, e.Raw.Icon + 512, 32);
+                DecodeIcon(e.Raw.Icon, palette, e.Info.Icon);
             }
+        }
+        if (ok && (flags & 16))
+        {
+            e.Raw.Animation.resize(kAnimationSize);
+            ok = fread(e.Raw.Animation.data(), 1, kAnimationSize, f) == kAnimationSize;
+            if (ok)
+                e.Info.Animation = DecodeAnimation(e.Raw.Animation);
         }
         if (ok && e.Info.IsZip)
         {
@@ -561,13 +642,15 @@ void RomInfoCache::SaveFile()
         fwrite(&e.MTime, 8, 1, f);
         fwrite(&e.Info.FileSize, 8, 1, f);
         const u8 flags = (e.Info.Valid ? 1 : 0) | (e.Info.HasIcon ? 2 : 0) | (e.Info.DSi ? 4 : 0) |
-                         (e.Info.IsZip ? 8 : 0);
+                         (e.Info.IsZip ? 8 : 0) | (e.Info.Animation ? 16 : 0);
         fwrite(&flags, 1, 1, f);
         fwrite(e.Info.GameCode, 1, 4, f);
         for (int t = 0; t < RomInfo::Languages; t++)
             writeString(e.Info.Titles[t]);
         if (e.Info.HasIcon)
-            fwrite(e.RawIcon, 1, sizeof(e.RawIcon), f);
+            fwrite(e.Raw.Icon, 1, sizeof(e.Raw.Icon), f);
+        if (e.Info.Animation)
+            fwrite(e.Raw.Animation.data(), 1, kAnimationSize, f);
         if (e.Info.IsZip)
         {
             const s32 roms = e.Info.ZipRoms;

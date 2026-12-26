@@ -32,6 +32,29 @@
 namespace Switch2
 {
 
+// The moving icon in the banner of a DSi-enhanced game.
+struct IconAnimation
+{
+    struct Step
+    {
+        u16 Picture;
+        u16 End; // in 1/60 s from the start
+    };
+    std::vector<Step> Steps;
+    int Pictures = 0;
+    std::vector<u8> Pixels; // the pictures, 32x32 RGBA each, one below the other
+
+    // The picture to show at a time; the steps start again after the last.
+    int PictureAt(u64 ms) const
+    {
+        const u64 time = ms * 60 / 1000 % Steps.back().End;
+        for (const Step& step : Steps)
+            if (time < step.End)
+                return step.Picture;
+        return 0;
+    }
+};
+
 // What the ROM list shows of a ROM file: from its header and banner.
 struct RomInfo
 {
@@ -49,6 +72,14 @@ struct RomInfo
     int ZipRoms = 0;       // how many; -1 when it cannot be read as a zip
     std::string ZipFirst;  // the first one's name in the zip
     u8 Icon[32 * 32 * 4] = {}; // RGBA, palette entry 0 transparent
+    std::shared_ptr<const IconAnimation> Animation; // null for an icon that stands still
+};
+
+// The icons as they are in the banner, for the cache file.
+struct RawIcons
+{
+    u8 Icon[512 + 32] = {};    // the picture and its palette
+    std::vector<u8> Animation; // the DSi pictures, palettes and steps, or empty
 };
 
 namespace Archive { class Zip; }
@@ -90,7 +121,7 @@ private:
         RomInfo Info;
         u64 StatSize = 0;          // the file's size when read (the zip's, for a ROM in one)
         u64 MTime = 0;
-        u8 RawIcon[512 + 32] = {}; // as in the banner, for the cache file
+        RawIcons Raw;
         bool Verified = false;     // checked against the file in this session
     };
 

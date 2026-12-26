@@ -20,6 +20,7 @@
 #define SWITCH2_GAMEMENU_H
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@ namespace Switch2
 {
 
 class UiFont;
+struct IconAnimation;
 
 // The menu over the paused game (the Menu hotkey): a list on the left
 // (Continue, Save states, Cheats, Close lid, Reset, Display, GBA slot,
@@ -86,6 +88,7 @@ public:
         std::string Title;
         std::string Detail;       // the header's second line
         const u8* Icon = nullptr; // 32x32 RGBA, or null
+        std::shared_ptr<const IconAnimation> Animation; // instead of Icon, or null
         bool HasROM = false;      // save states and cheats need one
         std::string StateName;    // "<ROM name>.ml1", for the help text
         melonDS::ARCodeFile* Cheats = nullptr;
