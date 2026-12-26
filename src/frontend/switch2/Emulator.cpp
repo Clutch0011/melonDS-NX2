@@ -56,6 +56,7 @@
 #include "Log.h"
 #include "SafeFile.h"
 #include "SaveManager.h"
+#include "SaveStates.h"
 #include "Util.h"
 
 using namespace melonDS;
@@ -860,7 +861,13 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     std::string savePath = SavePathForROM(path);
     std::unique_ptr<u8[]> saveData;
     u32 saveLength = 0;
-    RecoverFile(savePath);
+    if (!RecoverFile(savePath))
+    {
+        // As a save that cannot be read, below.
+        Log(LogLevel::Error, "save: %s could not be put back; the game is not started\n", savePath.c_str());
+        err = TF("Could not read %s", FileNameOf(savePath).c_str());
+        return false;
+    }
     switch (ReadFile(savePath, saveData, saveLength))
     {
     case FileRead::OK:
@@ -1205,8 +1212,9 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
     const u64 made = TimeUS();
 
     // A whole new file, then in place of the old one (the SD card's file
-    // system does not replace on rename).
-    const std::string temp = path + ".tmp";
+    // system does not replace on rename). Cut off in between, the new one is
+    // found again by SaveStates::ReadSlot.
+    const std::string temp = SaveStates::TempPath(path);
     FILE* f = fopen(temp.c_str(), "wb");
     if (!f)
     {
@@ -1708,7 +1716,12 @@ bool Emulator::InsertGba(const GbaSlotOptions& gba, std::string& err)
     const std::string savePath = SavePathForROM(gba.RomPath);
     std::unique_ptr<u8[]> save;
     u32 saveLength = 0;
-    RecoverFile(savePath);
+    if (!RecoverFile(savePath))
+    {
+        Log(LogLevel::Error, "gba: %s could not be put back\n", savePath.c_str());
+        err = TF("Could not read %s", FileNameOf(savePath).c_str());
+        return false;
+    }
     switch (ReadFile(savePath, save, saveLength, kMaxGbaSaveSize))
     {
     case FileRead::TooLarge: // not a GBA save; it is not written either

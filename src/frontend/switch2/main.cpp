@@ -691,7 +691,12 @@ int main(int argc, char* argv[])
             font.SetLanguage(language);
             LogPrint("lang: %s\n", LanguageName(language));
         }
-        tilt.SetActive(get(SettingId::AutoRotate) != 0);
+        // Auto-rotate starts from the way the picture is turned now: lying
+        // flat, the sensors do not tell.
+        const bool autoRotate = get(SettingId::AutoRotate) != 0;
+        if (autoRotate && !tilt.Active())
+            autoTurn = video.GetDisplay().Turn;
+        tilt.SetActive(autoRotate, autoTurn);
         motion.SetActive(emu.MotionPakInserted(), tilt.Active());
         video.SetDisplay(DisplayFrom(v, autoTurn));
         rotateButtons = get(SettingId::RotateButtons) != 0;
@@ -1378,7 +1383,10 @@ int main(int argc, char* argv[])
                         menu.SetMessage(TF("Saved in slot %d", slot));
                     }
                     else
+                    {
+                        menu.SetSlot(slot, SaveStates::ReadSlot(emu.ROMPath(), slot)); // as it is on the card
                         menu.SetMessage(TF("Not saved in slot %d: %s", slot, err.c_str()), true);
+                    }
                 }
                 else if (emu.LoadStateFile(path, err))
                 {

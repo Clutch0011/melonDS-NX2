@@ -45,7 +45,11 @@ bool ReplaceFile(const std::string& path, const void* data, size_t length);
 // Before a file that ReplaceFile() writes is read: if the last ReplaceFile()
 // was cut off (the console went off), puts the file back in place, and
 // removes what is left over. Not while ReplaceFile() may run for the file.
-void RecoverFile(const std::string& path);
+//
+// False if the file could not be put back: its contents are on the card, but
+// under the other names, and the file is not there. It must not count as one
+// that never was.
+bool RecoverFile(const std::string& path);
 
 // After fopen() of a file failed with this error (errno): whether that is
 // because there is no such file. False if it is there, or may be: it must

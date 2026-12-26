@@ -76,6 +76,8 @@ bool HasRoomFor(const std::string& path, size_t length)
 bool ReplaceFile(const std::string& path, const void* data, size_t length)
 {
     const std::string fresh = NewName(path), old = OldName(path);
+    // If it cannot put the file back, the old contents stay where they are
+    // until the new ones have the file's name.
     RecoverFile(path);
 
     bool opened = false;
@@ -116,12 +118,12 @@ bool ReplaceFile(const std::string& path, const void* data, size_t length)
     return true;
 }
 
-void RecoverFile(const std::string& path)
+bool RecoverFile(const std::string& path)
 {
     const std::string fresh = NewName(path), old = OldName(path);
     const long long freshSize = SizeOf(fresh), oldSize = SizeOf(old);
     if (freshSize < 0 && oldSize < 0)
-        return;
+        return true;
 
     // Cut off between the two renames: the new contents were all written
     // before the first one. The old ones if the size speaks against that.
@@ -132,7 +134,7 @@ void RecoverFile(const std::string& path)
         LogPrint("save: writing %s was cut off last time; %s %s\n", path.c_str(),
                  ok ? "put back" : "could not put back", useFresh ? "the new contents" : "the ones before");
         if (!ok)
-            return; // both stay
+            return false; // both stay
     }
     else
         LogPrint("save: writing %s was cut off last time; removed what was left\n", path.c_str());
@@ -140,6 +142,7 @@ void RecoverFile(const std::string& path)
     // The file is whole, or there never was one and the new one may not be.
     remove(fresh.c_str());
     remove(old.c_str());
+    return true;
 }
 
 bool NoSuchFile(const std::string& path, int error)

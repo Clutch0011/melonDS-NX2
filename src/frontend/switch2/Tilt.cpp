@@ -75,7 +75,7 @@ void Tilt::StartJoyCon()
         LogPrint("tilt: the Joy-Con sensor did not start (0x%x)\n", rc);
 }
 
-void Tilt::SetActive(bool on)
+void Tilt::SetActive(bool on, int turn)
 {
     if (on == On)
         return;
@@ -84,6 +84,7 @@ void Tilt::SetActive(bool on)
     if (on)
     {
         First = true;
+        Held = Pending = turn & 3;
         From = Source::None;
         StartJoyCon();
         return;

@@ -42,6 +42,8 @@ constexpr int kThumbWidth = 256, kThumbHeight = 192;
 // slot is 1 ... kSlots.
 std::string StatePath(const std::string& romPath, int slot);
 std::string ThumbPath(const std::string& statePath);
+// Where a new state is written before it takes the old one's place.
+std::string TempPath(const std::string& statePath);
 
 struct SlotInfo
 {
@@ -50,14 +52,16 @@ struct SlotInfo
     std::vector<u8> Picture; // kThumbWidth x kThumbHeight RGBA, empty if none
 };
 
-// Reads what the list of slots shows of one slot.
+// Reads what the list of slots shows of one slot. If saving was cut off after
+// the old state was removed and before the new one had its name, the new one
+// gets it now.
 SlotInfo ReadSlot(const std::string& romPath, int slot);
 
 // Writes the thumbnail file of a state just saved (picture: RGBA, or null
 // for none). Returns false if it could not.
 bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture);
 
-// Deletes the state and its thumbnail.
+// Deletes the state, its thumbnail and what a cut-off save left.
 bool DeleteSlot(const std::string& romPath, int slot);
 
 }

@@ -172,6 +172,7 @@ const Entry kItalian[] = {
     {"Turn the JIT recompiler on first.", "Prima attiva il ricompilatore JIT."},
     {"Turn Auto-rotate off first.", "Prima disattiva la rotazione automatica."},
     {"In portrait the screens are always stacked.", "In verticale gli schermi sono sempre sovrapposti."},
+    {"With Game rotation on, the layout is fixed in landscape.", "Con la rotazione del gioco, in orizzontale la disposizione è fissa."},
     {"The software renderer draws at the DS's own resolution: choose OpenGL first.", "Il renderer software disegna alla risoluzione originale del DS: prima scegli OpenGL."},
     {"Only for the OpenGL renderer.", "Solo per il renderer OpenGL."},
     {"Games always start directly: going through the %s menu needs %s in %s.", "I giochi si avviano sempre direttamente: l'avvio dal menu del %s richiede %s in %s."},

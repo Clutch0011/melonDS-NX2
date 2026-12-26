@@ -172,6 +172,7 @@ const Entry kChinese[] = {
     {"Turn the JIT recompiler on first.", "请先开启JIT重编译器。"},
     {"Turn Auto-rotate off first.", "请先关闭自动旋转。"},
     {"In portrait the screens are always stacked.", "竖握时屏幕始终上下排列。"},
+    {"With Game rotation on, the layout is fixed in landscape.", "旋转游戏画面后，横握时布局是固定的。"},
     {"The software renderer draws at the DS's own resolution: choose OpenGL first.", "软件渲染器以DS原本的分辨率绘制：请先选择OpenGL。"},
     {"Only for the OpenGL renderer.", "仅适用于OpenGL渲染器。"},
     {"Games always start directly: going through the %s menu needs %s in %s.", "游戏总是直接启动：要经过%s菜单，需要将%s放在%s中。"},

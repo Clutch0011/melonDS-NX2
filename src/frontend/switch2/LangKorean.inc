@@ -172,6 +172,7 @@ const Entry kKorean[] = {
     {"Turn the JIT recompiler on first.", "먼저 JIT 리컴파일러를 켜세요."},
     {"Turn Auto-rotate off first.", "먼저 자동 회전을 끄세요."},
     {"In portrait the screens are always stacked.", "세로로 들면 화면을 항상 위아래로 놓습니다."},
+    {"With Game rotation on, the layout is fixed in landscape.", "게임 화면을 회전하면 가로에서는 배치가 고정됩니다."},
     {"The software renderer draws at the DS's own resolution: choose OpenGL first.", "소프트웨어 렌더러는 DS 원래 해상도로 그립니다. 먼저 OpenGL을 고르세요."},
     {"Only for the OpenGL renderer.", "OpenGL 렌더러에서만 씁니다."},
     {"Games always start directly: going through the %s menu needs %s in %s.", "게임은 항상 바로 시작합니다. %s 메뉴를 거치려면 %s 파일이 필요합니다(위치: %s)."},

@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "Log.h"
 #include "Util.h"
 
 namespace Switch2
@@ -56,6 +57,37 @@ bool Stat(const std::string& path, u64& size, u64& mtime)
     return true;
 }
 
+// Whether the whole of a state is in the file: the core's header ("MELN", two
+// u16 versions, u32 length) has the file's size.
+bool IsWholeState(const std::string& path, u64 size)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+    u8 header[12];
+    u32 length = 0;
+    const bool read = fread(header, sizeof(header), 1, f) == 1;
+    fclose(f);
+    if (!read || memcmp(header, "MELN", 4) != 0)
+        return false;
+    memcpy(&length, header + 8, 4);
+    return length == size;
+}
+
+// For a slot without its file. Whether it has it now.
+bool Recover(const std::string& path)
+{
+    const std::string temp = TempPath(path);
+    u64 size = 0, mtime = 0;
+    if (!Stat(temp, size, mtime) || !IsWholeState(temp, size))
+        return false; // none, or cut off while it was written
+    const bool ok = rename(temp.c_str(), path.c_str()) == 0;
+    LogPrint("save state: saving %s was cut off; %s\n", path.c_str(), ok ? "put in its place" : "could not be renamed");
+    if (ok)
+        remove(ThumbPath(path).c_str()); // the picture is the old state's
+    return ok;
+}
+
 }
 
 std::string StatePath(const std::string& romPath, int slot)
@@ -69,12 +101,17 @@ std::string ThumbPath(const std::string& statePath)
     return statePath + ".thumb";
 }
 
+std::string TempPath(const std::string& statePath)
+{
+    return statePath + ".tmp";
+}
+
 SlotInfo ReadSlot(const std::string& romPath, int slot)
 {
     SlotInfo info;
     const std::string path = StatePath(romPath, slot);
     u64 size = 0, mtime = 0;
-    if (!Stat(path, size, mtime))
+    if (!Stat(path, size, mtime) && !(Recover(path) && Stat(path, size, mtime)))
         return info;
     info.Exists = true;
     info.SavedAt = mtime;
@@ -135,6 +172,7 @@ bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture)
 bool DeleteSlot(const std::string& romPath, int slot)
 {
     const std::string path = StatePath(romPath, slot);
+    remove(TempPath(path).c_str()); // first: it would take the state's place
     remove(ThumbPath(path).c_str());
     return remove(path.c_str()) == 0 || !FileExists(path);
 }

@@ -32,8 +32,10 @@ class Tilt
 {
 public:
     // Starts or stops the sensors. The first reading after a start counts at
-    // once, later ones when the console has been held so for a moment.
-    void SetActive(bool on);
+    // once, later ones when the console has been held so for a moment. turn:
+    // what Turn() is until the way it is held shows, which it does not while
+    // the console lies flat.
+    void SetActive(bool on, int turn = 0);
     bool Active() const { return On; }
     // Reads the sensors: once a frame while active.
     void Update();

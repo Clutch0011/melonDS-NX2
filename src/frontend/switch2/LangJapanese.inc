@@ -172,6 +172,7 @@ const Entry kJapanese[] = {
     {"Turn the JIT recompiler on first.", "先にJITリコンパイラーをONにしてください。"},
     {"Turn Auto-rotate off first.", "先に自動回転をOFFにしてください。"},
     {"In portrait the screens are always stacked.", "縦向きでは、画面は常に縦に並びます。"},
+    {"With Game rotation on, the layout is fixed in landscape.", "ゲーム画面を回転しているとき、横向きでは配置は固定です。"},
     {"The software renderer draws at the DS's own resolution: choose OpenGL first.", "ソフトウェアレンダラーはDS本来の解像度で描画します。先にOpenGLを選んでください。"},
     {"Only for the OpenGL renderer.", "OpenGLレンダラー専用です。"},
     {"Games always start directly: going through the %s menu needs %s in %s.", "ゲームは常に直接起動します。%sのメニューを経由するには、%sを%sに置く必要があります。"},

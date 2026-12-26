@@ -623,6 +623,10 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     const u64 pressed = down | PendingDown;
     const std::array<int, 9> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
+    // Something else comes over the list now. A finger that is down is lifted
+    // unseen there, or belongs to that when it is back here.
+    if (action != Action::None)
+        Touch.IgnoreTouch();
     const u64 moves = kUp | kDown | kLeft | kRight | kPageUp | kPageDown;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
                         HidNpadButton_Minus;

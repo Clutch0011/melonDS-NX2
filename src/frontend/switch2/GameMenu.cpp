@@ -498,7 +498,8 @@ bool GameMenu::DisplayLocked(SettingId id) const
     case SettingId::SwitchPosition:
         return DisplayValue(SettingId::AutoRotate);
     case SettingId::ScreenLayout:
-        return (Turn & 1) && !(QuarterTurns(DisplayValue(SettingId::GameRotation)) & 1);
+        // As SetupLayout (Display.cpp).
+        return ((Turn ^ QuarterTurns(DisplayValue(SettingId::GameRotation))) & 1) != 0;
     default:
         return false;
     }
@@ -518,8 +519,9 @@ bool GameMenu::ChangeDisplay(int row, int direction, bool wrap)
     const SettingId id = kDisplayRows[row];
     if (DisplayLocked(id))
     {
-        SetMessage(id == SettingId::ScreenLayout ? T("In portrait the screens are always stacked.")
-                                                 : T("Turn Auto-rotate off first."), true);
+        SetMessage(id != SettingId::ScreenLayout ? T("Turn Auto-rotate off first.")
+                   : Turn & 1                    ? T("In portrait the screens are always stacked.")
+                                                 : T("With Game rotation on, the layout is fixed in landscape."), true);
         return false;
     }
     const SettingDef& d = Setting(id);
