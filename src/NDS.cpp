@@ -749,7 +749,10 @@ bool NDS::DoSavestate(Savestate* file)
     file->VarArray(KeyCnt, 2*sizeof(u16));
     file->Var16(&RCnt);
 
-    file->Var8(&WRAMCnt);
+    // Switch 2 (NX2): not into WRAMCnt itself, or MapSharedWRAM below finds the
+    // value it is given there already and keeps the mapping from before
+    u8 wramcnt = WRAMCnt;
+    file->Var8(&wramcnt);
 
     file->Bool32(&RunningGame);
 
@@ -757,7 +760,7 @@ bool NDS::DoSavestate(Savestate* file)
     {
         // 'dept of redundancy dept'
         // but we do need to update the mappings
-        MapSharedWRAM(WRAMCnt);
+        MapSharedWRAM(wramcnt);
 
         InitTimings();
         SetGBASlotTimings();
