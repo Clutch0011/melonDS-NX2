@@ -226,13 +226,15 @@ void PerfMonitor::LogRenderer(const RendererStats& r)
         return;
     const double frames = r.Frames ? (double)r.Frames : 1.0;
     auto ms = [](u64 ticks) { return armTicksToNs(ticks) / 1e6; };
+    const double ahead = r.CapturesAhead ? (double)r.CapturesAhead : 1.0;
     const double leadFrames = r.LeadFrames ? (double)r.LeadFrames : 1.0;
     LogPrint("gl: %s | %u frames | per frame: 2d %.2f ms, screen %.2f ms, 3d %.2f ms, capture read-back %.2f ms"
-             " | %u read-backs, %.2f ms total, max %.2f ms | early flush: %u flushes, %.3f ms each"
+             " | %u read-backs, %.2f ms total, max %.2f ms, %u ahead (start %.3f, finish %.3f ms each) | early flush: %u flushes, %.3f ms each"
              " | emulation left after screen %.2f ms, after 3d %.2f ms\n",
              RendererName.c_str(), r.Frames, ms(r.Ticks2D) / frames, ms(r.TicksScreen) / frames,
              ms(r.Ticks3D) / frames, ms(r.TicksCapture) / frames, r.CaptureSyncs, ms(r.TicksCapture),
-             ms(r.CaptureMaxTicks), r.Flushes,
+             ms(r.CaptureMaxTicks), r.CapturesAhead, ms(r.TicksCaptureStart) / ahead,
+             ms(r.TicksCaptureFinish) / ahead, r.Flushes,
              r.Flushes ? ms(r.TicksFlush) / r.Flushes : 0.0, ms(r.LeadScreenTicks) / leadFrames,
              ms(r.Lead3DTicks) / leadFrames);
 }

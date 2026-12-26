@@ -99,6 +99,10 @@ private:
 
     bool IsGXFIFODMA {};
 
+    // Switch 2: GPU::StartCaptureCopy sees to the data, this DMA only takes
+    // its time (not in savestates: they finish the copy first)
+    bool TimeOnly {};
+
     u32 MRAMBurstCount {};
     std::array<u8, 256> MRAMBurstTable;
 };

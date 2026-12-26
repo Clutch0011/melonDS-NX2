@@ -48,6 +48,9 @@ public:
     void VBlank() override;
     void VBlankEnd() override;
 
+    // Switch 2 (NX2): whether a layer is drawn from kept rows (see CanKeepRows)
+    bool ShowsKeptRows() const { return (RowLayers | NextRowLayers) != 0; }
+
 private:
     friend class GLRenderer;
     GLRenderer& Parent;
@@ -212,6 +215,17 @@ private:
     u8 StaleLayers {};
     u64 PendingOBJDirty[512 / 64] {};
 
+    // Switch 2 (NX2): BG2/3 drawn from the bitmap row that each line read,
+    // kept line by line (see CanKeepRows): the layers drawn so now, those to
+    // start with at the top of the next frame, this frame's lines with a
+    // write to them, the rows (RGBA8, as wide as the layer), and the VRAM
+    // blocks (512 bytes, as bgDirty in UpdateAndRender) read for them.
+    u8 RowLayers {};
+    u8 NextRowLayers {};
+    int RowWrites[2] {};
+    u32 RowPixels[2][192 * 512] {};
+    u64 RowBlocks[1024 / 64] {};
+
     int LastSpriteLine {};
     u16 OAM[512] {};
 
@@ -226,6 +240,8 @@ private:
     void UpdateAndRender(int line);
 
     void UpdateScanlineConfig(int line);
+    bool CanKeepRows(int layer);
+    void KeepRow(int layer, int line);
     void UpdateLayerConfig();
     void UpdateOAM(int ystart, int yend);
     void UploadOBJVRAM();

@@ -655,6 +655,8 @@ u32 NDS::GetSavestateConfig()
 
 bool NDS::DoSavestate(Savestate* file)
 {
+    GPU.FinishCaptureCopy(); // Switch 2: it writes to main RAM
+
     file->Section("NDSG");
 
     u32 config = GetSavestateConfig();

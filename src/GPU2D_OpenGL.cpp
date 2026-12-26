@@ -437,6 +437,10 @@ void GLRenderer2D::Reset()
     StaleLayers = 0xF;
     VRAMRedraws = 0;
     LastVRAMRedrawLine = 0;
+    RowLayers = 0;
+    NextRowLayers = 0;
+    memset(RowWrites, 0, sizeof(RowWrites));
+    memset(RowBlocks, 0, sizeof(RowBlocks));
 
     LastSpriteLine = 0;
     memset(OAM, 0, sizeof(OAM));
@@ -500,7 +504,10 @@ bool GLRenderer2D::IsScreenOn()
     u16 masterbright = GPU2D.Num ? GPU.MasterBrightnessB : GPU.MasterBrightnessA;
     u16 brightmode = masterbright >> 14;
     u16 brightness = masterbright & 0x1F;
-    if ((brightmode == 1 || brightmode == 2) && brightness >= 16)
+    // Switch 2 (NX2): a display capture takes the picture before the master
+    // brightness, so engine A counts as on while it is captured
+    const bool captured = (GPU2D.Num == 0) && GPU.CaptureEnable;
+    if (!captured && (brightmode == 1 || brightmode == 2) && brightness >= 16)
         return false;
 
     u16 layers = GPU2D.LayerEnable | 0x20;
@@ -559,6 +566,85 @@ static bool Remapped(const Set& set, const u32* current)
 static bool SpritesShown(u8 layerEnable, u32 dispCnt)
 {
     return (layerEnable & (1<<4)) || (dispCnt & (1<<15));
+}
+
+// Switch 2 (NX2): whether a layer can be drawn from the row of pixels each line
+// read, kept on the CPU while the frame runs (KeepRow) and uploaded in one go
+// when the lines are composited, in place of a prerender of the whole layer for
+// each VRAM write. That is for a bitmap (256 colors or direct color) whose lines
+// each read one row (no rotation).
+// Golden Sun: Dark Dawn shows one of its two 3D screens so: the picture is in
+// main RAM, a BG on engine B repeats one bitmap row down the screen, and HBlank
+// DMA writes that row again for every line (its logos: the same in 256 colors).
+// Redrawn at each write that is 192 redraws per frame (about 30 ms); put off as
+// below (kVRAMRedrawLines), the picture came out in blocks of 8 equal lines
+// (GitHub issue #1).
+// Above 1x a kept line has one row for all its pixel rows, where a prerendered
+// bitmap scaled down vertically would show rows in between.
+bool GLRenderer2D::CanKeepRows(int layer)
+{
+    const auto& cfg = LayerConfig.uBGConfig[layer];
+    return ((cfg.Type == 4) || (cfg.Type == 5)) && (cfg.Size[0] <= 512) && (cfg.Size[1] >= 192) &&
+           (GPU2D.BGRotC[layer - 2] == 0);
+}
+
+// Keeps the row that the layer reads on this line, after UpdateScanlineConfig,
+// and makes the line read it: row n of the layer's texture is line n's.
+void GLRenderer2D::KeepRow(int layer, int line)
+{
+    const auto& bg = LayerConfig.uBGConfig[layer];
+    auto& cfg = ScanlineConfig.uScanline[line];
+    const u32 width = bg.Size[0];
+    const s32 height = (s32)bg.Size[1];
+    u32* dst = &RowPixels[layer - 2][line * width];
+
+    s32 y = cfg.BGOffset[layer][1] >> 8;
+    if (bg.Clamp && ((y < 0) || (y >= height)))
+        memset(dst, 0, width * sizeof(u32));
+    else
+    {
+        y &= (height - 1);
+
+        u8* vram;
+        u32 vrammask;
+        GPU2D.GetBGVRAM(vram, vrammask);
+        const u32 stride = width << (bg.Type - 4);
+        const u32 addr = (bg.MapOffset + (y * stride)) & vrammask;
+
+        // the values 2DLayerPreFS.glsl gives: 6-bit steps out of 63, in 8 bits
+        auto color = [](u32 r, u32 g, u32 b)
+        {
+            return ((r * 259 + 33) >> 6) | (((g * 259 + 33) >> 6) << 8) | (((b * 259 + 33) >> 6) << 16);
+        };
+
+        if (bg.Type == 5)
+        {
+            const u16* src = (const u16*)&vram[addr];
+            for (u32 x = 0; x < width; x++)
+            {
+                const u32 c = src[x];
+                dst[x] = color((c << 1) & 0x3E, (c >> 4) & 0x3E, (c >> 9) & 0x3E) | ((c >> 15) * 0xFF000000);
+            }
+        }
+        else
+        {
+            const u16* pal = (const u16*)&GPU.Palette[GPU2D.Num ? 0x400 : 0];
+            for (u32 x = 0; x < width; x++)
+            {
+                const u32 c = pal[vram[addr + x]];
+                dst[x] = color((c << 1) & 0x3E, ((c >> 4) & 0x3E) | (c >> 15), (c >> 9) & 0x3E) |
+                         (vram[addr + x] ? 0xFF000000 : 0);
+            }
+        }
+
+        // engine B's 128 KiB repeat in the 512 KiB the block numbers cover
+        for (u32 a = addr & ~511; a < addr + stride; a += 512)
+            for (u32 block = a >> 9; block < 1024; block += (vrammask + 1) >> 9)
+                RowBlocks[block >> 6] |= 1ULL << (block & 0x3F);
+    }
+
+    cfg.BGOffset[layer][1] = (line << 8) + 0x80;
+    cfg.BGRotscale[layer - 2][3] = 0;
 }
 
 void GLRenderer2D::UpdateAndRender(int line)
@@ -620,6 +706,7 @@ void GLRenderer2D::UpdateAndRender(int line)
     NonStupidBitField<16> objExtPalDirty;
 
     bool remapped = false;
+    NonStupidBitField<1024> bgWritten; // since the line before
     if (screenon)
     {
         if (GPU2D.Num == 0)
@@ -647,6 +734,8 @@ void GLRenderer2D::UpdateAndRender(int line)
             GPU.MakeVRAMFlat_BOBJExtPalCoherent(objExtPalDirty);
         }
 
+        bgWritten = bgDirty;
+
         // Switch 2 (NX2): the blocks left from earlier lines
         for (int i = 0; i < 1024 / 64; i++)
             bgDirty.Data[i] |= PendingBGDirty[i];
@@ -662,7 +751,7 @@ void GLRenderer2D::UpdateAndRender(int line)
 
     // for each layer, check if the VRAM and palettes involved are dirty
 
-    for (int layer = 0; layer < 4; layer++)
+    auto touches = [this](int layer, NonStupidBitField<1024>& blocks)
     {
         const u32* rangeinfo = BGVRAMRange[layer];
 
@@ -678,15 +767,22 @@ void GLRenderer2D::UpdateAndRender(int line)
             u32 rcount = (rangeinfo[r+1] >> 9);
             if ((rstart + rcount) > 1024)
             {
-                dirty = bgDirty.CheckRange(rstart, 1024-rstart) ||
-                        bgDirty.CheckRange(0, rcount-(1024-rstart));
+                dirty = blocks.CheckRange(rstart, 1024-rstart) ||
+                        blocks.CheckRange(0, rcount-(1024-rstart));
             }
             else
-                dirty = bgDirty.CheckRange(rstart, rcount);
+                dirty = blocks.CheckRange(rstart, rcount);
 
             if (dirty)
-                vram_layers |= (1 << layer);
+                return true;
         }
+        return false;
+    };
+
+    for (int layer = 0; layer < 4; layer++)
+    {
+        if (touches(layer, bgDirty))
+            vram_layers |= (1 << layer);
 
         auto& cfg = LayerConfig.uBGConfig[layer];
         if ((cfg.Type == 1 || cfg.Type == 3) && (cfg.PalOffset > 0))
@@ -702,9 +798,42 @@ void GLRenderer2D::UpdateAndRender(int line)
         }
     }
 
+    // Switch 2 (NX2): layers drawn from kept rows (see CanKeepRows): from the
+    // line that would be redraw kExactVRAMRedraws + 1 to the end of the frame,
+    // and from the top while the frame before had that many writes too. Their
+    // texture holds the rows, so they stay in StaleLayers.
+    u8 row_layers = 0;
+    for (int layer = 2; layer < 4; layer++)
+    {
+        const u8 bit = 1 << layer;
+        if (!(GPU2D.LayerEnable & bit) || (reg_layers & bit) || remapped ||
+            (LayerConfigDirty && (line > 0)) || !CanKeepRows(layer))
+            continue;
+
+        if ((line > 0) && touches(layer, bgWritten))
+            RowWrites[layer - 2]++;
+        if (((RowLayers | NextRowLayers) & bit) ||
+            ((vram_layers & bit) && (VRAMRedraws >= kExactVRAMRedraws)))
+            row_layers |= bit;
+    }
+
+    // The rows' own blocks do not count as changes for the other layers until
+    // the next frame: a layer's range is all the tiles it could use (Golden
+    // Sun's text layer covers the row it never shows).
+    if (row_layers && (line > 0))
+    {
+        NonStupidBitField<1024> others = bgDirty;
+        for (int i = 0; i < 1024 / 64; i++)
+            others.Data[i] &= ~RowBlocks[i];
+        for (int layer = 0; layer < 4; layer++)
+            if ((vram_layers & (1 << layer)) && !touches(layer, others))
+                vram_layers &= ~(1 << layer);
+    }
+
     // Switch 2 (NX2): layers that are off wait until they are turned on (see
     // SpritesShown), which is a register change (layer_diff)
-    const u8 shown_layers = GPU2D.LayerEnable & 0xF;
+    const u8 shown_layers = GPU2D.LayerEnable & 0xF & ~row_layers;
+    StaleLayers |= row_layers;
     StaleLayers |= reg_layers | vram_layers | pal_layers;
     const u8 turned_on = StaleLayers & shown_layers & ~(reg_layers | vram_layers | pal_layers);
     StaleLayers &= ~shown_layers;
@@ -740,6 +869,10 @@ void GLRenderer2D::UpdateAndRender(int line)
         comp_dirty = true;
 
     if (Parent.NeedPartialRender)
+        comp_dirty = true;
+
+    // Switch 2 (NX2): the lines so far were drawn the other way
+    if (row_layers != RowLayers)
         comp_dirty = true;
 
     // if needed, render sprites
@@ -778,6 +911,17 @@ void GLRenderer2D::UpdateAndRender(int line)
         UpdateLayerConfig();
 
     UpdateScanlineConfig(line);
+
+    // Switch 2 (NX2): a new capture (LayerConfigDirty) can turn the bitmap into
+    // one, which needs neither rows nor a prerender
+    RowLayers = 0;
+    for (int layer = 2; layer < 4; layer++)
+    {
+        if (!(row_layers & (1 << layer)) || !CanKeepRows(layer))
+            continue;
+        KeepRow(layer, line);
+        RowLayers |= (1 << layer);
+    }
 
     // update VRAM and palettes
 
@@ -915,6 +1059,14 @@ void GLRenderer2D::VBlank()
 
     LastSpriteLine = 0;
     LastLine = 0;
+
+    NextRowLayers = 0;
+    for (int layer = 2; layer < 4; layer++)
+        if ((RowLayers & (1 << layer)) && (RowWrites[layer - 2] > kExactVRAMRedraws))
+            NextRowLayers |= (1 << layer);
+    RowLayers = 0;
+    memset(RowWrites, 0, sizeof(RowWrites));
+    memset(RowBlocks, 0, sizeof(RowBlocks));
 }
 
 void GLRenderer2D::VBlankEnd()
@@ -1928,6 +2080,14 @@ void GLRenderer2D::RenderScreen(int ystart, int yend)
             glBindTexture(GL_TEXTURE_2D, Parent.OutputTex3D);
         else
             glBindTexture(GL_TEXTURE_2D, BGLayerTex[i]);
+
+        // Switch 2 (NX2): the kept rows of these lines (see CanKeepRows)
+        if (RowLayers & (1 << i))
+        {
+            const u32 width = LayerConfig.uBGConfig[i].Size[0];
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, ystart, width, yend - ystart,
+                            GL_RGBA, GL_UNSIGNED_BYTE, &RowPixels[i - 2][ystart * width]);
+        }
 
         GLint wrapmode = LayerConfig.uBGConfig[i].Clamp ? GL_CLAMP_TO_BORDER : GL_REPEAT;
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrapmode);

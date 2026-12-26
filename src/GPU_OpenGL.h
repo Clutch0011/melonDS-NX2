@@ -49,6 +49,8 @@ public:
 
     void AllocCapture(u32 bank, u32 start, u32 len) override;
     void SyncVRAMCapture(u32 bank, u32 start, u32 len, bool complete) override;
+    bool StartCaptureRead(u32 bank, u32 start, u32 len) override;
+    void FinishCaptureRead(u32 bank, u32 start, u32 len) override;
 
     bool GetFramebuffers(void** top, void** bottom) override;
 
@@ -130,6 +132,7 @@ private:
 
     GLuint CaptureSyncFB {};
     GLuint CaptureSyncTex {};
+    GLuint CaptureReadBuffer {}; // StartCaptureRead: the pixels on their way
 
     u16* AuxInputBuffer[2] {};
     u8 AuxUsageMask {};
@@ -142,6 +145,10 @@ private:
     int LastLine {};
     int LastCapLine {};
     int Aux0VRAMCap {};
+
+    // Switch 2 (NX2): the bank's VRAM holds its last 256x192 capture, read back
+    // (see RenderScreen)
+    bool CaptureInVRAM[4] {};
 
     void SetScaleFactor(int scale);
 

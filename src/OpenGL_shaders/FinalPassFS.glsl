@@ -59,7 +59,10 @@ void main()
     else
     {
         // VRAM display / mainmem FIFO
-        output_main = ivec3(texture(AuxInputTex, vec3(fTexcoord.xz, uAuxLayer)).rgb * uAuxColorFactor);
+        // Switch 2 (NX2): + 0.2, as 5-bit colors times 62 come out up to 0.12
+        // below a whole number (the texture has 8 bits), one step too dark;
+        // 8-bit captures times 63.75 come in steps of 0.25
+        output_main = ivec3(texture(AuxInputTex, vec3(fTexcoord.xz, uAuxLayer)).rgb * uAuxColorFactor + 0.2);
     }
 
     if (uDispModeB == 0)
