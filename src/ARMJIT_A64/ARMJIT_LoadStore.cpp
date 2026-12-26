@@ -127,13 +127,17 @@ void Compiler::Comp_MemAccess(int rd, int rn, Op2 offset, int size, int flags)
         Comp_AddCycles_CDI();
 
     ARM64Reg rdMapped = MapReg(rd);
-    ARM64Reg rnMapped = MapReg(rn);
-
+    ARM64Reg rnMapped;
     if (Thumb && rn == 15)
     {
-        ANDI2R(W3, rnMapped, ~2);
+        // NX2: the PC is known here, as in the x64 JIT. It has no host register:
+        // Thumb PC-relative loads do not list R15 as a source, so upstream read
+        // from an address near 0 (upstream issue #2816, its second half).
         rnMapped = W3;
+        MOVI2R(rnMapped, R15 & ~0x2);
     }
+    else
+        rnMapped = MapReg(rn);
 
     if (flags & memop_Store && flags & (memop_Post|memop_Writeback) && rd == rn)
     {

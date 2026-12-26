@@ -143,8 +143,9 @@ void SlowWrite9(u32 addr, ARMv5* cpu, u32 val)
 
     if (addr < cpu->ITCMSize)
     {
-        cpu->NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
-        *(T*)&cpu->ITCM[addr & 0x7FFF] = val;
+        T* mem = (T*)&cpu->ITCM[addr & 0x7FFF];
+        cpu->NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr, mem, (T)val);
+        *mem = val;
     }
     else if ((addr & cpu->DTCMMask) == cpu->DTCMBase)
     {
@@ -529,6 +530,21 @@ void ARMJIT::SetFastMemory(bool enabled) noexcept
     SetJITArgs(JITArgs{static_cast<unsigned>(MaxBlockSize), LiteralOptimizations, BranchOptimizations, enabled});
 }
 
+// Switch 2 (NX2): the memory behind a local address, for the kinds of RAM that
+// games run code from (not VRAM and the DSi's extra WRAM: NULL)
+const u8* ARMJIT::CodeMemory(u32 localAddr) const noexcept
+{
+    const u32 offset = localAddr & 0x7FFFFFF;
+    switch (localAddr >> 27)
+    {
+    case ARMJIT_Memory::memregion_ITCM: return &NDS.ARM9.ITCM[offset & (ITCMPhysicalSize - 1)];
+    case ARMJIT_Memory::memregion_MainRAM: return &NDS.MainRAM[offset & NDS.MainRAMMask];
+    case ARMJIT_Memory::memregion_SharedWRAM: return &NDS.SharedWRAM[offset & (SharedWRAMSize - 1)];
+    case ARMJIT_Memory::memregion_WRAM7: return &NDS.ARM7WRAM[offset & (ARM7WRAMSize - 1)];
+    default: return NULL;
+    }
+}
+
 void ARMJIT::CompileBlock(ARM* cpu) noexcept
 {
     bool thumb = cpu->CPSR & 0x20;
@@ -572,13 +588,16 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
     u32 addressRanges[MaxBlockSize];
     u32 addressMasks[MaxBlockSize];
     memset(addressMasks, 0, MaxBlockSize * sizeof(u32));
+    u32 wordMasks[MaxBlockSize][4] {};
     u32 numAddressRanges = 0;
 
     u32 numLiterals = 0;
     u32 literalLoadAddrs[MaxBlockSize];
     // they are going to be hashed
     u32 literalValues[MaxBlockSize];
-    u32 instrValues[MaxBlockSize];
+    // Switch 2 (NX2): twice the size, a merged thumb BL counts as two here
+    u32 instrValues[MaxBlockSize * 2];
+    u32 instrAddrs[MaxBlockSize * 2];
     // due to instruction merging i might not reflect the amount of actual instructions
     u32 numInstrs = 0;
 
@@ -596,6 +615,11 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
     bool hasLink = false;
 
     bool hasMemoryInstr = false;
+
+    // Switch 2 (NX2): JitBlock::SafeEnd
+    const u32 safeStart = localAddr & ~0x3;
+    u32 safeEnd = localAddr;
+    bool inSafePart = true;
 
     do
     {
@@ -615,6 +639,7 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
 
         u32 translatedAddr = LocaliseCodeAddress(cpu->Num, instrs[i].Addr);
         assert(translatedAddr >> 27);
+        instrAddrs[numInstrs - 1] = translatedAddr;
         u32 translatedAddrRounded = translatedAddr & ~0x1FF;
         if (i == 0 || translatedAddrRounded != addressRanges[numAddressRanges - 1])
         {
@@ -625,6 +650,7 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
                 {
                     std::swap(addressRanges[j], addressRanges[numAddressRanges - 1]);
                     std::swap(addressMasks[j], addressMasks[numAddressRanges - 1]);
+                    std::swap(wordMasks[j], wordMasks[numAddressRanges - 1]);
                     returning = true;
                     break;
                 }
@@ -633,6 +659,13 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
                 addressRanges[numAddressRanges++] = translatedAddrRounded;
         }
         addressMasks[numAddressRanges - 1] |= 1 << ((translatedAddr & 0x1FF) / 16);
+        wordMasks[numAddressRanges - 1][(translatedAddr & 0x1FF) / 128] |= 1 << ((translatedAddr & 0x7F) / 4);
+
+        inSafePart &= (translatedAddr == safeEnd);
+        if (inSafePart)
+            safeEnd = translatedAddr + (thumb ? 2 : 4);
+        else if (translatedAddr >= safeStart && translatedAddr < safeEnd)
+            safeEnd = 0; // runs again later on
 
         if (cpu->Num == 0)
         {
@@ -662,6 +695,8 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
         hasMemoryInstr |= thumb
             ? (instrs[i].Info.Kind >= ARMInstrInfo::tk_LDR_PCREL && instrs[i].Info.Kind <= ARMInstrInfo::tk_STMIA)
             : (instrs[i].Info.Kind >= ARMInstrInfo::ak_STR_REG_LSL && instrs[i].Info.Kind <= ARMInstrInfo::ak_STM);
+        if (hasMemoryInstr || instrs[i].Info.Branches())
+            inSafePart = false;
 
         cpu->R[15] = r15;
         cpu->CurInstr = instrs[i].Instr;
@@ -721,6 +756,9 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
                 if (j == numAddressRanges)
                     addressRanges[numAddressRanges++] = translatedAddrRounded;
                 addressMasks[j] |= 1 << ((translatedAddr & 0x1FF) / 16);
+                wordMasks[j][(translatedAddr & 0x1FF) / 128] |= 1 << ((translatedAddr & 0x7F) / 4);
+                if (translatedAddr >= safeStart && translatedAddr < safeEnd)
+                    safeEnd = 0;
                 JIT_DEBUGPRINT("literal loading %08x %08x %08x %08x\n", literalAddr, translatedAddr, addressMasks[j], addressRanges[j]);
                 cpu->DataRead32(literalAddr, &literalValues[numLiterals]);
                 literalLoadAddrs[numLiterals++] = translatedAddr;
@@ -777,7 +815,7 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
                         JIT_DEBUGPRINT("found %s idle loop %d in block %08x\n", thumb ? "thumb" : "arm", cpu->Num, blockAddr);
                     }
                 }
-                else if (hasBranched && !isBackJump && i + 1 < MaxBlockSize)
+                else if (hasBranched && !isBackJump && i + 1 < MaxBlockSize && !IsPatchedWord(cpu->Num, target))
                 {
                     if (link)
                     {
@@ -805,7 +843,7 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
                 }
             }
 
-            if (!hasBranched && cond < 0xE && i + 1 < MaxBlockSize)
+            if (!hasBranched && cond < 0xE && i + 1 < MaxBlockSize && !IsPatchedWord(cpu->Num, nextInstrAddr[0]))
             {
                 JIT_DEBUGPRINT("block lengthened by untaken branch\n");
                 instrs[i].Info.EndBlock = false;
@@ -819,7 +857,20 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
         bool secondaryFlagReadCond = !canCompile || (instrs[i - 1].BranchFlags & (branch_FollowCondTaken | branch_FollowCondNotTaken));
         if (instrs[i - 1].Info.ReadFlags != 0 || secondaryFlagReadCond)
             FloodFillSetFlags(instrs, i - 2, !secondaryFlagReadCond ? instrs[i - 1].Info.ReadFlags : 0xF);
-    } while(!instrs[i - 1].Info.EndBlock && i < MaxBlockSize && !cpu->Halted && (!cpu->IRQ || (cpu->CPSR & 0x80)));
+    } while(!instrs[i - 1].Info.EndBlock && i < MaxBlockSize && !cpu->Halted && (!cpu->IRQ || (cpu->CPSR & 0x80))
+        && !IsPatchedWord(cpu->Num, nextInstrAddr[0]));
+
+    safeEnd &= ~0x3;
+
+    // Switch 2 (NX2): the block was run while it was read. If it wrote to its own
+    // code, it is out of date already. Upstream kept it, so it could run once more
+    // with the old code, or stay: nothing throws it out before the next write.
+    bool outdated = false;
+    for (u32 j = 0; hasMemoryInstr && j < numInstrs && !outdated; j++)
+    {
+        if (const u8* mem = CodeMemory(instrAddrs[j]))
+            outdated = thumb ? (*(u16*)mem != (u16)instrValues[j]) : (*(u32*)mem != instrValues[j]);
+    }
 
     if (numLiterals)
     {
@@ -859,7 +910,8 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
             for (u32 j = 0; j < numAddressRanges; j++)
             {
                 if (prevBlock->AddressRanges()[j] != addressRanges[j]
-                    || prevBlock->AddressMasks()[j] != addressMasks[j])
+                    || prevBlock->AddressMasks()[j] != addressMasks[j]
+                    || memcmp(&prevBlock->WordMasks()[j * 4], wordMasks[j], sizeof(wordMasks[j])) != 0)
                 {
                     mayRestore = false;
                     break;
@@ -887,6 +939,7 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
             block->AddressRanges()[j] = addressRanges[j];
         for (u32 j = 0; j < numAddressRanges; j++)
             block->AddressMasks()[j] = addressMasks[j];
+        memcpy(block->WordMasks(), wordMasks, numAddressRanges * sizeof(wordMasks[0]));
         for (int j = 0; j < numLiterals; j++)
             block->Literals()[j] = literalLoadAddrs[j];
 
@@ -905,6 +958,13 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
     {
         JIT_DEBUGPRINT("restored! %p\n", prevBlock);
         block = prevBlock;
+    }
+
+    block->SafeEnd = safeEnd;
+    if (outdated)
+    {
+        RetireJitBlock(block);
+        return;
     }
 
     assert((localAddr & 1) == 0);
@@ -934,35 +994,75 @@ void ARMJIT::CompileBlock(ARM* cpu) noexcept
     *entry |= JITCompiler.SubEntryOffset(block->EntryPoint);
 }
 
-void ARMJIT::InvalidateByAddr(u32 localAddr) noexcept
+// Switch 2 (NX2): an instruction that is written many times in a frame. Golden
+// Sun: Dark Dawn switches its function for 3D commands between two ways of
+// working by the function's first instruction, about 90 times per frame, and
+// also writes the value that is there already. Upstream threw out all the blocks
+// within 512 bytes each time and compiled about 450 blocks again in every frame.
+// A block that writes the instruction and runs it further on has to be thrown
+// out by each write (upstream's way too), as it was made with one of the values.
+// So from the 8th time in a frame on, blocks end before such a word: it is then
+// always the first instruction of a block (JitBlock::SafeEnd).
+void ARMJIT::CountPatch(u32 localAddr) noexcept
+{
+    const u32 word = localAddr & ~0x3;
+    auto& count = PatchCounts[(word >> 2) & 0x7];
+    if (count.Word != word || count.Frame != NDS.NumFrames)
+        count = {word, NDS.NumFrames, 0};
+    if (++count.Count == 8 && PatchedWords.Length < 16 && PatchedWords.Find(word) == -1)
+        PatchedWords.Add(word);
+}
+
+bool ARMJIT::IsPatchedWord(u32 num, u32 addr) const noexcept
+{
+    return PatchedWords.Length && PatchedWords.Find(LocaliseCodeAddress(num, addr) & ~0x3) != -1;
+}
+
+void ARMJIT::InvalidateByAddr(u32 localAddr, bool word, bool sameValue) noexcept
 {
     JIT_DEBUGPRINT("invalidating by addr %x\n", localAddr);
 
     AddressRange* region = CodeMemRegions[localAddr >> 27];
     AddressRange* range = &region[(localAddr & 0x7FFFFFF) / 512];
-    u32 mask = 1 << ((localAddr & 0x1FF) / 16);
+    // Switch 2 (NX2): by words, upstream goes by 16 bytes
+    const u32 mask = word ? (1 << ((localAddr & 0x7F) / 4)) : (0xF << ((localAddr & 0x70) / 4));
+    bool patch = false;
 
     range->Code = 0;
     for (int i = 0; i < range->Blocks.Length;)
     {
         JitBlock* block = range->Blocks[i];
 
+        // Switch 2 (NX2): upstream names this one mask too, which hides the
+        // mask of the write above, so a write threw out every block with code
+        // in the same 512 bytes
         bool invalidated = false;
-        u32 mask = 0;
+        u32 blockMask = 0;
         for (int j = 0; j < block->NumAddresses; j++)
         {
             if (block->AddressRanges()[j] == (localAddr & ~0x1FF))
             {
-                mask = block->AddressMasks()[j];
-                invalidated = block->AddressMasks()[j] & mask;
-                assert(mask);
+                blockMask = block->AddressMasks()[j];
+                invalidated = block->WordMasks()[j * 4 + (localAddr & 0x1FF) / 128] & mask;
+                assert(blockMask);
                 break;
             }
         }
-        assert(mask);
+        assert(blockMask);
+        if (invalidated && word)
+        {
+            // The first part of a block, before any access to memory, is as it
+            // is in memory whenever the block runs. If that stays, so can the
+            // block. Further on the block itself could have written it.
+            const bool safe = localAddr >= (block->StartAddrLocal & ~0x3) && localAddr < block->SafeEnd;
+            if (safe && sameValue)
+                invalidated = false;
+            else if (!safe)
+                patch = true;
+        }
         if (!invalidated)
         {
-            range->Code |= mask;
+            range->Code |= blockMask;
             i++;
             continue;
         }
@@ -1026,6 +1126,9 @@ void ARMJIT::InvalidateByAddr(u32 localAddr) noexcept
             delete block;
         }
     }
+
+    if (patch)
+        CountPatch(localAddr);
 }
 
 void ARMJIT::CheckAndInvalidateITCM() noexcept
@@ -1152,6 +1255,7 @@ void ARMJIT::ResetBlockCache() noexcept
     }
     JitBlocks9.clear();
     JitBlocks7.clear();
+    PatchedWords.Clear();
 
     JITCompiler.Reset();
 }
