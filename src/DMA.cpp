@@ -561,6 +561,38 @@ u32 DMA::UnitTimings7_32(bool burststart)
     }
 }
 
+// Switch 2 (NX2): words from main RAM to the 3D command FIFO, the way games send
+// most of their 3D commands: the loop of Run9 with the parts that are the same
+// for every word taken out (the memory regions and the search for the I/O
+// register). Same words, same timing, stops at the same points.
+void DMA::RunGXFIFO9(bool& burststart)
+{
+    const u32 dst_n = NDS.ARM9MemTimings[CurDstAddr >> 14][6];
+    const u8* mainRAM = NDS.MainRAM;
+    const u32 mainRAMMask = NDS.MainRAMMask;
+    GPU3D& gpu3D = NDS.GPU.GPU3D;
+
+    while (IterCount > 0 && !Stall && (CurSrcAddr >> 24) == 0x02)
+    {
+        // as in UnitTimings9_32
+        if (burststart || MRAMBurstTable[MRAMBurstCount] == 0)
+        {
+            MRAMBurstCount = 0;
+            MRAMBurstTable = DMATiming::MRAMRead32Bursts[(dst_n == 2) ? 0 : 1];
+            burststart = false;
+        }
+        NDS.ARM9Timestamp += (MRAMBurstTable[MRAMBurstCount++] << NDS.ARM9ClockShift);
+
+        gpu3D.WriteToGXFIFO(*(const u32*)&mainRAM[CurSrcAddr & mainRAMMask & ~0x3]);
+
+        CurSrcAddr += 4;
+        IterCount--;
+        RemCount--;
+
+        if (NDS.ARM9Timestamp >= NDS.ARM9Target) break;
+    }
+}
+
 void DMA::Run9()
 {
     if (NDS.ARM9Timestamp >= NDS.ARM9Target) return;
@@ -590,7 +622,10 @@ void DMA::Run9()
     }
     else
     {
-        while (IterCount > 0 && !Stall)
+        if (CurDstAddr == 0x04000400 && DstAddrInc == 0 && SrcAddrInc == 1 && NDS.GPU.GPU3D.GeometryEnabled)
+            RunGXFIFO9(burststart);
+
+        while (IterCount > 0 && !Stall && NDS.ARM9Timestamp < NDS.ARM9Target)
         {
             NDS.ARM9Timestamp += (UnitTimings9_32(burststart) << NDS.ARM9ClockShift);
             burststart = false;

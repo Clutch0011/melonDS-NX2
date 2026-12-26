@@ -46,7 +46,9 @@ class ARMJIT
 public:
     ARMJIT(melonDS::NDS& nds, std::optional<JITArgs> jit) noexcept;
     ~ARMJIT() noexcept;
-    void InvalidateByAddr(u32) noexcept;
+    // Switch 2 (NX2): of the 16 bytes at the address, or only of its word, for a
+    // write to it (sameValue: of the value that is there already)
+    void InvalidateByAddr(u32 localAddr, bool word = false, bool sameValue = false) noexcept;
     void CheckAndInvalidateWVRAM(int) noexcept;
     void CheckAndInvalidateITCM() noexcept;
     void Reset() noexcept;
@@ -61,6 +63,15 @@ public:
         u32 localAddr = Memory.LocaliseAddress(region, num, addr);
         if (CodeMemRegions[region][(localAddr & 0x7FFFFFF) / 512].Code & (1 << ((localAddr & 0x1FF) / 16)))
             InvalidateByAddr(localAddr);
+    }
+    // Switch 2 (NX2): the same for one write, before val is written to mem, which
+    // is at addr: throws out fewer blocks (see InvalidateByAddr)
+    template <u32 num, int region, typename T>
+    void CheckAndInvalidate(u32 addr, const T* mem, T val) noexcept
+    {
+        u32 localAddr = Memory.LocaliseAddress(region, num, addr);
+        if (CodeMemRegions[region][(localAddr & 0x7FFFFFF) / 512].Code & (1 << ((localAddr & 0x1FF) / 16)))
+            InvalidateByAddr(localAddr, true, *mem == val);
     }
     JitBlockEntry LookUpBlock(u32 num, u64* entries, u32 offset, u32 addr) noexcept;
     bool SetupExecutableRegion(u32 num, u32 blockAddr, u64*& entry, u32& start, u32& size) noexcept;
@@ -79,6 +90,13 @@ public:
     friend class ARMJIT_Memory;
     void blockSanityCheck(u32 num, u32 blockAddr, JitBlockEntry entry) noexcept;
     void RetireJitBlock(JitBlock* block) noexcept;
+
+    // Switch 2 (NX2): instructions that the game keeps writing, see InvalidateByAddr
+    TinyVector<u32> PatchedWords {};
+    struct { u32 Word, Frame, Count; } PatchCounts[8] {};
+    const u8* CodeMemory(u32 localAddr) const noexcept;
+    void CountPatch(u32 localAddr) noexcept;
+    bool IsPatchedWord(u32 num, u32 addr) const noexcept;
 
     int GetMaxBlockSize() const noexcept { return MaxBlockSize; }
     bool LiteralOptimizationsEnabled() const noexcept { return LiteralOptimizations; }
@@ -186,7 +204,7 @@ class ARMJIT
 public:
     ARMJIT(melonDS::NDS& nds, std::optional<JITArgs>) noexcept : Memory(nds) {}
     ~ARMJIT() noexcept {}
-    void InvalidateByAddr(u32) noexcept {}
+    void InvalidateByAddr(u32, bool = false, bool = false) noexcept {}
     void CheckAndInvalidateWVRAM(int) noexcept {}
     void CheckAndInvalidateITCM() noexcept {}
     void Reset() noexcept {}
@@ -196,6 +214,8 @@ public:
     void ResetBlockCache() noexcept {}
     template <u32, int>
     void CheckAndInvalidate(u32 addr) noexcept {}
+    template <u32, int, typename T>
+    void CheckAndInvalidate(u32 addr, const T* mem, T val) noexcept {}
 
     ARMJIT_Memory Memory;
 };

@@ -34,11 +34,15 @@ public:
         Num = num;
         NumAddresses = numAddresses;
         NumLiterals = numLiterals;
-        Data.SetLength(numAddresses * 2 + numLiterals);
+        Data.SetLength(numAddresses * 6 + numLiterals);
     }
 
     u32 StartAddr;
     u32 StartAddrLocal;
+    // Switch 2 (NX2): the instructions from StartAddrLocal to here (local
+    // address, whole words) run before the block accesses memory, see
+    // ARMJIT::InvalidateByAddr. Not above StartAddrLocal: none.
+    u32 SafeEnd;
     u32 InstrHash, LiteralHash;
     u8 Num;
     u16 NumAddresses;
@@ -50,8 +54,12 @@ public:
     u32* AddressRanges() { return &Data[0]; }
     const u32* AddressMasks() const { return &Data[NumAddresses]; }
     u32* AddressMasks() { return &Data[NumAddresses]; }
-    const u32* Literals() const { return &Data[NumAddresses * 2]; }
-    u32* Literals() { return &Data[NumAddresses * 2]; }
+    // Switch 2 (NX2): four per address range, a bit for each word of its 512
+    // bytes that the block was made from (AddressMasks: for each 16 bytes)
+    const u32* WordMasks() const { return &Data[NumAddresses * 2]; }
+    u32* WordMasks() { return &Data[NumAddresses * 2]; }
+    const u32* Literals() const { return &Data[NumAddresses * 6]; }
+    u32* Literals() { return &Data[NumAddresses * 6]; }
 
 private:
     TinyVector<u32> Data;

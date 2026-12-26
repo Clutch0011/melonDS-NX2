@@ -973,8 +973,9 @@ void ARMv5::DataWrite8(u32 addr, u8 val)
     if (addr < ITCMSize)
     {
         DataCycles = 1;
-        *(u8*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
-        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+        u8* mem = (u8*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr, mem, val);
+        *mem = val;
         return;
     }
     if ((addr & DTCMMask) == DTCMBase)
@@ -1003,8 +1004,9 @@ void ARMv5::DataWrite16(u32 addr, u16 val)
     if (addr < ITCMSize)
     {
         DataCycles = 1;
-        *(u16*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
-        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+        u16* mem = (u16*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr, mem, val);
+        *mem = val;
         return;
     }
     if ((addr & DTCMMask) == DTCMBase)
@@ -1033,8 +1035,9 @@ void ARMv5::DataWrite32(u32 addr, u32 val)
     if (addr < ITCMSize)
     {
         DataCycles = 1;
-        *(u32*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
-        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+        u32* mem = (u32*)&ITCM[addr & (ITCMPhysicalSize - 1)];
+        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr, mem, val);
+        *mem = val;
         return;
     }
     if ((addr & DTCMMask) == DTCMBase)
@@ -1055,10 +1058,11 @@ void ARMv5::DataWrite32S(u32 addr, u32 val)
     if (addr < ITCMSize)
     {
         DataCycles += 1;
-        *(u32*)&ITCM[addr & (ITCMPhysicalSize - 1)] = val;
+        u32* mem = (u32*)&ITCM[addr & (ITCMPhysicalSize - 1)];
 #ifdef JIT_ENABLED
-        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr);
+        NDS.JIT.CheckAndInvalidate<0, ARMJIT_Memory::memregion_ITCM>(addr, mem, val);
 #endif
+        *mem = val;
         return;
     }
     if ((addr & DTCMMask) == DTCMBase)
