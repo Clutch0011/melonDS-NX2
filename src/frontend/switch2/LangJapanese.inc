@@ -593,7 +593,6 @@ const Entry kJapanese[] = {
     {"RetroAchievements does not know this ROM", "RetroAchievementsに登録されていないROMです"},
     {"%s: %u of %u achievements", "%s: 実績 %u / %u"},
     {"%s has no achievements yet", "%s: 実績はまだありません"},
-    {"Unlocked: %s (%s)", "解除: %s (%s)"},
     {"All achievements of this game are unlocked", "このゲームの実績をすべて解除しました"},
     {"RetroAchievements did not accept an achievement", "RetroAchievementsが実績を受け付けませんでした"},
     {"No connection: what you unlock is sent later", "接続が切れました: 解除した実績は後で送ります"},
@@ -614,4 +613,8 @@ const Entry kJapanese[] = {
     {"Achievements need a game.", "実績はゲームでのみ使えます。"},
     {"There are no achievements in DSi mode.", "DSiモードでは実績を使えません。"},
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievementsに登録されていないROMです。ファイルの内容でゲームを見分けるため、パッチを当てたROMや別バージョンのROMは登録されていないことがあります。"},
+    {"Achievement unlocked", "実績を解除"},
+    {"Unlock sound", "解除の効果音"},
+    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "実績を解除すると、ゲームの音に重ねて短いメロディーが鳴ります。本体の音量も反映されます。"},
+    {"Turn achievements on first.", "先に実績をONにしてください。"},
 };

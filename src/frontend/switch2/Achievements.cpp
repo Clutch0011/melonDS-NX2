@@ -459,11 +459,11 @@ void Achievements::Tick()
         LogFrameTimes();
 }
 
-bool Achievements::TakeMessage(std::string& text)
+bool Achievements::TakeMessage(Message& message)
 {
     if (TakingIn || Messages.empty())
         return false;
-    text = std::move(Messages.front());
+    message = std::move(Messages.front());
     Messages.pop_front();
     return true;
 }
@@ -504,15 +504,19 @@ Achievements::List Achievements::GetList()
     {
         const rc_client_achievement_bucket_t& bucket = list->buckets[b];
         Section section;
+        const auto name = [&](const char* text, int order) {
+            section.Name = text;
+            section.Order = order;
+        };
         switch (bucket.bucket_type)
         {
-        case RC_CLIENT_ACHIEVEMENT_BUCKET_ACTIVE_CHALLENGE: section.Name = "Under way"; break;
-        case RC_CLIENT_ACHIEVEMENT_BUCKET_RECENTLY_UNLOCKED: section.Name = "Just unlocked"; break;
-        case RC_CLIENT_ACHIEVEMENT_BUCKET_ALMOST_THERE: section.Name = "Almost there"; break;
-        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNSYNCED: section.Name = "Not sent yet"; break;
-        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNSUPPORTED: section.Name = "Not supported"; break;
-        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNLOCKED: section.Name = "Unlocked"; break;
-        default: section.Name = "Locked"; break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_ACTIVE_CHALLENGE: name("Under way", 0); break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_RECENTLY_UNLOCKED: name("Just unlocked", 1); break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_ALMOST_THERE: name("Almost there", 2); break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNSYNCED: name("Not sent yet", 3); break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNLOCKED: name("Unlocked", 4); break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNSUPPORTED: name("Not supported", 6); break;
+        default: name("Locked", 5); break;
         }
         if (bucket.subset_id)
             if (const rc_client_subset_t* set = rc_client_get_subset_info(Client, bucket.subset_id); set && set->title)
@@ -544,6 +548,22 @@ Achievements::List Achievements::GetList()
             out.Sections.push_back(std::move(section));
     }
     rc_client_destroy_achievement_list(list);
+
+    // rcheevos has the unlocked ones last. Here they come before the locked
+    // ones; one set after the other, what all sets share first.
+    std::vector<std::string> sets;
+    auto set = [&](const Section& section) {
+        if (section.Set.empty())
+            return (size_t)0;
+        const auto at = std::find(sets.begin(), sets.end(), section.Set);
+        return (size_t)(at - sets.begin()) + 1;
+    };
+    for (const Section& section : out.Sections)
+        if (set(section) > sets.size())
+            sets.push_back(section.Set);
+    std::stable_sort(out.Sections.begin(), out.Sections.end(), [&](const Section& a, const Section& b) {
+        return std::make_pair(set(a), a.Order) < std::make_pair(set(b), b.Order);
+    });
     return out;
 }
 
@@ -603,8 +623,15 @@ void Achievements::OnEvent(const rc_client_event_t* event, rc_client_t* client)
     {
         const rc_client_achievement_t& e = *event->achievement;
         LogPrint("achievements: unlocked %u \"%s\" (%u points)\n", e.id, e.title, e.points);
-        a.Say(e.id >= kServerNoteID ? std::string(e.title)
-                                    : TF("Unlocked: %s (%s)", e.title, PointsText(e.points).c_str()));
+        if (e.id >= kServerNoteID)
+        {
+            a.Say(e.title);
+            break;
+        }
+        char url[256];
+        if (rc_client_achievement_get_image_url(&e, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof(url)) != RC_OK)
+            url[0] = 0;
+        a.Messages.push_back({e.title, true, PointsText(e.points), a.Pictures.Get(url)});
         break;
     }
     case RC_CLIENT_EVENT_GAME_COMPLETED:
@@ -806,6 +833,7 @@ void Achievements::Perform(Http::Client& client, Call& call)
 
 void Achievements::Stop()
 {
+    Pictures.Stop();
     if (!Client)
         return;
     StopGame();

@@ -27,6 +27,7 @@
 
 #include <switch.h>
 
+#include "Badges.h"
 #include "Http.h"
 
 struct rc_client_t;
@@ -98,8 +99,16 @@ public:
     // what is due again.
     void Tick();
 
-    // The next message for the player ("Unlocked: ..."), once.
-    bool TakeMessage(std::string& text);
+    // Something for the player to know, during the game.
+    struct Message
+    {
+        std::string Text;      // one line; of an unlocked achievement its title
+        bool Unlocked = false; // an achievement (UnlockCard), with the rest
+        std::string Points;    // "5 points"
+        std::shared_ptr<const Badges::Picture> Badge; // on its way, or null
+    };
+    // The next one, once.
+    bool TakeMessage(Message& message);
 
     // How far it is with the running game.
     enum class GameState
@@ -124,11 +133,12 @@ public:
         bool Unlocked = false;
         u64 UnlockedAt = 0;   // UTC, 0 when not known
     };
-    // Some of them together: the ones that are close first, those unlocked
-    // long ago last.
+    // Some of them together, in this order: under way, just unlocked, almost
+    // there, unlocked, locked.
     struct Section
     {
         const char* Name = ""; // in English (Lang.h)
+        int Order = 0;
         std::string Set;       // a game may have more than one set: this one's name
         std::vector<Item> Items;
     };
@@ -177,7 +187,7 @@ private:
     bool EnsureClient();
     void Begin();       // logs in if need be, and asks for the game
     void RetryLater();  // Begin again after a while
-    void Say(std::string text) { Messages.push_back(std::move(text)); }
+    void Say(std::string text) { Messages.push_back({std::move(text)}); }
     void ReadAccount();
     void WriteAccount();
     void LogFrameTimes();
@@ -207,7 +217,8 @@ private:
     bool GameReady = false;
     u64 RetryAtMS = 0; // 0: not waiting
     int Retries = 0;
-    std::deque<std::string> Messages;
+    std::deque<Message> Messages;
+    Badges Pictures;
 
     // The time the watching takes, for the log.
     u64 FrameTicks = 0, FrameTicksMax = 0, FramesAt = 0;

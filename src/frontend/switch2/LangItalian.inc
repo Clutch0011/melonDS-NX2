@@ -593,7 +593,6 @@ const Entry kItalian[] = {
     {"RetroAchievements does not know this ROM", "RetroAchievements non conosce questa ROM"},
     {"%s: %u of %u achievements", "%s: %u obiettivi su %u"},
     {"%s has no achievements yet", "%s non ha ancora obiettivi"},
-    {"Unlocked: %s (%s)", "Sbloccato: %s (%s)"},
     {"All achievements of this game are unlocked", "Tutti gli obiettivi di questo gioco sono sbloccati"},
     {"RetroAchievements did not accept an achievement", "RetroAchievements non ha accettato un obiettivo"},
     {"No connection: what you unlock is sent later", "Connessione assente: gli obiettivi saranno inviati dopo"},
@@ -614,4 +613,8 @@ const Entry kItalian[] = {
     {"Achievements need a game.", "Gli obiettivi richiedono un gioco."},
     {"There are no achievements in DSi mode.", "In modalità DSi non ci sono obiettivi."},
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements non conosce questa ROM. Un gioco viene riconosciuto dal contenuto del suo file: una ROM modificata o un'altra versione del gioco può quindi essere sconosciuta."},
+    {"Achievement unlocked", "Obiettivo sbloccato"},
+    {"Unlock sound", "Suono di sblocco"},
+    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "Alcune note quando un obiettivo viene sbloccato, sopra l'audio del gioco. Vale anche il volume della console."},
+    {"Turn achievements on first.", "Prima attiva gli obiettivi."},
 };

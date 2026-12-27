@@ -1621,7 +1621,7 @@ void GameMenu::DrawAchievements(UiRender& ui, bool focused)
         const float mx = rowX + 14, my = y + (r.H - kAchMark) / 2;
         if (r.Item->Unlocked)
         {
-            ui.Rect(mx, my, kAchMark, kAchMark, c.Accent, kAchMark / 2);
+            ui.Rect(mx, my, kAchMark, kAchMark, c.Done, kAchMark / 2);
             Font.DrawCentered(ui, mx + kAchMark / 2, my + kAchMark / 2, UiIcons::Tick, 20, c.AccentInk);
         }
         else

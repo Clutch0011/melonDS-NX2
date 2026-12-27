@@ -593,7 +593,6 @@ const Entry kKorean[] = {
     {"RetroAchievements does not know this ROM", "RetroAchievements에 등록되지 않은 롬입니다"},
     {"%s: %u of %u achievements", "%s: 도전 과제 %u / %u"},
     {"%s has no achievements yet", "%s: 아직 도전 과제가 없습니다"},
-    {"Unlocked: %s (%s)", "달성: %s (%s)"},
     {"All achievements of this game are unlocked", "이 게임의 도전 과제를 모두 달성했습니다"},
     {"RetroAchievements did not accept an achievement", "RetroAchievements가 도전 과제를 받아들이지 않았습니다"},
     {"No connection: what you unlock is sent later", "연결 끊김: 달성한 도전 과제는 나중에 보냅니다"},
@@ -614,4 +613,8 @@ const Entry kKorean[] = {
     {"Achievements need a game.", "도전 과제는 게임에서만 쓸 수 있습니다."},
     {"There are no achievements in DSi mode.", "DSi 모드에서는 도전 과제를 쓸 수 없습니다."},
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements에 등록되지 않은 롬입니다. 파일 내용으로 게임을 알아보므로, 패치한 롬이나 다른 버전의 롬은 등록되어 있지 않을 수 있습니다."},
+    {"Achievement unlocked", "도전 과제 달성"},
+    {"Unlock sound", "달성 효과음"},
+    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "도전 과제를 달성하면 게임 소리 위로 짧은 알림음이 납니다. 콘솔 볼륨도 적용됩니다."},
+    {"Turn achievements on first.", "먼저 도전 과제를 켜세요."},
 };

@@ -175,7 +175,8 @@ turns on (see `NetProbe.h`).
   based on Azahar and Citra, for the right stick's touch pointer: how it moves and its styles
 - Icon `res/switch2/icon.jpg` from [melonDS-switch](https://github.com/eadmaster/melonDS-switch) (made by daedra000)
 - [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) (SIL Open Font License), bundled in `res/switch2/fonts/`
-- [stb_truetype](https://github.com/nothings/stb) by Sean Barrett, for font rasterization
+- [stb_truetype and stb_image](https://github.com/nothings/stb) by Sean Barrett, for font rasterization and the
+  pictures of achievements
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
 - [curl](https://curl.se) by Daniel Stenberg and contributors (curl license), for HTTPS, in devkitPro's build for the
   Switch
@@ -184,6 +185,9 @@ turns on (see `NetProbe.h`).
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
 - [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0) and the button symbols in
   Settings > Input (Input Prompts, CC0)
+- [RetroArch's assets](https://github.com/libretro/retroarch-assets) by the libretro team
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) for the sound of an unlocked achievement (`unlock.ogg`,
+  added by meleu; made mono here)
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
 
 ### References

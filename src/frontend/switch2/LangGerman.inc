@@ -593,7 +593,6 @@ const Entry kGerman[] = {
     {"RetroAchievements does not know this ROM", "RetroAchievements kennt dieses ROM nicht"},
     {"%s: %u of %u achievements", "%s: %u von %u Erfolgen"},
     {"%s has no achievements yet", "%s hat noch keine Erfolge"},
-    {"Unlocked: %s (%s)", "Freigeschaltet: %s (%s)"},
     {"All achievements of this game are unlocked", "Alle Erfolge dieses Spiels sind freigeschaltet"},
     {"RetroAchievements did not accept an achievement", "RetroAchievements hat einen Erfolg nicht angenommen"},
     {"No connection: what you unlock is sent later", "Verbindung getrennt: Erfolge werden später gesendet"},
@@ -614,4 +613,8 @@ const Entry kGerman[] = {
     {"Achievements need a game.", "Erfolge brauchen ein Spiel."},
     {"There are no achievements in DSi mode.", "Im DSi-Modus gibt es keine Erfolge."},
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements kennt dieses ROM nicht. Ein Spiel wird am Inhalt seiner Datei erkannt: Ein gepatchtes ROM oder eine andere Version des Spiels kann daher unbekannt sein."},
+    {"Achievement unlocked", "Erfolg freigeschaltet"},
+    {"Unlock sound", "Ton beim Freischalten"},
+    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "Ein paar Töne, wenn ein Erfolg freigeschaltet wird, über dem Ton des Spiels. Die Lautstärke der Konsole gilt auch dafür."},
+    {"Turn achievements on first.", "Schalte zuerst die Erfolge ein."},
 };

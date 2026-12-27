@@ -593,7 +593,6 @@ const Entry kChinese[] = {
     {"RetroAchievements does not know this ROM", "RetroAchievements未登记此ROM"},
     {"%s: %u of %u achievements", "%s：成就 %u / %u"},
     {"%s has no achievements yet", "%s：还没有成就"},
-    {"Unlocked: %s (%s)", "已达成：%s（%s）"},
     {"All achievements of this game are unlocked", "已达成此游戏的全部成就"},
     {"RetroAchievements did not accept an achievement", "RetroAchievements未接受一项成就"},
     {"No connection: what you unlock is sent later", "连接中断：达成的成就稍后发送"},
@@ -614,4 +613,8 @@ const Entry kChinese[] = {
     {"Achievements need a game.", "成就仅适用于游戏。"},
     {"There are no achievements in DSi mode.", "DSi模式下没有成就。"},
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements未登记此ROM。它通过文件内容识别游戏，因此打过补丁的ROM或其他版本的游戏可能未登记。"},
+    {"Achievement unlocked", "成就达成"},
+    {"Unlock sound", "达成音效"},
+    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "达成成就时，会在游戏声音之上播放一段简短的提示音。主机音量同样适用。"},
+    {"Turn achievements on first.", "请先开启成就。"},
 };

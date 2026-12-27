@@ -70,6 +70,7 @@
 #include "UiFont.h"
 #include "UiRender.h"
 #include "UiSound.h"
+#include "UnlockCard.h"
 #include "UpdateNotice.h"
 #include "Updater.h"
 #include "Util.h"
@@ -88,6 +89,7 @@ constexpr u64 kFastForwardBudgetUS = 15000;
 // How long a message stays up, and how long it fades.
 constexpr u64 kToastMS = 1800;
 constexpr u64 kAchievementToastMS = 4000;
+constexpr u64 kUnlockToastMS = 6000; // its picture may take a second or two to come
 constexpr u64 kSaveToastMS = 4000; // a save that could not be written
 constexpr u64 kToastFadeMS = 300;
 // The speed shown during fast-forward: measured over the last two of these
@@ -561,8 +563,10 @@ int main(int argc, char* argv[])
     // fast-forward is on and there is no other message, its speed.
     std::string toastText;
     u64 toastUntilMS = 0;
+    UnlockCard unlockCard; // instead of the text, while it shows an achievement
     auto showToast = [&](const std::string& text, u64 ms = kToastMS)
     {
+        unlockCard.Clear();
         toastText = text;
         toastUntilMS = TimeMS() + ms;
         LogPrint("message: %s\n", text.c_str());
@@ -574,6 +578,11 @@ int main(int argc, char* argv[])
         if (!message && !fastForward)
             return;
         const u64 left = message ? toastUntilMS - now : kToastMS;
+        if (message && unlockCard.Shown())
+        {
+            unlockCard.Draw(r, font, std::min(1.f, (float)left / kToastFadeMS));
+            return;
+        }
         const float alpha = left < kToastFadeMS && !fastForward ? (float)left / kToastFadeMS : 1.f;
         auto fade = [&](u32 color) { return ((u32)(((color >> 24) & 0xFF) * alpha) << 24) | (color & 0xFFFFFF); };
         font.SetScale(r.Scale());
@@ -726,6 +735,8 @@ int main(int argc, char* argv[])
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
         achievements.SetEnabled(get(SettingId::Achievements) != 0);
+        if (UiSound::SetUnlockLevel(get(SettingId::UnlockSound)) && inSettings)
+            UiSound::Unlock(); // to hear what was chosen
         drawOverlay();
     };
     applySettings();
@@ -920,6 +931,7 @@ int main(int argc, char* argv[])
         perf.EndSession();
         audio.Attach(nullptr);
         achievements.StopGame(); // before the memory it reads goes
+        unlockCard.Clear();
         emu.Unload();
         library->RefreshSave(); // the save is on the card now
         // Started by the game's first frame through melonAP (Platform
@@ -1149,8 +1161,16 @@ int main(int argc, char* argv[])
         if (inMenu && menu.AchievementsState() != achievements.GetGameState())
             menu.SetAchievements(achievements.GetList());
         // One after the other, and not over the menu.
-        if (std::string text; inGame && !inMenu && TimeMS() >= toastUntilMS && achievements.TakeMessage(text))
-            showToast(text, kAchievementToastMS);
+        if (Achievements::Message message;
+            inGame && !inMenu && TimeMS() >= toastUntilMS && achievements.TakeMessage(message))
+        {
+            showToast(message.Text, message.Unlocked ? kUnlockToastMS : kAchievementToastMS);
+            if (message.Unlocked)
+            {
+                unlockCard.Show(message);
+                UiSound::Unlock();
+            }
+        }
         // Not over the menu, which has no such messages: once it is closed.
         if (inGame && !inMenu)
         {

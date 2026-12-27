@@ -9,6 +9,8 @@
 set(SOURCES_SWITCH2
     main.cpp
     Achievements.cpp
+    Badges.cpp
+    UnlockCard.cpp
     Archive.cpp
     Platform.cpp
     Emulator.cpp
@@ -36,6 +38,7 @@ set(SOURCES_SWITCH2
     Updater.cpp
     UiFonts.c
     UiImages.c
+    UiSounds.c
     UiRender.cpp
     GameMenu.cpp
     Question.cpp
