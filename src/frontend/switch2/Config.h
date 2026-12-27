@@ -85,6 +85,7 @@ enum class SettingId
     FileNames,
     ConfirmActions,
     MenuSounds,
+    CheckUpdates,
     Count,
 };
 

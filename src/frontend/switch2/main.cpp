@@ -69,6 +69,7 @@
 #include "UiRender.h"
 #include "UiSound.h"
 #include "UpdateNotice.h"
+#include "Updater.h"
 #include "Util.h"
 #include "Video.h"
 #include "View.h"
@@ -89,6 +90,9 @@ constexpr u64 kToastFadeMS = 300;
 // The speed shown during fast-forward: measured over the last two of these
 // steps, so that the number follows the game but can still be read.
 constexpr u64 kSpeedStepUS = 250000;
+// The game list has been up for this many frames: the version that was just
+// installed works (Updater::MenuReached).
+constexpr int kMenuWorksFrames = 120;
 
 // How the emulation loop is paced; the other three are kept for comparison
 // (Settings > Performance > Pacing). The swap interval is 1 in all of them.
@@ -430,8 +434,9 @@ int main(int argc, char* argv[])
     RomInfoCache roms;
     roms.Start();
     ReleaseFeed releases;
+    Updater updater(argc > 0 && argv[0] ? argv[0] : "");
     // Holds GL textures: goes before the GL context (see the end of main).
-    auto library = std::make_unique<Library>(roms, font, config, releases, StartDirectory());
+    auto library = std::make_unique<Library>(roms, font, config, releases, updater, StartDirectory());
     library->SetJITAvailable(Emulator::JITAvailable());
     library->SetSystemFonts(systemFonts);
     Emulator::RecoverFirmwareFiles();
@@ -1077,6 +1082,23 @@ int main(int argc, char* argv[])
     if (config.FromOldFile())
         openNotice(notice);
 
+    // The start after the app replaced itself.
+    std::string updateVersion;
+    switch (updater.Recover(updateVersion))
+    {
+    case Updater::Outcome::Installed:
+        library->ShowToast(TF("Version %s is installed", updateVersion.c_str()));
+        break;
+    case Updater::Outcome::PutBack:
+        library->ShowNotice(T("The update was not installed"),
+                            TF("Version %s did not start. Version %s is in its place again.", updateVersion.c_str(),
+                               MELONDS_NX2_VERSION));
+        break;
+    case Updater::Outcome::None:
+        break;
+    }
+    int menuFramesShown = 0; // of the game list, up to kMenuWorksFrames
+
     LogPrint("startup: done, main loop\n");
     LogSetImmediate(false); // the writer thread from here on (see Log.h)
 
@@ -1289,6 +1311,12 @@ int main(int argc, char* argv[])
                 quitFromMenu = true;
                 break;
             }
+            if (action == Library::Action::Restart)
+            {
+                updater.PrepareRestart(); // otherwise the homebrew menu comes, which has the new version
+                quitFromMenu = true;
+                break;
+            }
             if (action == Library::Action::OpenSettings)
                 openSettings("", "");
             if (action == Library::Action::OpenGameSettings)
@@ -1307,7 +1335,15 @@ int main(int argc, char* argv[])
             }
 
             if (!inGame)
+            {
                 present();
+                // The question to GitHub after the first picture, so that it
+                // does not hold up the start.
+                if (menuFramesShown < kMenuWorksFrames && ++menuFramesShown == 1)
+                    library->CheckForUpdates();
+                if (menuFramesShown == kMenuWorksFrames)
+                    updater.MenuReached();
+            }
             continue;
         }
 
@@ -1725,6 +1761,8 @@ int main(int argc, char* argv[])
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
     trace.Step("release notes");
     releases.Stop(); // the same
+    trace.Step("update");
+    updater.Stop();
     trace.Step("network");
     Network::Shutdown();
     trace.Step("save the settings");

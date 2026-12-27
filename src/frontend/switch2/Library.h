@@ -20,6 +20,7 @@
 #define SWITCH2_LIBRARY_H
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include "RomInfo.h"
 #include "TouchScroll.h"
 #include "UiRender.h"
+#include "Updater.h"
 
 namespace Switch2
 {
@@ -44,13 +46,15 @@ class UiFont;
 // itself is SettingsScreen. With the Switch held in portrait the details are
 // below the list, and the pages side by side below them; its Settings page is
 // then the settings' category list itself. About leads to the release notes,
-// which take its place. The plus button exits, after a question.
+// which take its place; a newer version of the app is marked there and can be
+// installed from them. The plus button exits, after a question.
 class Library
 {
 public:
-    enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit };
+    enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit, Restart };
 
-    Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, const std::string& startDir);
+    Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
+            const std::string& startDir);
     ~Library();
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
@@ -86,6 +90,11 @@ public:
     void SetMessage(const std::string& message) { Message = message; }
     // A window over the library, until OK.
     void ShowNotice(const std::string& title, const std::string& text);
+    // A message over the list for some seconds, with a second line.
+    void ShowToast(const std::string& text, const std::string& below = "");
+    // Asks GitHub for a newer version of the app, unless Settings says not
+    // to, and tells about one with a message. Once, when the app starts.
+    void CheckForUpdates();
     void SetJITAvailable(bool available) { JITAvailable = available; }
     // The BIOS files, for the firmware page (read again when it opens).
     void SetBios(const BiosStatus& bios) { Bios = bios; }
@@ -168,6 +177,13 @@ private:
     // On About with the cursor in the page.
     bool AtNotes() const { return CurrentPage == Page::About && FocusOn == Focus::Content; }
     ReleaseNotes::Area NotesArea() const;
+    // Sets NewVersion from the releases as they are known now.
+    void LookForNewVersion();
+    // On the release notes, with one to install.
+    bool CanInstall() { return AtNotes() && NewVersion && !Notes.Failed(); }
+    void AskInstall();
+    // While the update runs, and when it has ended.
+    Action UpdateInstall(const Updater::View& update, u64 down);
     bool AtLastRow() const;
     // Recent and Games each keep their own list and position.
     bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
@@ -234,6 +250,8 @@ private:
     void DrawCategories(UiRender& ui); // DrawSettings in portrait
     void DrawFirmware(UiRender& ui);
     void DrawAbout(UiRender& ui);
+    void DrawInstall(UiRender& ui, const Updater::View& update);
+    void DrawToast(UiRender& ui);
     void DrawFooter(UiRender& ui);
     // A message, or else the folder or what the page is.
     void DrawWhere(UiRender& ui, float w);
@@ -256,9 +274,21 @@ private:
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
 
+    ReleaseFeed& Feed;
+    Updater& Installer;
     ReleaseNotes Notes;
+    // The version that can be installed over this one; null without one.
+    // It is in NewList.
+    const Release* NewVersion = nullptr;
+    std::shared_ptr<const ReleaseList> NewList;
+    bool TellNew = false;        // when GitHub has answered (CheckForUpdates)
+    bool InstalledShown = false; // the picture that stays while the app starts again
 
-    Question Prompt;       // the plus button's, or ShowNotice's
+    std::string ToastText, ToastBelow;
+    u64 ToastStartMS = 0; // 0: not drawn yet
+
+    Question Prompt;       // the plus button's, AskInstall's, or ShowNotice's
+    bool PromptInstalls = false; // it is AskInstall's
     int CategoryIndex = 0; // AtSettings
     // Where ShowSettings was called from, until the player picks a page.
     bool HaveBackPage = false;
@@ -284,7 +314,7 @@ private:
     TouchScroll Touch;
 
     std::vector<Hint> Hints;
-    Box StartButton, SettingsButton, PageButton;
+    Box StartButton, SettingsButton, PageButton, InstallButton, CancelButton, ToastBox;
     Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
     std::vector<Box> CategoryBoxes;
 

@@ -54,8 +54,9 @@ public:
     void Retry();
 
     // The title with where the notes come from, or why there are none, and
-    // the text in the area.
-    void Render(UiRender& ui, float titleX, float titleY, const Area& area);
+    // the text in the area. With a newer version, that instead of where they
+    // come from; noteRight: where that must end.
+    void Render(UiRender& ui, float titleX, float titleY, const Area& area, const std::string& newer, float noteRight);
 
     // For the buttons: a few lines up or down, and to the start of the
     // version before or after.

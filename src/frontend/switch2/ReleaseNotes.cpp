@@ -601,7 +601,8 @@ void ReleaseNotes::Build(float width)
     Height = y;
 }
 
-void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& area)
+void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& area, const std::string& newer,
+                          float noteRight)
 {
     const Palette& c = Theme::Colors();
     const ReleaseFeed::View view = Feed.Look();
@@ -619,10 +620,15 @@ void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& 
                                                                  : "GitHub did not answer as expected");
         noteColor = c.Warn;
     }
+    else if (!newer.empty())
+    {
+        note = TF("Version %s is available", newer.c_str());
+        noteColor = c.New;
+    }
     float x = titleX;
     x += Font.Draw(ui, x, titleY, T("Release notes"), 24, c.Ink, FontWeight::Medium) + 14;
     if (view.List || view.Loading)
-        Font.Draw(ui, x, titleY + 6, note.c_str(), 16, noteColor, FontWeight::Regular, area.X + area.W - x);
+        Font.Draw(ui, x, titleY + 6, note.c_str(), 16, noteColor, FontWeight::Regular, noteRight - x);
     else
         Font.DrawWrapped(ui, titleX, area.Y + 16, area.W - 24, note.c_str(), 18, noteColor);
 

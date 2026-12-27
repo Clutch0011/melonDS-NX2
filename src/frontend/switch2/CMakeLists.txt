@@ -32,6 +32,7 @@ set(SOURCES_SWITCH2
     TouchPointer.cpp
     TouchScroll.cpp
     UpdateNotice.cpp
+    Updater.cpp
     UiFonts.c
     UiImages.c
     UiRender.cpp

@@ -36,8 +36,6 @@ namespace
 
 constexpr const char* kUrl = "https://api.github.com/repos/Clutch0011/melonDS-NX2/releases?per_page=30";
 constexpr const char* kFileName = "melonDS-NX2.nro";
-// GitHub answers 60 requests an hour from one address.
-constexpr u64 kFreshMS = 10 * 60 * 1000;
 
 constexpr size_t kStackSize = 0x40000; // curl
 constexpr int kPriority = 0x3B;        // as the save writer: below every emulation thread
@@ -109,9 +107,9 @@ void ReleaseFeed::Refresh(bool again)
     if (Busy)
         return;
     mutexLock(&Lock);
-    const bool fresh = CheckedMS && Last == Problem::None && TimeMS() - CheckedMS < kFreshMS;
+    const bool answered = Answered && Last == Problem::None;
     mutexUnlock(&Lock);
-    if (fresh && !again)
+    if (answered && !again)
         return;
 
     Stop(); // the thread of the last time, which is done
@@ -179,7 +177,7 @@ void ReleaseFeed::Run()
     mutexLock(&Lock);
     Last = problem;
     if (problem == Problem::None)
-        CheckedMS = TimeMS();
+        Answered = true;
     Busy = false;
     mutexUnlock(&Lock);
 }

@@ -48,15 +48,17 @@ using ReleaseList = std::vector<Release>; // the newest first
 // The app's releases on GitHub: one request brings the notes and the files
 // of all of them. The last answer stays in the data folder (releases.cache),
 // so that the notes can also be read offline, and a request with its ETag
-// brings nothing when nothing is new. Nothing goes out before Refresh().
+// brings nothing when nothing is new (GitHub counts that as one, too, of the
+// 60 an hour it answers for one address). Nothing goes out before Refresh().
 class ReleaseFeed
 {
 public:
     ReleaseFeed();
     ~ReleaseFeed() { Stop(); }
 
-    // Asks GitHub in the background, unless that is under way or was done a
-    // few minutes ago (again: ask in any case). Main thread.
+    // Asks GitHub in the background, unless that is under way or it has
+    // answered already: once per run of the app is enough for the notes and
+    // for the new version (again: ask in any case). Main thread.
     void Refresh(bool again = false);
     // Ends what is under way. Main thread.
     void Stop();
@@ -99,7 +101,7 @@ private:
     std::shared_ptr<const ReleaseList> List;
     Problem Last = Problem::None;
     u32 Generation = 0;
-    u64 CheckedMS = 0; // when GitHub last answered, 0 never
+    bool Answered = false; // GitHub has, in this run
 
     // The worker's only.
     bool CacheRead = false;

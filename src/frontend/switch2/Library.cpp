@@ -79,6 +79,9 @@ constexpr u64 kPageDown = HidNpadButton_R;
 
 constexpr size_t kMaxRecent = 30;
 
+constexpr u64 kToastMS = 7000;
+constexpr u64 kToastFadeMS = 300;
+
 // UiIcons::ArrowLeft and ArrowRight, as the key of a hint.
 const char* kSideways = "\xEF\xA3\x81\xEF\xA2\xBF"; // U+F8C1, U+F8BF
 
@@ -162,8 +165,9 @@ bool StatFile(const std::string& path, u64& size, u64& mtime)
 
 }
 
-Library::Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, const std::string& startDir)
-    : Roms(roms), Font(font), Cfg(config), Notes(font, releases)
+Library::Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
+                 const std::string& startDir)
+    : Roms(roms), Font(font), Cfg(config), Feed(releases), Installer(updater), Notes(font, releases)
 {
     PsmReady = R_SUCCEEDED(psmInitialize());
     LoadRecent();
@@ -535,6 +539,82 @@ ReleaseNotes::Area Library::NotesArea() const
     return {g.Rows.X + 28, g.Rows.Y, g.W - g.Rows.X - (g.Tall ? 28 + 12 : 28 + 16), bottom - g.Rows.Y};
 }
 
+void Library::CheckForUpdates()
+{
+    if (!Cfg.Get(SettingId::CheckUpdates))
+        return;
+    TellNew = true;
+    Feed.Refresh();
+}
+
+void Library::LookForNewVersion()
+{
+    const ReleaseFeed::View view = Feed.Look();
+    if (view.List != NewList)
+    {
+        NewList = view.List;
+        NewVersion = NewList ? Updater::Newer(*NewList) : nullptr;
+        if (NewVersion)
+            LogPrint("update: version %s is there\n", NewVersion->Version.c_str());
+    }
+    if (!TellNew || view.Loading)
+        return;
+    // Nothing about a question that failed: the notes say why when they are
+    // opened.
+    TellNew = false;
+    if (NewVersion && view.Failed == ReleaseFeed::Problem::None && !AtNotes())
+        ShowToast(TF("Version %s is available", NewVersion->Version.c_str()),
+                  std::string(T("About")) + " > " + T("Release notes"));
+}
+
+void Library::AskInstall()
+{
+    Prompt = Question();
+    Prompt.Open = true;
+    PromptInstalls = true;
+    Prompt.Title = TF("Install version %s?", NewVersion->Version.c_str());
+    Prompt.Text = TF("The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves "
+                     "and settings stay as they are.",
+                     (int)((NewVersion->FileSize + 512 * 1024) / (1024 * 1024)));
+    Prompt.Confirm = T("Install");
+    Touch.Interrupt();
+}
+
+Library::Action Library::UpdateInstall(const Updater::View& update, u64 down)
+{
+    if (update.Busy())
+    {
+        if (down & HidNpadButton_B)
+            Installer.Cancel();
+        return Action::None;
+    }
+    if (update.Now == Updater::Step::Installed)
+        return InstalledShown ? Action::Restart : Action::None;
+
+    const char* text = "";
+    switch (update.Failed)
+    {
+    case Updater::Problem::OwnFile:
+        text = T("The app's own file was not found, so it cannot be replaced.");
+        break;
+    case Updater::Problem::NoRoom:
+        text = T("There is not enough free space on the SD card.");
+        break;
+    case Updater::Problem::WrongFile:
+        text = T("The downloaded file is not the one the release names. Try again later.");
+        break;
+    case Updater::Problem::Card:
+        text = T("The new version could not be written to the SD card. Check the card's free space and condition.");
+        break;
+    default:
+        text = T("The download did not finish. Check the internet connection and try again.");
+        break;
+    }
+    Installer.Forget();
+    ShowNotice(T("The update was not installed"), text);
+    return Action::None;
+}
+
 bool Library::AtLastRow() const
 {
     if (CurrentPage == Page::About)
@@ -599,6 +679,7 @@ void Library::AskExit()
 {
     Prompt = Question();
     Prompt.Open = true;
+    PromptInstalls = false;
     Prompt.Title = T("Exit melonDS NX2?");
     Prompt.Text = T("You return to the homebrew menu.");
     Prompt.Confirm = T("Exit");
@@ -609,10 +690,19 @@ void Library::ShowNotice(const std::string& title, const std::string& text)
 {
     Prompt = Question();
     Prompt.Open = true;
+    PromptInstalls = false;
     Prompt.Title = title;
     Prompt.Text = text;
     Prompt.Cancel = T("OK");
     Touch.Interrupt();
+}
+
+void Library::ShowToast(const std::string& text, const std::string& below)
+{
+    ToastText = text;
+    ToastBelow = below;
+    ToastStartMS = 0;
+    LogPrint("message: %s\n", text.c_str());
 }
 
 void Library::OpenAllSettings(Action& action)
@@ -677,8 +767,19 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     if (action != Action::None)
         return action;
 
+    if (const Updater::View update = Installer.Look(); update.Now != Updater::Step::None)
+        return UpdateInstall(update, down);
     if (Prompt.Open)
-        return Prompt.Update(down, down) == Question::Answer::Yes ? Action::Quit : Action::None;
+    {
+        if (Prompt.Update(down, down) != Question::Answer::Yes)
+            return action;
+        if (!PromptInstalls)
+            return Action::Quit;
+        InstalledShown = false;
+        if (NewVersion)
+            Installer.Start(*NewVersion);
+        return action;
+    }
     if (down & HidNpadButton_Plus)
     {
         AskExit();
@@ -791,6 +892,8 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
             Notes.GoToVersion(nav & kPageUp ? -1 : 1);
         if (down & HidNpadButton_A && Notes.Failed())
             Notes.Retry();
+        else if (down & HidNpadButton_A && CanInstall())
+            AskInstall();
         else if (down & HidNpadButton_B)
             FocusOn = Focus::Sidebar;
         break;
@@ -807,12 +910,13 @@ void Library::HandleTouch(bool touching, float x, float y, Action& action)
 {
     const int li = ListIndex();
     TouchScroll::Area list = {};
-    if (IsListPage() && !Prompt.Open)
+    const bool window = Prompt.Open || Installer.Look().Now != Updater::Step::None;
+    if (IsListPage() && !window)
     {
         const Box rows = Layout().Rows;
         list = {rows.X, rows.Y, rows.W, rows.H};
     }
-    else if (AtNotes() && !Prompt.Open)
+    else if (AtNotes() && !window)
     {
         const ReleaseNotes::Area area = NotesArea();
         list = {area.X, area.Y, area.W, area.H};
@@ -834,10 +938,31 @@ void Library::Tap(float x, float y, Action& action)
         }
     }
 
+    if (Installer.Look().Now != Updater::Step::None)
+    {
+        if (CancelButton.Contains(x, y))
+            PendingDown |= HidNpadButton_B;
+        return;
+    }
     if (Prompt.Open)
     {
         if (Prompt.Tap(x, y))
             PendingDown |= HidNpadButton_A;
+        return;
+    }
+    if (ToastBox.Contains(x, y))
+    {
+        ToastText.clear();
+        if (!ToastBelow.empty())
+        {
+            SetSidebar((int)Page::About);
+            EnterContent();
+        }
+        return;
+    }
+    if (InstallButton.Contains(x, y))
+    {
+        PendingDown |= HidNpadButton_A;
         return;
     }
 
@@ -1080,6 +1205,7 @@ void Library::Render(UiRender& ui)
 {
     Font.SetScale(ui.Scale());
     UpdateStatus();
+    LookForNewVersion();
 
     for (int li = 0; li < 2; li++)
     {
@@ -1098,6 +1224,7 @@ void Library::Render(UiRender& ui)
     StartButton = Box();
     SettingsButton = Box();
     PageButton = Box();
+    InstallButton = CancelButton = ToastBox = Box();
     CategoryBoxes.clear();
 
     switch (CurrentPage)
@@ -1118,7 +1245,17 @@ void Library::Render(UiRender& ui)
         break;
     default:
         if (AtNotes())
-            Notes.Render(ui, g.Rows.X + 28, g.TitleY, NotesArea());
+        {
+            const ReleaseNotes::Area area = NotesArea();
+            float right = area.X + area.W;
+            if (CanInstall())
+            {
+                const float w = 78 + Font.Measure(T("Install"), 18, FontWeight::Medium); // DrawButton's
+                DrawButton(ui, InstallButton, right - w, g.TitleY - 7, "A", "Install", c.Accent, c.AccentInk);
+                right -= w + 16;
+            }
+            Notes.Render(ui, g.Rows.X + 28, g.TitleY, area, NewVersion ? NewVersion->Version : "", right);
+        }
         else
             DrawAbout(ui);
         break;
@@ -1134,12 +1271,74 @@ void Library::Render(UiRender& ui)
     else
         DrawSidebar(ui);
     DrawFooter(ui);
+    DrawToast(ui);
+    if (const Updater::View update = Installer.Look(); update.Busy() || update.Now == Updater::Step::Installed)
+        DrawInstall(ui, update);
     if (Prompt.Open)
         Prompt.Render(ui, Font);
 }
 
+void Library::DrawToast(UiRender& ui)
+{
+    if (ToastText.empty())
+        return;
+    const u64 now = TimeMS();
+    if (!ToastStartMS)
+        ToastStartMS = now;
+    const u64 shown = now - ToastStartMS;
+    if (shown >= kToastMS)
+    {
+        ToastText.clear();
+        return;
+    }
+    // At the end of the list, which is still there in part.
+    const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    const float alpha = std::min(1.f, (float)(kToastMS - shown) / kToastFadeMS);
+    auto fade = [&](u32 color) { return ((u32)((color >> 24) * alpha) << 24) | (color & 0xFFFFFF); };
+    const float most = g.Rows.W - 2 * 24;
+    const float w = std::min(most, 2 * 28 + 1 + std::max(Font.Measure(ToastText.c_str(), 18, FontWeight::Medium),
+                                                     Font.Measure(ToastBelow.c_str(), 15)));
+    const float h = ToastBelow.empty() ? 52 : 74;
+    const float x = g.Rows.X + (g.Rows.W - w) / 2, y = g.Rows.Y + g.Rows.H - h - 8;
+    ui.Rect(x, y, w, h, fade(c.Chip), ToastBelow.empty() ? 26 : 20);
+    Font.Draw(ui, x + 28, y + 13, ToastText.c_str(), 18, fade(c.ChipInk), FontWeight::Medium, w - 2 * 28);
+    if (!ToastBelow.empty())
+        Font.Draw(ui, x + 28, y + 41, ToastBelow.c_str(), 15, fade(c.ChipInk), FontWeight::Regular, w - 2 * 28);
+    ToastBox = {x, y, w, h};
+}
+
+void Library::DrawInstall(UiRender& ui, const Updater::View& update)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(0, 0, ui.Width(), ui.Height(), 0x80000000);
+    const float w = 580, h = 236, x = (ui.Width() - w) / 2, y = (ui.Height() - h) / 2 - 20; // Question's
+    ui.Rect(x, y, w, h, c.Panel, 20);
+    const std::string version = NewVersion ? NewVersion->Version : "";
+    Font.Draw(ui, x + 32, y + 28, TF("Installing version %s", version.c_str()).c_str(), 22, c.Ink, FontWeight::Medium,
+              w - 64);
+    const char* what = update.Now == Updater::Step::Downloading ? "Downloading\xE2\x80\xA6"
+                       : update.Now == Updater::Step::Writing   ? "Writing to the SD card\xE2\x80\xA6"
+                                                                : "Starting again\xE2\x80\xA6";
+    char percent[8];
+    snprintf(percent, sizeof(percent), "%d%%", (int)(update.Progress * 100));
+    const float percentW = Font.Measure(percent, 16);
+    Font.Draw(ui, x + 32, y + 70, T(what), 16, c.Dim, FontWeight::Regular, w - 64 - percentW - 16);
+    Font.Draw(ui, x + w - 32 - percentW, y + 70, percent, 16, c.Dim);
+    ui.Rect(x + 32, y + 108, w - 64, 8, c.Line, 4);
+    ui.Rect(x + 32, y + 108, std::max(8.f, (w - 64) * std::clamp(update.Progress, 0.f, 1.f)), 8, c.Accent, 4);
+    if (update.Now == Updater::Step::Installed)
+    {
+        InstalledShown = true;
+        return;
+    }
+    const float buttonW = 78 + Font.Measure(T("Cancel"), 18, FontWeight::Medium); // DrawButton's
+    DrawButton(ui, CancelButton, x + w - 32 - buttonW, y + h - 28 - 48, "B", "Cancel", c.Active, c.Ink);
+}
+
 void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u32 back)
 {
+    const Palette& c = Theme::Colors();
     switch (page)
     {
     case Page::Recent:
@@ -1171,6 +1370,11 @@ void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u
         ui.Outline(x, y, 20, 20, ink, 10, 2);
         ui.Rect(x + 9, y + 8, 2, 7, ink);
         ui.Rect(x + 9, y + 4, 2, 2, ink);
+        if (NewVersion) // a dot: there is something new
+        {
+            ui.Rect(x + 11, y - 5, 14, 14, back, 7);
+            ui.Rect(x + 13, y - 3, 10, 10, c.New, 5);
+        }
         break;
     }
 }
@@ -1761,6 +1965,12 @@ void Library::DrawAbout(UiRender& ui)
     line("System fonts", SystemFonts.empty() ? T("Not checked") : SystemFonts);
     line("Data folder", kDataDir);
     DrawButton(ui, PageButton, x, g.Tall ? g.ButtonsY : y + 20, "A", "Release notes", c.Accent, c.AccentInk);
+    if (NewVersion)
+    {
+        const float nx = PageButton.X + PageButton.W + 20;
+        Font.Draw(ui, nx, PageButton.Y + 13, TF("Version %s is available", NewVersion->Version.c_str()).c_str(), 17, c.New,
+                  FontWeight::Medium, g.W - nx - 28);
+    }
 }
 
 void Library::DrawFooter(UiRender& ui)
@@ -1773,7 +1983,13 @@ void Library::DrawFooter(UiRender& ui)
     // What the buttons do here.
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
-    if (Prompt.Open && Prompt.IsNotice())
+    const Updater::View update = Installer.Look();
+    if (update.Now != Updater::Step::None)
+    {
+        if (update.Busy())
+            add("B", "Cancel", HidNpadButton_B);
+    }
+    else if (Prompt.Open && Prompt.IsNotice())
         add("A", "OK", HidNpadButton_A);
     else if (Prompt.Open)
     {
@@ -1815,6 +2031,8 @@ void Library::DrawFooter(UiRender& ui)
         // The release notes.
         if (Notes.Failed())
             add("A", "Try again", HidNpadButton_A);
+        else if (CanInstall() && !g.Tall) // no room; its button above says the same
+            add("A", "Install", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
         if (Notes.MaxScroll() > 0 && !(g.Tall && Notes.Failed()))
             add("L / R", "Version", HidNpadButton_R);
@@ -1823,7 +2041,7 @@ void Library::DrawFooter(UiRender& ui)
 
     // In portrait the pages are below the list: that sideways leads to them
     // from any row, at the left.
-    const bool toPages = g.Tall && !Prompt.Open && FocusOn == Focus::Content && HasContent();
+    const bool toPages = g.Tall && !Prompt.Open && update.Now == Updater::Step::None && FocusOn == Focus::Content && HasContent();
     if (toPages)
         Hints.insert(Hints.begin(), {kSideways, T("Menu"), HidNpadButton_Left, 0, 0, 0, 0});
 
