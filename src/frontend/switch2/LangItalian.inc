@@ -621,4 +621,5 @@ const Entry kItalian[] = {
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "Mostra in basso a destra durante il gioco i progressi di un obiettivo, per un momento a ogni cambiamento, e le immagini di quelli in corso che possono ancora fallire."},
     {"Kept achievements sent: %u", "Obiettivi conservati inviati: %u"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "Non ancora inviati: %u. Gli obiettivi sbloccati sono conservati sulla scheda SD e inviati quando c’è una connessione."},
+    {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "Gli obiettivi sono disattivati per questo gioco. Attivali in questo menu, in Impostazioni > RetroAchievements."},
 };

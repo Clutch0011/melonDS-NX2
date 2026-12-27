@@ -70,6 +70,7 @@ constexpr float kMapH = 334;
 // need.
 constexpr float kTallFooterH = 92;
 constexpr float kTallHelpY = 600;
+constexpr float kTallHomeHelpY = 668; // below the eight cards of a game's settings
 constexpr float kTallRowsX = 12;
 // Pop-ups under a row.
 constexpr float kItemH = 46;
@@ -191,8 +192,9 @@ SettingsScreen::Shape SettingsScreen::Layout() const
     s.HintY = s.Footer.Y + (s.Tall ? 50 : 15);
     s.LeftY = s.Footer.Y + (s.Tall ? 14 : 17);
 
+    const float tallHelpY = Shown == Level::Home && !GameKeyName.empty() ? kTallHomeHelpY : kTallHelpY;
     if (s.Tall)
-        s.Help = {0, kTallHelpY, s.W, s.Footer.Y - kTallHelpY};
+        s.Help = {0, tallHelpY, s.W, s.Footer.Y - tallHelpY};
     else
         s.Help = {kHelpX, 0, s.W - kHelpX, s.Footer.Y};
     s.TitleY = s.Help.Y + (s.Tall ? 22 : 40);
@@ -214,7 +216,7 @@ SettingsScreen::Shape SettingsScreen::Layout() const
 
 int SettingsScreen::Categories() const
 {
-    return GameKeyName.empty() ? kCategories : (int)SettingCategory::Achievements;
+    return kCategories;
 }
 
 int SettingsScreen::CategoryCount() const
@@ -368,15 +370,23 @@ void SettingsScreen::BuildRows()
         const bool in = Account.Now == Achievements::Account::State::LoggedIn;
         const bool busy = Account.Now == Achievements::Account::State::LoggingIn;
         a.Value = in ? Account.Name : T(busy ? "Logging in\xE2\x80\xA6" : "Log in");
-        a.Help = in ? TF("Logged in as %s.", Account.Name.c_str()) + "\n\n" +
-                          (Account.Unsent ? TF("Not sent yet: %u. What you unlocked is kept on the SD card and is sent "
-                                               "when there is a connection.",
-                                               Account.Unsent) + "\n\n"
-                                          : "") +
-                          T("This console keeps a login of its own, not your password. Logging out removes it.")
-                    : std::string(T("Achievements need an account at retroachievements.org, which is free. Make one "
-                                    "there first, then enter its user name and password here.\n\nThe password goes "
-                                    "to RetroAchievements only and is not kept."));
+        if (!GameKeyName.empty())
+        {
+            if (in)
+                a.Help = TF("Logged in as %s.", Account.Name.c_str());
+            a.Disabled = T("This one applies to every game: change it in Settings in the main menu.");
+        }
+        else if (in)
+            a.Help = TF("Logged in as %s.", Account.Name.c_str()) + "\n\n" +
+                     (Account.Unsent ? TF("Not sent yet: %u. What you unlocked is kept on the SD card and is sent "
+                                          "when there is a connection.",
+                                          Account.Unsent) + "\n\n"
+                                     : "") +
+                     T("This console keeps a login of its own, not your password. Logging out removes it.");
+        else
+            a.Help = T("Achievements need an account at retroachievements.org, which is free. Make one "
+                       "there first, then enter its user name and password here.\n\nThe password goes "
+                       "to RetroAchievements only and is not kept.");
         Rows.push_back(a);
     }
     for (int i = 0; i < (int)SettingId::Count; i++)
@@ -452,7 +462,7 @@ void SettingsScreen::BuildRows()
         Rows.push_back(bios);
     }
 
-    if (cat == SettingCategory::Achievements) // its settings
+    if (cat == SettingCategory::Achievements && GameKeyName.empty())
     {
         PlaceRows();
         return;
@@ -594,6 +604,8 @@ void SettingsScreen::SetAccount(const Achievements::Account& account)
 
 SettingsScreen::Action SettingsScreen::ActivateAccount()
 {
+    if (!Rows[Selected].Disabled.empty())
+        return Action::None;
     if (Account.Now == Achievements::Account::State::LoggedOut)
         return Action::LogIn;
     if (Account.Now == Achievements::Account::State::LoggedIn)
@@ -1418,7 +1430,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
         if (r.IsGbaRom && !disabled && Cfg.GbaRom(GameKeyName).empty())
             valueInk = c.Warn;
-        else if (r.IsAccount)
+        else if (r.IsAccount && !disabled)
             valueInk = Account.Now == Achievements::Account::State::LoggingIn ? c.Dim : c.Accent;
         else if (!choosable && !r.IsBind && !r.IsMap && !disabled)
             valueInk = c.Dim;
@@ -1551,10 +1563,13 @@ void SettingsScreen::DrawHelp(UiRender& ui)
     {
         title = r.Name;
         help = r.Help;
-        disabled = r.IsAccount ? Account.Problem : r.Disabled;
+        disabled = r.IsAccount && r.Disabled.empty() ? Account.Problem : r.Disabled;
     }
 
-    Font.Draw(ui, x, g.TitleY, title.c_str(), 22, c.Ink, FontWeight::Medium, w);
+    // "Reset all RetroAchievements settings" is longer than the panel in some
+    // languages.
+    const float titleSize = Font.Measure(title.c_str(), 22, FontWeight::Medium) > w ? 20 : 22;
+    Font.Draw(ui, x, g.TitleY, title.c_str(), titleSize, c.Ink, FontWeight::Medium, w);
     float y = Font.DrawWrapped(ui, x, g.TextY, w, help.c_str(), 16, c.Dim);
     if (r.IsSetting && r.Id == SettingId::GbaSlot && GameKeyName.empty())
         y = Font.DrawWrapped(ui, x, y + 12, w,
@@ -1945,7 +1960,7 @@ void SettingsScreen::DrawFooter(UiRender& ui)
             add("A", "Open", HidNpadButton_A);
         else if (!Rows.empty() && Rows[Selected].IsReset && Rows[Selected].Disabled.empty())
             add("A", "Reset all", HidNpadButton_A);
-        else if (!Rows.empty() && Rows[Selected].IsAccount &&
+        else if (!Rows.empty() && Rows[Selected].IsAccount && Rows[Selected].Disabled.empty() &&
                  Account.Now != Achievements::Account::State::LoggingIn)
             add("A", Account.Now == Achievements::Account::State::LoggedIn ? "Log out" : "Log in", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);

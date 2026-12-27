@@ -621,4 +621,5 @@ const Entry kChinese[] = {
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "游戏中在画面右下角显示：成就的进度变化时会短暂显示，正在进行且仍可能失败的成就会一直显示其图片。"},
     {"Kept achievements sent: %u", "已发送保存的成就：%u"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "尚未发送：%u。达成的成就会保存在SD卡上，联网后发送。"},
+    {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "此游戏的成就已关闭。可在本菜单的“设置 > RetroAchievements”中开启。"},
 };

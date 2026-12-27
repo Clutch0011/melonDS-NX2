@@ -621,4 +621,5 @@ const Entry kFrench[] = {
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "Affiche en bas à droite pendant le jeu la progression d’un succès, un instant à chaque changement, et les images de ceux qui sont en cours et peuvent encore échouer."},
     {"Kept achievements sent: %u", "Succès conservés envoyés : %u"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "Pas encore envoyés : %u. Les succès débloqués sont conservés sur la carte SD et envoyés dès qu’il y a une connexion."},
+    {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "Les succès sont désactivés pour ce jeu. Activez-les dans ce menu, sous Paramètres > RetroAchievements."},
 };

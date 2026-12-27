@@ -531,6 +531,8 @@ std::string GameMenu::AchNote() const
         return T("Achievements need an account at RetroAchievements: log in under Settings > RetroAchievements in the "
                  "main menu.");
     case State::Off:
+        if (Cfg.Overrides(SettingId::Achievements, Game.GameKey))
+            return T("Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.");
         return T("Achievements are off. Switch them on under Settings > RetroAchievements in the main menu.");
     case State::Loading:
         return T("Loading this game's achievements\xE2\x80\xA6");

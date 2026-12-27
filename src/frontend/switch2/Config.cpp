@@ -287,16 +287,16 @@ std::vector<SettingDef> MakeSettings()
                  "It uses the casual mode, in which save states may be used. Your profile page there shows the "
                  "game you are playing.\n\nA game needs a connection only the first time you start it. What you "
                  "unlock without one is sent later.",
-                 false, 1});
+                 true, 1});
     s.push_back({S::AchievementProgress, C::Achievements, T::Toggle, "retroachievements.progress",
                  "Progress on screen",
                  "Shows in the lower right corner during a game how far an achievement has come, for a moment each "
                  "time that changes, and the pictures of the ones you are in the middle of and can still fail.",
-                 false, 1});
+                 true, 1});
     s.push_back({S::UnlockSound, C::Achievements, T::Choice, "retroachievements.sound", "Unlock sound",
                  "A short sound when an achievement is unlocked, over the game's sound. The console's volume "
                  "applies to it too.",
-                 false, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
+                 true, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
 
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
     return s;

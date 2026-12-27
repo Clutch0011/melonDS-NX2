@@ -743,7 +743,11 @@ int main(int argc, char* argv[])
         UiSound::SetLevel(get(SettingId::MenuSounds));
         achievements.SetEnabled(get(SettingId::Achievements) != 0);
         showProgress = get(SettingId::AchievementProgress) != 0;
-        if (UiSound::SetUnlockLevel(get(SettingId::UnlockSound)) && inSettings)
+        // One game's settings may be open: the level there is not v's.
+        const bool ofGame = inSettings && !settings.Game().empty();
+        if (UiSound::SetUnlockLevel(ofGame ? config.Get(SettingId::UnlockSound, settings.Game())
+                                           : get(SettingId::UnlockSound)) &&
+            inSettings && !settings.AtCategories())
             UiSound::Unlock(); // to hear what was chosen
         drawOverlay();
     };
@@ -1293,6 +1297,7 @@ int main(int argc, char* argv[])
                 context.Bios = Emulator::CheckBios();
                 library->SetBios(context.Bios);
                 settings.Open(game, title, context);
+                UiSound::SetUnlockLevel(config.Get(SettingId::UnlockSound, game));
                 inSettings = true;
             };
             // The category list of all games' settings is the library's
