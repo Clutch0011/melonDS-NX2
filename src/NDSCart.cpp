@@ -366,13 +366,21 @@ bool ValidateROM(u32 romlen, NDSHeader& header)
 {
     // basic sanity checks to ensure we have a workable ROM file
 
-    if (header.ARM9ROMOffset < 0x200)
+    // Switch 2 (NX2): a size that is no multiple of 4 is fine as long as the
+    // last word, which the loaders read whole, lies within the ROM.
+    auto fits = [romlen](u32 offset, u32 size)
+    {
+        return offset >= 0x200 && offset <= romlen &&
+            size <= ((romlen - offset) & ~3u);
+    };
+
+    if (!fits(header.ARM9ROMOffset, header.ARM9Size))
         return false;
-    if ((header.ARM9ROMOffset + header.ARM9Size) > romlen)
+    // the secure area is always read as 0x800 bytes, whatever the ARM9 size
+    if (header.ARM9ROMOffset >= 0x4000 && header.ARM9ROMOffset < 0x8000 &&
+        !fits(header.ARM9ROMOffset, 0x800))
         return false;
-    if (header.ARM7ROMOffset < 0x200)
-        return false;
-    if ((header.ARM7ROMOffset + header.ARM7Size) > romlen)
+    if (!fits(header.ARM7ROMOffset, header.ARM7Size))
         return false;
 
     return true;
