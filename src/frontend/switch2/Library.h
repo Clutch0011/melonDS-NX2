@@ -27,6 +27,7 @@
 
 #include "Emulator.h"
 #include "Question.h"
+#include "ReleaseNotes.h"
 #include "RomInfo.h"
 #include "TouchScroll.h"
 #include "UiRender.h"
@@ -42,14 +43,14 @@ class UiFont;
 // the selected game's details. Controller and touch. The settings screen
 // itself is SettingsScreen. With the Switch held in portrait the details are
 // below the list, and the pages side by side below them; its Settings page is
-// then the settings' category list itself. The plus button exits, after a
-// question.
+// then the settings' category list itself. About leads to the release notes,
+// which take its place. The plus button exits, after a question.
 class Library
 {
 public:
     enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit };
 
-    Library(RomInfoCache& roms, UiFont& font, Config& config, const std::string& startDir);
+    Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, const std::string& startDir);
     ~Library();
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
@@ -157,9 +158,16 @@ private:
     };
     Shape Layout() const;
 
-    // The cursor can go into the page: a list, in portrait the settings'
-    // categories too.
-    bool HasContent() const { return IsListPage() || (CurrentPage == Page::Settings && Layout().Tall); }
+    // The cursor can go into the page: a list, the release notes, in
+    // portrait the settings' categories too.
+    bool HasContent() const
+    {
+        return IsListPage() || CurrentPage == Page::About || (CurrentPage == Page::Settings && Layout().Tall);
+    }
+    void EnterContent();
+    // On About with the cursor in the page.
+    bool AtNotes() const { return CurrentPage == Page::About && FocusOn == Focus::Content; }
+    ReleaseNotes::Area NotesArea() const;
     bool AtLastRow() const;
     // Recent and Games each keep their own list and position.
     bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
@@ -247,6 +255,8 @@ private:
     int Selected[2] = {0, 0};
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
+
+    ReleaseNotes Notes;
 
     Question Prompt;       // the plus button's, or ShowNotice's
     int CategoryIndex = 0; // AtSettings

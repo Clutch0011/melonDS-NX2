@@ -44,6 +44,24 @@ namespace Http
 // it (product/numeric version, the system in parentheses).
 const std::string& UserAgent();
 
+// Ends a request from another thread, at once also during the DNS lookup,
+// which curl itself cannot end (with no answer from the DNS server it takes
+// many seconds).
+class Canceller
+{
+public:
+    void Cancel(); // any thread
+    void Reset() { Set = false; }
+    bool Cancelled() const { return Set; }
+
+    // The request's thread: a lookup begins, with its handle, or is over (0).
+    void SetLookup(u32 handle) { Lookup = handle; }
+
+private:
+    std::atomic<bool> Set {false};
+    std::atomic<u32> Lookup {0}; // the one under way (resolverGetCancelHandle)
+};
+
 struct Request
 {
     std::string Url; // https only, also after redirects
@@ -59,9 +77,7 @@ struct Request
     u64 MaxBytes = 8 * 1024 * 1024;
     // Of the body so far; total is 0 while it is not known.
     std::function<void(u64 done, u64 total)> Progress;
-    // Ends the transfer when it turns true (looked at about once a second,
-    // and with every piece that comes in; not during a DNS lookup).
-    const std::atomic<bool>* Cancel = nullptr;
+    Canceller* Cancel = nullptr;
 
     // Where set, what curl and its TLS layer tell about the connection, for
     // the probe's log. No headers and no bodies.
@@ -105,6 +121,8 @@ public:
     bool Perform(const Request& request, Response& response); // Response::Ok()
 
 private:
+    static int OnLookup(void* resolver, void* reserved, void* user);
+
     CURL* Handle = nullptr;
     bool Started = false;
 };

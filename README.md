@@ -32,6 +32,8 @@ and play at full speed. DSi mode is experimental.
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
   Banners are read in the background and cached
+- **Release notes** (About > Release notes): what changed in every version, from the releases on GitHub. The app asks
+  GitHub only when the page is opened, and keeps the answer for reading offline
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
 - **Internet connection** for Nintendo WFC replacement servers, as on PC melonDS: the DS's Wi-Fi traffic through the
@@ -105,6 +107,7 @@ PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives i
 | `usrcheat.dat` | Optional cheat database to import codes from (also found next to the ROM or in `sdmc:/`) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
 | `recent.txt`, `lastdir.txt`, `romcache.bin`, `rtc.bin` | Recent games, the last opened folder, the banner cache, the DS clock state |
+| `releases.cache` | The release notes as last loaded from GitHub |
 | `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run; those of the run before are kept as `melonDS.prev.log`, `stderr.prev.log`, `stdout.prev.log`. If the app crashed or froze, `melonDS.log` says so near its top ("previous run: did NOT end normally", with the last line of the previous log): send both logs with a bug report |
 
 Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a bootable DS/DS Lite firmware dump.
@@ -169,6 +172,8 @@ turns on (see `NetProbe.h`).
 - [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) (SIL Open Font License), bundled in `res/switch2/fonts/`
 - [stb_truetype](https://github.com/nothings/stb) by Sean Barrett, for font rasterization
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
+- [curl](https://curl.se) by Daniel Stenberg and contributors (curl license), for HTTPS, in devkitPro's build for the
+  Switch
 - [ENet](http://enet.bespin.org) by Lee Salzman (MIT), for local multiplayer over the LAN (as in upstream melonDS)
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
 - [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0) and the button symbols in

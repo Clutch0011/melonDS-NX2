@@ -162,8 +162,8 @@ bool StatFile(const std::string& path, u64& size, u64& mtime)
 
 }
 
-Library::Library(RomInfoCache& roms, UiFont& font, Config& config, const std::string& startDir)
-    : Roms(roms), Font(font), Cfg(config)
+Library::Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, const std::string& startDir)
+    : Roms(roms), Font(font), Cfg(config), Notes(font, releases)
 {
     PsmReady = R_SUCCEEDED(psmInitialize());
     LoadRecent();
@@ -517,8 +517,28 @@ void Library::ActivateZip(const Item& item, Action& action)
     }
 }
 
+void Library::EnterContent()
+{
+    FocusOn = Focus::Content;
+    if (CurrentPage == Page::About)
+    {
+        Message.clear(); // it would be over the notes in portrait
+        Touch.Stop();
+        Notes.Open();
+    }
+}
+
+ReleaseNotes::Area Library::NotesArea() const
+{
+    const Shape g = Layout();
+    const float bottom = (g.Tall ? g.Nav.Y : g.Footer.Y) - 8;
+    return {g.Rows.X + 28, g.Rows.Y, g.W - g.Rows.X - (g.Tall ? 28 + 12 : 28 + 16), bottom - g.Rows.Y};
+}
+
 bool Library::AtLastRow() const
 {
+    if (CurrentPage == Page::About)
+        return false; // reading on at the end leads nowhere
     if (CurrentPage == Page::Settings)
         return CategoryIndex + 1 >= (int)SettingCategory::Count;
     return Selected[ListIndex()] + 1 >= (int)(ListIndex() == 0 ? RecentItems : GameItems).size();
@@ -566,6 +586,9 @@ void Library::ActivatePage(Action& action)
     case Page::Firmware:
         if (CanBootFirmware())
             action = Action::BootFirmware;
+        break;
+    case Page::About:
+        EnterContent();
         break;
     default:
         break;
@@ -714,7 +737,7 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         if (down & (HidNpadButton_A | enter))
         {
             if (HasContent())
-                FocusOn = Focus::Content;
+                EnterContent();
             else if (down & HidNpadButton_A)
                 ActivatePage(action);
             else if (CurrentPage == Page::Settings)
@@ -761,6 +784,17 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
             LeaveSettings();
         break;
 
+    case Page::About:
+        if (nav & (kUp | kDown))
+            Notes.Move(nav & kUp ? -1 : 1);
+        else if (nav & (kPageUp | kPageDown))
+            Notes.GoToVersion(nav & kPageUp ? -1 : 1);
+        if (down & HidNpadButton_A && Notes.Failed())
+            Notes.Retry();
+        else if (down & HidNpadButton_B)
+            FocusOn = Focus::Sidebar;
+        break;
+
     default:
         if (down & HidNpadButton_B)
             FocusOn = Focus::Sidebar;
@@ -778,7 +812,14 @@ void Library::HandleTouch(bool touching, float x, float y, Action& action)
         const Box rows = Layout().Rows;
         list = {rows.X, rows.Y, rows.W, rows.H};
     }
-    if (Touch.Update(touching, x, y, list, &Scroll[li], &ScrollTarget[li], MaxScroll(li)))
+    else if (AtNotes() && !Prompt.Open)
+    {
+        const ReleaseNotes::Area area = NotesArea();
+        list = {area.X, area.Y, area.W, area.H};
+    }
+    const bool notes = AtNotes();
+    if (Touch.Update(touching, x, y, list, notes ? &Notes.Scroll : &Scroll[li],
+                     notes ? &Notes.ScrollTarget : &ScrollTarget[li], notes ? Notes.MaxScroll() : MaxScroll(li)))
         Tap(Touch.StartX, Touch.StartY, action);
 }
 
@@ -808,7 +849,8 @@ void Library::Tap(float x, float y, Action& action)
             if (!PageBoxes[i].Contains(x, y))
                 continue;
             SetSidebar(i);
-            FocusOn = HasContent() ? Focus::Content : Focus::Sidebar;
+            // About shows itself first, and leads back there from its notes.
+            FocusOn = HasContent() && CurrentPage != Page::About ? Focus::Content : Focus::Sidebar;
         }
         return;
     }
@@ -1041,11 +1083,13 @@ void Library::Render(UiRender& ui)
 
     for (int li = 0; li < 2; li++)
     {
-        if (li == ListIndex())
+        if (li == ListIndex() && !AtNotes())
             Touch.Step(Scroll[li], ScrollTarget[li], MaxScroll(li));
         else
             TouchScroll::Approach(Scroll[li], ScrollTarget[li]);
     }
+    if (AtNotes())
+        Touch.Step(Notes.Scroll, Notes.ScrollTarget, Notes.MaxScroll());
     UpdateSelectedFile();
 
     const Palette& c = Theme::Colors();
@@ -1073,13 +1117,17 @@ void Library::Render(UiRender& ui)
             DrawSettings(ui);
         break;
     default:
-        DrawAbout(ui);
+        if (AtNotes())
+            Notes.Render(ui, g.Rows.X + 28, g.TitleY, NotesArea());
+        else
+            DrawAbout(ui);
         break;
     }
     if (g.Tall)
     {
         DrawTabs(ui);
-        DrawWhere(ui, g.W - 2 * 28);
+        if (!AtNotes()) // they are where it would be
+            DrawWhere(ui, g.W - 2 * 28);
         if (CurrentPage != Page::About) // it has no panel
             ui.Rect(28, g.Panel.Y + kTallWhereH, g.W - 2 * 28, 1, c.Line);
     }
@@ -1712,6 +1760,7 @@ void Library::DrawAbout(UiRender& ui)
     line("Text", T("Noto Sans (SIL Open Font License 1.1) and the console's fonts"));
     line("System fonts", SystemFonts.empty() ? T("Not checked") : SystemFonts);
     line("Data folder", kDataDir);
+    DrawButton(ui, PageButton, x, g.Tall ? g.ButtonsY : y + 20, "A", "Release notes", c.Accent, c.AccentInk);
 }
 
 void Library::DrawFooter(UiRender& ui)
@@ -1738,7 +1787,7 @@ void Library::DrawFooter(UiRender& ui)
             if (CanBootFirmware())
                 add("A", "Boot", HidNpadButton_A);
         }
-        else if (CurrentPage != Page::About)
+        else
             add("A", "Open", HidNpadButton_A);
         if (!(g.Tall && CurrentPage == Page::Settings))
             add("X", "Settings", HidNpadButton_X);
@@ -1763,7 +1812,13 @@ void Library::DrawFooter(UiRender& ui)
     }
     else
     {
+        // The release notes.
+        if (Notes.Failed())
+            add("A", "Try again", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
+        if (Notes.MaxScroll() > 0 && !(g.Tall && Notes.Failed()))
+            add("L / R", "Version", HidNpadButton_R);
+        add("+", "Exit", HidNpadButton_Plus);
     }
 
     // In portrait the pages are below the list: that sideways leads to them

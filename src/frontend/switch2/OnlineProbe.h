@@ -24,13 +24,10 @@
 
 #include <switch.h>
 
+#include "Http.h"
+
 namespace Switch2
 {
-
-namespace Http
-{
-class Client;
-}
 
 // Step 0 of the online features (release notes, updates, achievements):
 // measurements only. With "debug.online_probe = 1" in config.ini the app
@@ -84,7 +81,7 @@ private:
 
     Thread Worker = {};
     bool Running = false;
-    std::atomic<bool> Quit {false};
+    Http::Canceller Quit;
     std::atomic<int> Notice {0};
     std::atomic<bool> Done {false};
     bool MainPartTaken = false;

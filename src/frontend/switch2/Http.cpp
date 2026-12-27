@@ -96,7 +96,7 @@ struct Transfer
 
 bool Cancelled(const Request& request)
 {
-    return request.Cancel && request.Cancel->load(std::memory_order_relaxed);
+    return request.Cancel && request.Cancel->Cancelled();
 }
 
 size_t OnBody(char* data, size_t size, size_t count, void* user)
@@ -143,6 +143,8 @@ size_t OnHeader(char* data, size_t size, size_t count, void* user)
 int OnProgress(void* user, curl_off_t total, curl_off_t done, curl_off_t, curl_off_t)
 {
     const Request& request = static_cast<Transfer*>(user)->Req;
+    if (request.Cancel)
+        request.Cancel->SetLookup(0); // never called during one
     if (request.Progress)
         request.Progress(done > 0 ? (u64)done : 0, total > 0 ? (u64)total : 0);
     return Cancelled(request) ? 1 : 0;
@@ -173,6 +175,16 @@ const std::string& UserAgent()
     return text;
 }
 
+void Canceller::Cancel()
+{
+    Set = true;
+    if (const u32 lookup = Lookup.exchange(0))
+    {
+        const Result rc = resolverCancel(lookup);
+        LogPrint("https: a DNS lookup cancelled: rc 0x%x\n", rc);
+    }
+}
+
 std::string Response::Header(const char* name) const
 {
     for (const auto& [key, value] : Headers)
@@ -194,6 +206,15 @@ Client::~Client()
         curl_easy_cleanup(Handle);
     if (Started)
         ReleaseCurl();
+}
+
+// Before each lookup, on the request's thread, where the lookup itself runs
+// too (this curl has no resolver thread). Not 0 ends the request.
+int Client::OnLookup(void*, void*, void* user)
+{
+    Canceller& cancel = *static_cast<Canceller*>(user);
+    cancel.SetLookup(resolverGetCancelHandle()); // for the next lookup
+    return cancel.Cancelled() ? 1 : 0;
 }
 
 bool Client::Perform(const Request& request, Response& response)
@@ -232,6 +253,11 @@ bool Client::Perform(const Request& request, Response& response)
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, OnProgress);
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, &transfer);
+    if (request.Cancel)
+    {
+        curl_easy_setopt(c, CURLOPT_RESOLVER_START_FUNCTION, OnLookup);
+        curl_easy_setopt(c, CURLOPT_RESOLVER_START_DATA, request.Cancel);
+    }
     if (request.Trace)
     {
         curl_easy_setopt(c, CURLOPT_VERBOSE, 1L);
@@ -251,6 +277,8 @@ bool Client::Perform(const Request& request, Response& response)
         curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
 
     const CURLcode code = curl_easy_perform(c);
+    if (request.Cancel)
+        request.Cancel->SetLookup(0);
 
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &response.Status);
     curl_easy_getinfo(c, CURLINFO_REDIRECT_COUNT, &response.Redirects);

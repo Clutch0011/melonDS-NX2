@@ -512,6 +512,20 @@ void LogConnection(bool* connected, melonDS::Net_Slirp::HostNetwork* host)
 
 }
 
+bool MayBeOnline()
+{
+    if (R_FAILED(nifmInitialize(NifmServiceType_User)))
+        return true; // then the request tells
+    NifmInternetConnectionType type;
+    NifmInternetConnectionStatus status;
+    u32 strength = 0, ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
+    const bool connected = R_SUCCEEDED(nifmGetInternetConnectionStatus(&type, &strength, &status)) &&
+                           status == NifmInternetConnectionStatus_Connected;
+    const bool address = R_SUCCEEDED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2)) && ip != 0;
+    nifmExit();
+    return connected || address;
+}
+
 Result AcquireSockets(const char* who)
 {
     mutexLock(&SocketLock);

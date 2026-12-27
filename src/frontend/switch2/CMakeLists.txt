@@ -40,6 +40,9 @@ set(SOURCES_SWITCH2
     GbaAuto.cpp
     GbaPicker.cpp
     Http.cpp
+    Json.cpp
+    ReleaseFeed.cpp
+    ReleaseNotes.cpp
     SaveStates.cpp
     Lang.cpp
     Clock.cpp

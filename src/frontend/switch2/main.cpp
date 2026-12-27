@@ -57,6 +57,7 @@
 #include "Network.h"
 #include "Perf.h"
 #include "Power.h"
+#include "ReleaseFeed.h"
 #include "RomInfo.h"
 #include "Rumble.h"
 #include "SaveStates.h"
@@ -428,8 +429,9 @@ int main(int argc, char* argv[])
     Emulator emu;
     RomInfoCache roms;
     roms.Start();
+    ReleaseFeed releases;
     // Holds GL textures: goes before the GL context (see the end of main).
-    auto library = std::make_unique<Library>(roms, font, config, StartDirectory());
+    auto library = std::make_unique<Library>(roms, font, config, releases, StartDirectory());
     library->SetJITAvailable(Emulator::JITAvailable());
     library->SetSystemFonts(systemFonts);
     Emulator::RecoverFirmwareFiles();
@@ -1721,6 +1723,8 @@ int main(int argc, char* argv[])
     micProbe.Stop();
     onlineProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
+    trace.Step("release notes");
+    releases.Stop(); // the same
     trace.Step("network");
     Network::Shutdown();
     trace.Step("save the settings");

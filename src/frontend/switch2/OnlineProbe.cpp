@@ -73,7 +73,7 @@ bool OnlineProbe::Start(const std::string& nroPath)
     if (Running)
         return true;
     NroPath = nroPath;
-    Quit = false;
+    Quit.Reset();
     Done = false;
     const int core = NextWorkerCore();
     const Result rc = threadCreate(&Worker, ThreadEntry, this, nullptr, kStackSize, kPriority, core);
@@ -95,7 +95,7 @@ void OnlineProbe::Stop()
     if (!Running)
         return;
     const u64 start = TimeUS();
-    Quit = true;
+    Quit.Cancel();
     threadWaitForExit(&Worker);
     LogPrint("online: probe thread ended in %.1f ms\n", (TimeUS() - start) / 1000.0);
     UnregisterThread(Worker.handle);
@@ -134,17 +134,17 @@ void OnlineProbe::Run()
     {
         Http::Client client;
         Certificates();
-        if (!Quit)
+        if (!Quit.Cancelled())
             Requests(client);
-        if (!Quit)
+        if (!Quit.Cancelled())
             BadCertificates(client);
-        if (!Quit)
+        if (!Quit.Cancelled())
         {
             Notice = 2;
             Download(client);
         }
     }
-    if (!Quit)
+    if (!Quit.Cancelled())
         MoveNro();
     LogPrint("online: the thread's part is done\n");
 }
@@ -202,12 +202,12 @@ void OnlineProbe::Requests(Http::Client& client)
              response.Body.size(), response.Header("content-encoding").c_str(),
              response.Header("x-ratelimit-remaining").c_str(), response.Header("x-ratelimit-limit").c_str(),
              response.Header("etag").c_str());
-    if (Quit)
+    if (Quit.Cancelled())
         return;
     request.Trace = nullptr;
     client.Perform(request, response);
     LogResponse("GitHub releases, same connection", response);
-    if (Quit)
+    if (Quit.Cancelled())
         return;
 
     // Which game a ROM hash belongs to: needs no account. This hash is none.
@@ -220,13 +220,13 @@ void OnlineProbe::Requests(Http::Client& client)
     LogResponse("RetroAchievements question", response);
     LogPrint("online:   answer: %.200s\n", response.Body.c_str());
     request.Trace = nullptr;
-    for (int i = 0; i < 3 && !Quit; i++)
+    for (int i = 0; i < 3 && !Quit.Cancelled(); i++)
     {
         svcSleepThread(500'000'000);
         client.Perform(request, response);
         LogResponse("RetroAchievements question, same connection", response);
     }
-    if (Quit)
+    if (Quit.Cancelled())
         return;
 
     request.IsPost = false;
@@ -242,7 +242,7 @@ void OnlineProbe::BadCertificates(Http::Client& client)
     for (const char* host : {"expired.badssl.com", "wrong.host.badssl.com", "self-signed.badssl.com",
                              "untrusted-root.badssl.com"})
     {
-        if (Quit)
+        if (Quit.Cancelled())
             return;
         Http::Request request;
         Http::Response response;
@@ -259,7 +259,7 @@ void OnlineProbe::Download(Http::Client& client)
     const std::string path = DataPath("online-probe.tmp");
     for (const bool toCard : {false, true})
     {
-        if (Quit)
+        if (Quit.Cancelled())
             break;
         FILE* file = toCard ? fopen(path.c_str(), "wb") : nullptr;
         if (toCard && !file)
