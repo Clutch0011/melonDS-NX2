@@ -207,7 +207,6 @@ private:
     // (see UpdateAndRender).
     u64 PendingBGDirty[1024 / 64] {};
     int VRAMRedraws {};
-    int LastVRAMRedrawLine {};
 
     // Switch 2 (NX2): work put off while a layer is off (see SpritesShown and
     // UpdateAndRender): BG layers to prerender once they are shown, and OBJ
@@ -237,6 +236,7 @@ private:
 
     bool IsScreenOn();
 
+    bool LineReads(int layer, int line, const u64* blocks);
     void UpdateAndRender(int line);
 
     void UpdateScanlineConfig(int line);

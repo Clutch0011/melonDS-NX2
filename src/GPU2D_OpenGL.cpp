@@ -17,6 +17,7 @@
 */
 
 #include <assert.h>
+#include <algorithm>
 #include "GPU_OpenGL.h"
 #include "GPU2D_OpenGL.h"
 #include "GPU.h"
@@ -436,7 +437,6 @@ void GLRenderer2D::Reset()
     memset(PendingOBJDirty, 0xFF, sizeof(PendingOBJDirty));
     StaleLayers = 0xF;
     VRAMRedraws = 0;
-    LastVRAMRedrawLine = 0;
     RowLayers = 0;
     NextRowLayers = 0;
     memset(RowWrites, 0, sizeof(RowWrites));
@@ -536,13 +536,18 @@ bool GLRenderer2D::IsScreenOn()
 // through the frame (Iron Master: about 1 KiB per scanline on lines 0-59)
 // redrew 30 lines per frame on each engine: 10 ms of the frame, 52 fps at the
 // default clocks.
-// After kExactVRAMRedraws such redraws in a frame, a redraw that only VRAM
-// asks for is put off until kVRAMRedrawLines lines after the last one (or an
-// earlier redraw for another reason, or line 0 of the next frame), so such a
-// write shows up to kVRAMRedrawLines - 1 lines later than on hardware. VRAM
-// mapping changes, registers and palettes still redraw at their line.
+// Most of those writes are for lines further down, for tiles that no line
+// shows, or for the next picture. So a redraw that only VRAM asks for is put off
+// for as long as no line reads a block that was written (LineReads), or until a
+// redraw for another reason, or line 0 of the next frame: the lines in between
+// come out the same from the old textures. VRAM mapping changes, registers and
+// palettes still redraw at their line.
+// Until 2026-12-27 such redraws were put off to every 8th line after the first 4
+// of a frame, whatever the lines read: a new letter could miss its upper rows for
+// a frame.
+// A bitmap that is read and written at every line goes another way after this
+// many redraws in a frame: see CanKeepRows.
 constexpr int kExactVRAMRedraws = 4;
-constexpr int kVRAMRedrawLines = 8;
 
 // Whether a VRAM tracking set's mappings differ from the current ones (read
 // before DeriveState, which takes the current ones).
@@ -576,9 +581,9 @@ static bool SpritesShown(u8 layerEnable, u32 dispCnt)
 // Golden Sun: Dark Dawn shows one of its two 3D screens so: the picture is in
 // main RAM, a BG on engine B repeats one bitmap row down the screen, and HBlank
 // DMA writes that row again for every line (its logos: the same in 256 colors).
-// Redrawn at each write that is 192 redraws per frame (about 30 ms); put off as
-// below (kVRAMRedrawLines), the picture came out in blocks of 8 equal lines
-// (GitHub issue #1).
+// Redrawn at each write that is 192 redraws per frame (about 30 ms); put off to
+// every 8th line, as it was once, the picture came out in blocks of 8 equal
+// lines (GitHub issue #1).
 // Above 1x a kept line has one row for all its pixel rows, where a prerendered
 // bitmap scaled down vertically would show rows in between.
 bool GLRenderer2D::CanKeepRows(int layer)
@@ -645,6 +650,112 @@ void GLRenderer2D::KeepRow(int layer, int line)
 
     cfg.BGOffset[layer][1] = (line << 8) + 0x80;
     cfg.BGRotscale[layer - 2][3] = 0;
+}
+
+// Switch 2 (NX2): whether a layer reads one of these BG VRAM blocks (512 bytes,
+// as bgDirty in UpdateAndRender) for this line: its map entries or its tiles, or
+// its bitmap row. For the layer configuration of the line before and the scroll
+// and rotation registers of this one (as UpdateScanlineConfig takes them). It may
+// say yes too often, which only costs a redraw, but never no for a block that
+// 2DCompositorFS.glsl reads, at any scale.
+bool GLRenderer2D::LineReads(int layer, int line, const u64* blocks)
+{
+    const auto& bg = LayerConfig.uBGConfig[layer];
+    if (bg.Type == 6) return false; // 3D
+    if (bg.Type > 6) return true;   // a display capture
+
+    u8* vram;
+    u32 vrammask;
+    GPU2D.GetBGVRAM(vram, vrammask);
+
+    auto changed = [=](u32 addr) -> bool
+    {
+        const u32 block = (addr & vrammask) >> 9;
+        return (blocks[block >> 6] >> (block & 0x3F)) & 1;
+    };
+    // A tile (32 or 64 bytes) lies in one block, so its row does not matter.
+    const int tileshift = (bg.Type == 0) ? 5 : 6;
+    auto tilechanged = [&](u32 mapaddr) -> bool
+    {
+        if (changed(mapaddr)) return true;
+        const u32 tile = (bg.Type == 2) ? vram[mapaddr & vrammask]
+                                        : (*(const u16*)&vram[mapaddr & vrammask] & 0x3FF);
+        return changed(bg.TileOffset + (tile << tileshift));
+    };
+
+    const s32 width = bg.Size[0];
+    const s32 height = bg.Size[1];
+    const bool mosaic = GPU2D.BGCnt[layer] & (1<<6);
+
+    if (bg.Type <= 1)
+    {
+        // text layer: 256 pixels touch up to 33 tiles
+
+        const u32 y = (GPU2D.BGYPos[layer] + (mosaic ? GPU2D.BGMosaicLine : line)) & (height - 1);
+        u32 row = bg.MapOffset + (((y >> 3) & 0x1F) << 6);
+        if (y & 0x100) row += (width == 512) ? 0x1000 : 0x800;
+
+        const u32 first = GPU2D.BGXPos[layer] >> 3;
+        for (u32 i = 0; i < 33; i++)
+        {
+            const u32 x = (first + i) & ((width >> 3) - 1);
+            if (tilechanged(row + ((x & 0x1F) << 1) + ((x & 0x20) << 6))) return true;
+        }
+        return false;
+    }
+
+    // rotscale layer: 8 pixels at a time, the texels between the corners of the
+    // area they cover on the line
+
+    if (mosaic && (GPU2D.BGMosaicSize[0] > 0)) return true;
+
+    const s32 rotA = GPU2D.BGRotA[layer - 2];
+    const s32 rotB = GPU2D.BGRotB[layer - 2];
+    const s32 rotC = GPU2D.BGRotC[layer - 2];
+    const s32 rotD = GPU2D.BGRotD[layer - 2];
+    const int bppshift = (bg.Type == 5) ? 1 : 0;
+
+    for (int i = 0; i < 256; i += 8)
+    {
+        const s32 px = GPU2D.BGXRefInternal[layer - 2] + (rotA * i);
+        const s32 py = GPU2D.BGYRefInternal[layer - 2] + (rotC * i);
+        s32 x0 = (px + std::min(rotA * 8, 0) + std::min(rotB, 0)) >> 8;
+        s32 y0 = (py + std::min(rotC * 8, 0) + std::min(rotD, 0)) >> 8;
+        s32 x1 = std::max(x0, (px + std::max(rotA * 8, 0) + std::max(rotB, 0) - 1) >> 8);
+        s32 y1 = std::max(y0, (py + std::max(rotC * 8, 0) + std::max(rotD, 0) - 1) >> 8);
+
+        if (bg.Clamp)
+        {
+            x0 = std::max(x0, 0); x1 = std::min(x1, width - 1);
+            y0 = std::max(y0, 0); y1 = std::min(y1, height - 1);
+            if ((x0 > x1) || (y0 > y1)) continue;
+        }
+
+        // more than about 8 texels per pixel: not worth the look
+        if (((x1 - x0) >= 72) || ((y1 - y0) >= 72)) return true;
+
+        if (bg.Type >= 4)
+        {
+            // bitmap: 72 texels of a row touch at most two blocks
+            for (s32 y = y0; y <= y1; y++)
+            {
+                const u32 row = bg.MapOffset + (((y & (height - 1)) * width) << bppshift);
+                if (changed(row + ((x0 & (width - 1)) << bppshift)) ||
+                    changed(row + ((x1 & (width - 1)) << bppshift)))
+                    return true;
+            }
+        }
+        else
+        {
+            for (s32 y = y0 >> 3; y <= (y1 >> 3); y++)
+                for (s32 x = x0 >> 3; x <= (x1 >> 3); x++)
+                {
+                    const u32 entry = ((y & ((height >> 3) - 1)) * (width >> 3)) + (x & ((width >> 3) - 1));
+                    if (tilechanged(bg.MapOffset + (entry << (bg.Type - 2)))) return true;
+                }
+        }
+    }
+    return false;
 }
 
 void GLRenderer2D::UpdateAndRender(int line)
@@ -841,19 +952,18 @@ void GLRenderer2D::UpdateAndRender(int line)
     vram_layers &= shown_layers;
     pal_layers &= shown_layers;
 
-    // Switch 2 (NX2): put off a redraw that only VRAM asks for (see
-    // kExactVRAMRedraws); its blocks wait in PendingBGDirty.
-    if (vram_layers && !pal_layers && !reg_layers && !reg_comp &&
-        !Parent.NeedPartialRender && !LayerConfigDirty && !remapped && (line > 0) &&
-        (VRAMRedraws >= kExactVRAMRedraws) && ((line - LastVRAMRedrawLine) < kVRAMRedrawLines))
-    {
+    // Switch 2 (NX2): put off a redraw that only VRAM asks for while this line
+    // does not read what changed (see kExactVRAMRedraws); its blocks wait in
+    // PendingBGDirty.
+    bool put_off = vram_layers && !pal_layers && !reg_layers && !reg_comp &&
+        !Parent.NeedPartialRender && !LayerConfigDirty && !remapped && (line > 0);
+    for (int layer = 0; put_off && (layer < 4); layer++)
+        if ((vram_layers & (1 << layer)) && LineReads(layer, line, bgDirty.Data))
+            put_off = false;
+    if (put_off)
         vram_layers = 0;
-    }
     else if (vram_layers)
-    {
         VRAMRedraws++;
-        LastVRAMRedrawLine = line;
-    }
     layer_pre_dirty = reg_layers | vram_layers | pal_layers | turned_on;
 
     // Switch 2 (NX2): only the layer prerender reads the BG VRAM texture, so
@@ -1052,7 +1162,6 @@ void GLRenderer2D::DrawScanline(u32 line)
 void GLRenderer2D::VBlank()
 {
     VRAMRedraws = 0;
-    LastVRAMRedrawLine = 0;
 
     DoRenderSprites(192);
     RenderScreen(LastLine, 192);
