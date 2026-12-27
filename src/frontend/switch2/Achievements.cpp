@@ -159,6 +159,7 @@ void Achievements::LogIn(const std::string& name, const std::string& password)
     rc_client_logout(Client);
     GameReady = false;
     RetryAtMS = 0;
+    Retries = 0;
     User.Now = Account::State::LoggingIn;
     User.Name = name;
     User.Problem.clear();
@@ -204,6 +205,7 @@ void Achievements::LogOut()
         rc_client_logout(Client);
     GameReady = false;
     RetryAtMS = 0;
+    Retries = 0;
     Wipe(Token);
     User.Now = Account::State::LoggedOut;
     User.Problem.clear();
@@ -224,6 +226,7 @@ void Achievements::SetEnabled(bool on)
     else
     {
         RetryAtMS = 0;
+        Retries = 0;
         GameReady = false;
         if (Client)
             rc_client_unload_game(Client);
@@ -246,7 +249,7 @@ void Achievements::StopGame()
     LogFrameTimes();
     Console = nullptr;
     Hashes.clear();
-    GameReady = TryNextHash = false;
+    GameReady = TryNextHash = NotKnown = false;
     RetryAtMS = 0;
     Retries = 0;
     Messages.clear();
@@ -275,7 +278,7 @@ bool Achievements::EnsureClient()
 void Achievements::Begin()
 {
     RetryAtMS = 0;
-    TryNextHash = false;
+    TryNextHash = NotKnown = false;
     if (!Enabled || Stopping || !Console || Hashes.empty() || Token.empty() ||
         User.Now != Account::State::LoggedIn || !EnsureClient())
         return;
@@ -345,7 +348,10 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
         if (a.HashIndex + 1 < a.Hashes.size())
             a.TryNextHash = true; // not from in here
         else
+        {
+            a.NotKnown = true;
             a.Say(T("RetroAchievements does not know this ROM"));
+        }
         return;
     case RC_LOGIN_REQUIRED: // OnTokenLogin has seen to it
     case RC_ABORTED:
@@ -462,6 +468,90 @@ bool Achievements::TakeMessage(std::string& text)
     return true;
 }
 
+// --------------------------------------------------------------------- List
+
+Achievements::GameState Achievements::GetGameState() const
+{
+    if (!Console || Hashes.empty())
+        return GameState::None;
+    if (User.Now == Account::State::LoggedOut)
+        return GameState::LoggedOut;
+    if (!Enabled)
+        return GameState::Off;
+    if (TakingIn)
+        return GameState::Loading;
+    if (GameReady)
+        return GameState::Ready;
+    if (NotKnown)
+        return GameState::Unknown;
+    return Retries ? GameState::Waiting : GameState::Loading;
+}
+
+Achievements::List Achievements::GetList()
+{
+    List out;
+    out.State = GetGameState();
+    if (out.State != GameState::Ready)
+        return out;
+    if (const rc_client_game_t* game = rc_client_get_game_info(Client); game && game->title)
+        out.Game = game->title;
+
+    rc_client_achievement_list_t* list = rc_client_create_achievement_list(
+        Client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE, RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_PROGRESS);
+    if (!list)
+        return out;
+    for (u32 b = 0; b < list->num_buckets; b++)
+    {
+        const rc_client_achievement_bucket_t& bucket = list->buckets[b];
+        Section section;
+        switch (bucket.bucket_type)
+        {
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_ACTIVE_CHALLENGE: section.Name = "Under way"; break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_RECENTLY_UNLOCKED: section.Name = "Just unlocked"; break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_ALMOST_THERE: section.Name = "Almost there"; break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNSYNCED: section.Name = "Not sent yet"; break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNSUPPORTED: section.Name = "Not supported"; break;
+        case RC_CLIENT_ACHIEVEMENT_BUCKET_UNLOCKED: section.Name = "Unlocked"; break;
+        default: section.Name = "Locked"; break;
+        }
+        if (bucket.subset_id)
+            if (const rc_client_subset_t* set = rc_client_get_subset_info(Client, bucket.subset_id); set && set->title)
+                section.Set = set->title;
+        for (u32 i = 0; i < bucket.num_achievements; i++)
+        {
+            const rc_client_achievement_t& a = *bucket.achievements[i];
+            if (a.id >= kServerNoteID)
+                continue;
+            Item item;
+            item.Title = a.title ? a.title : "";
+            item.Description = a.description ? a.description : "";
+            item.Points = a.points;
+            item.Unlocked = a.unlocked != RC_CLIENT_ACHIEVEMENT_UNLOCKED_NONE;
+            if (item.Unlocked)
+                item.UnlockedAt = a.unlock_time > 0 ? (u64)a.unlock_time : 0;
+            else
+                item.Progress = a.measured_progress;
+            out.Count++;
+            out.Points += a.points;
+            if (item.Unlocked)
+            {
+                out.Unlocked++;
+                out.PointsUnlocked += a.points;
+            }
+            section.Items.push_back(std::move(item));
+        }
+        if (!section.Items.empty())
+            out.Sections.push_back(std::move(section));
+    }
+    rc_client_destroy_achievement_list(list);
+    return out;
+}
+
+std::string Achievements::PointsText(u32 points)
+{
+    return points == 1 ? std::string(T("1 point")) : TF("%u points", points);
+}
+
 // ------------------------------------------------------ rcheevos's callbacks
 
 u32 Achievements::ReadMemory(u32 address, u8* buffer, u32 count, rc_client_t* client)
@@ -513,7 +603,8 @@ void Achievements::OnEvent(const rc_client_event_t* event, rc_client_t* client)
     {
         const rc_client_achievement_t& e = *event->achievement;
         LogPrint("achievements: unlocked %u \"%s\" (%u points)\n", e.id, e.title, e.points);
-        a.Say(e.id >= kServerNoteID ? std::string(e.title) : TF("Unlocked: %s (%u points)", e.title, e.points));
+        a.Say(e.id >= kServerNoteID ? std::string(e.title)
+                                    : TF("Unlocked: %s (%s)", e.title, PointsText(e.points).c_str()));
         break;
     }
     case RC_CLIENT_EVENT_GAME_COMPLETED:

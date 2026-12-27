@@ -985,7 +985,10 @@ int main(int argc, char* argv[])
         if (info.HasROM)
             for (int i = 1; i <= SaveStates::kSlots; i++)
                 menu.SetSlot(i, SaveStates::ReadSlot(path, i));
-        LogPrint("menu: opened (slots read in %.1f ms)\n", (TimeUS() - t0) / 1000.0);
+        const u64 t1 = TimeUS();
+        menu.SetAchievements(achievements.GetList());
+        LogPrint("menu: opened (slots read in %.1f ms, achievements in %.1f ms)\n", (t1 - t0) / 1000.0,
+                 (TimeUS() - t1) / 1000.0);
         menuOpenedUS = TimeUS();
         menuFrames = 0;
         inMenu = true;
@@ -1143,6 +1146,8 @@ int main(int argc, char* argv[])
             showToast(T("The microphone did not open"));
         achievements.Tick();
         settings.SetAccount(achievements.GetAccount());
+        if (inMenu && menu.AchievementsState() != achievements.GetGameState())
+            menu.SetAchievements(achievements.GetList());
         // One after the other, and not over the menu.
         if (std::string text; inGame && !inMenu && TimeMS() >= toastUntilMS && achievements.TakeMessage(text))
             showToast(text, kAchievementToastMS);

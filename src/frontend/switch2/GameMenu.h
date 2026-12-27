@@ -26,6 +26,7 @@
 
 #include <switch/types.h>
 
+#include "Achievements.h"
 #include "Config.h"
 #include "Question.h"
 #include "SaveStates.h"
@@ -41,11 +42,11 @@ class UiFont;
 struct IconAnimation;
 
 // The menu over the paused game (the Menu hotkey): a list on the left
-// (Continue, Save states, Cheats, Close lid, Reset, Display, GBA slot,
-// Settings, Close game) and, on the right, the page of the selected entry:
-// the eight save state slots with their pictures, the cheat codes, a few
-// display settings (seen at once on the game behind), the GBA slot, or a
-// line about the entry. With the Switch held in portrait (Settings > Display
+// (Continue, Save states, Cheats, Achievements, Close lid, Reset, Display,
+// GBA slot, Settings, Close game) and, on the right, the page of the selected
+// entry: the eight save state slots with their pictures, the cheat codes, the
+// game's achievements, a few display settings (seen at once on the game
+// behind), the GBA slot, or a line about the entry. With the Switch held in portrait (Settings > Display
 // > Switch position) the list is at the bottom, over the game, and a page
 // takes the list's place while it is open. Controller and touch. It does
 // nothing to the console itself: Update returns what to do, and the caller
@@ -119,6 +120,10 @@ public:
     // The game's cheat file after an import (it may be a new one).
     void SetCheats(melonDS::ARCodeFile* cheats);
     void SetGba(const GbaView& view);
+    // The game's achievements, or why there are none: at Open, and again when
+    // their state is another one.
+    void SetAchievements(Achievements::List list);
+    Achievements::GameState AchievementsState() const { return Ach.State; }
     // The light chosen after SolarChanged.
     int SolarLevel() const { return Gba.Solar; }
 
@@ -131,7 +136,10 @@ public:
     void Render(UiRender& ui);
 
 private:
-    enum class Entry { Continue, SaveStates, Cheats, Lid, Reset, Display, GbaSlot, Settings, CloseGame, Count };
+    enum class Entry
+    {
+        Continue, SaveStates, Cheats, Achievements, Lid, Reset, Display, GbaSlot, Settings, CloseGame, Count
+    };
     enum class Focus { Entries, Page };
 
     struct SlotView
@@ -148,6 +156,16 @@ private:
         melonDS::ARCode* CodePtr = nullptr;
         melonDS::ARCodeCat* Cat = nullptr; // the code's category, null at the top level
         float Y = 0, H = 0;                // within the list
+    };
+
+    // A heading, or an achievement: as high as its text needs (Layout).
+    struct AchRow
+    {
+        const Achievements::Section* Header = nullptr;
+        const Achievements::Item* Item = nullptr;
+        std::string Points, Side; // on the right; Side: how far it is, or when it was unlocked
+        float TextW = 0;          // for the title and the description
+        float Y = 0, H = 0;       // within the list
     };
 
     struct Dialog : Question
@@ -189,7 +207,7 @@ private:
         int Columns = 0;
         float GridX = 0, GridY = 0, CellW = 0, CellStepX = 0;
         Box Undo;
-        float CheatTop = 0, CheatBottom = 0;
+        float ListTop = 0, ListBottom = 0; // the rows of a page that scrolls (Cheats, Achievements)
     };
     Shape Layout(Entry page) const;
     Shape Layout() const { return Layout(Selected); }
@@ -203,10 +221,11 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 8> MenuState() const;
+    std::array<int, 9> MenuState() const;
     Action Activate(Entry entry);
     Action UpdateStates(u64 down, u64 nav);
     Action UpdateCheats(u64 down, u64 nav);
+    Action UpdateAchievements(u64 down, u64 nav);
     Action UpdateDisplay(u64 down, u64 nav);
     Action UpdateGba(u64 down, u64 nav);
     // The GBA page's rows: the cartridge, then its ROM (a GBA game) or the
@@ -241,12 +260,25 @@ private:
     float CheatViewHeight() const;
     float CheatContentHeight() const;
     float CheatMaxScroll() const;
+    // Moves the list's target so that the rows from top to bottom show.
+    void KeepVisible(float top, float bottom, float& target, float view, float max);
+    void DrawScrollBar(UiRender& ui, const Shape& g, float scroll, float content);
+    bool AchUsable() const { return Ach.State == Achievements::GameState::Ready && Ach.Count; }
+    // Why there is no list.
+    std::string AchNote() const;
+    void BuildAchRows();
+    void SelectAch(int row);
+    void KeepAchVisible();
+    float AchViewHeight() const;
+    float AchContentHeight() const { return AchRows.empty() ? 0 : AchRows.back().Y + AchRows.back().H; }
+    float AchMaxScroll() const;
     void HandleTouch(bool touching, float x, float y, Action& action);
     void Tap(float x, float y, Action& action);
 
     void DrawEntries(UiRender& ui);
     void DrawStates(UiRender& ui, bool focused);
     void DrawCheats(UiRender& ui, bool focused);
+    void DrawAchievements(UiRender& ui, bool focused);
     void DrawDisplay(UiRender& ui, bool focused);
     void DrawGba(UiRender& ui, bool focused);
     // A row of a setting: its name, and its value with chevrons when
@@ -278,6 +310,12 @@ private:
     std::string GbaAtEntry; // Gba.Inserted when the page took the focus
     std::vector<CheatRow> CheatRows;
     float CheatScroll = 0, CheatScrollTarget = 0;
+
+    Achievements::List Ach;
+    std::vector<AchRow> AchRows; // point into Ach
+    int AchSel = 0;
+    float AchScroll = 0, AchScrollTarget = 0;
+    float AchScale = 0; // of the font, when the rows were made
 
     Dialog Prompt;
     std::string Busy;

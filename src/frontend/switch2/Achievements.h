@@ -101,6 +101,48 @@ public:
     // The next message for the player ("Unlocked: ..."), once.
     bool TakeMessage(std::string& text);
 
+    // How far it is with the running game.
+    enum class GameState
+    {
+        None,      // no game, or one without achievements here: the firmware, DSi mode
+        LoggedOut,
+        Off,       // in the settings
+        Loading,
+        Waiting,   // no connection; it is tried again
+        Unknown,   // the server does not know the ROM
+        Ready,
+    };
+    GameState GetGameState() const;
+
+    // The game's achievements as they are now, for the in-game menu. Title
+    // and Description are the server's, in English mostly.
+    struct Item
+    {
+        std::string Title, Description;
+        std::string Progress; // "3/10" or "30%", empty without any
+        u32 Points = 0;
+        bool Unlocked = false;
+        u64 UnlockedAt = 0;   // UTC, 0 when not known
+    };
+    // Some of them together: the ones that are close first, those unlocked
+    // long ago last.
+    struct Section
+    {
+        const char* Name = ""; // in English (Lang.h)
+        std::string Set;       // a game may have more than one set: this one's name
+        std::vector<Item> Items;
+    };
+    struct List
+    {
+        GameState State = GameState::None; // there is nothing else unless Ready
+        std::string Game;
+        u32 Count = 0, Unlocked = 0, Points = 0, PointsUnlocked = 0;
+        std::vector<Section> Sections;
+    };
+    List GetList();
+    // "5 points".
+    static std::string PointsText(u32 points);
+
     // At exit. An achievement on its way to the server gets a few seconds.
     void Stop();
 
@@ -161,6 +203,7 @@ private:
     std::vector<std::string> Hashes;
     size_t HashIndex = 0;
     bool TryNextHash = false;
+    bool NotKnown = false; // none of the hashes
     bool GameReady = false;
     u64 RetryAtMS = 0; // 0: not waiting
     int Retries = 0;
