@@ -564,7 +564,7 @@ void Library::LookForNewVersion()
     TellNew = false;
     if (NewVersion && view.Failed == ReleaseFeed::Problem::None && !AtNotes())
         ShowToast(TF("Version %s is available", NewVersion->Version.c_str()),
-                  std::string(T("About")) + " > " + T("Release notes"));
+                  std::string(T("About")) + " > " + T("Check for updates"));
 }
 
 void Library::AskInstall()
@@ -1964,7 +1964,7 @@ void Library::DrawAbout(UiRender& ui)
     line("Text", T("Noto Sans (SIL Open Font License 1.1) and the console's fonts"));
     line("System fonts", SystemFonts.empty() ? T("Not checked") : SystemFonts);
     line("Data folder", kDataDir);
-    DrawButton(ui, PageButton, x, g.Tall ? g.ButtonsY : y + 20, "A", "Release notes", c.Accent, c.AccentInk);
+    DrawButton(ui, PageButton, x, g.Tall ? g.ButtonsY : y + 20, "A", "Check for updates", c.Accent, c.AccentInk);
     if (NewVersion)
     {
         const float nx = PageButton.X + PageButton.W + 20;

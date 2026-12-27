@@ -20,6 +20,7 @@
 
 #include "Theme.h"
 #include "UiRender.h"
+#include "Updater.h"
 #include "Util.h"
 
 #include <algorithm>
@@ -586,11 +587,12 @@ void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& 
     const Palette& c = Theme::Colors();
     const ReleaseFeed::View view = Feed.Look();
 
-    // Where they come from, or what is wrong.
+    // What GitHub said. Its address, when that is a newer version without a
+    // file to install.
     std::string note = "github.com/Clutch0011/melonDS-NX2";
     u32 noteColor = c.Dim;
     if (view.Loading)
-        note = T("Loading\xE2\x80\xA6");
+        note = T("Checking\xE2\x80\xA6");
     else if (view.Failed != ReleaseFeed::Problem::None)
     {
         note = T(view.Failed == ReleaseFeed::Problem::Offline    ? "The Switch is not connected to the internet"
@@ -604,8 +606,10 @@ void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& 
         note = TF("Version %s is available", newer.c_str());
         noteColor = c.New;
     }
+    else if (view.Latest && Updater::CompareVersions(view.Latest->Version, MELONDS_NX2_VERSION) <= 0)
+        note = T("You have the latest version");
     float x = titleX;
-    x += Font.Draw(ui, x, titleY, T("Release notes"), 24, c.Ink, FontWeight::Medium) + 14;
+    x += Font.Draw(ui, x, titleY, T("Check for updates"), 24, c.Ink, FontWeight::Medium) + 14;
     if (view.Latest || view.Loading)
         Font.Draw(ui, x, titleY + 6, note.c_str(), 16, noteColor, FontWeight::Regular, noteRight - x);
     else

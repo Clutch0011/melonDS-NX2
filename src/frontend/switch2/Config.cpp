@@ -275,9 +275,9 @@ std::vector<SettingDef> MakeSettings()
                  "A short click each time the cursor moves to another item in the menus, or a button does "
                  "something there. The console's volume applies to it too.",
                  false, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
-    s.push_back({S::CheckUpdates, C::Interface, T::Toggle, "update.check", "Check for updates",
+    s.push_back({S::CheckUpdates, C::Interface, T::Toggle, "update.check", "Check for updates at start",
                  "Asks GitHub once at each start whether there is a new version of this app, and tells you. "
-                 "Nothing is installed until you choose it: About > Release notes.",
+                 "Nothing is installed until you choose it: About > Check for updates.",
                  false, 1});
 
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });

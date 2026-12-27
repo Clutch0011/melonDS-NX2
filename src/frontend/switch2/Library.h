@@ -180,7 +180,7 @@ private:
     // Sets NewVersion from the latest release as it is known now.
     void LookForNewVersion();
     // On the release notes, with one to install.
-    bool CanInstall() { return AtNotes() && NewVersion && !Notes.Failed(); }
+    bool CanInstall() { return AtNotes() && NewVersion && !Notes.Asking() && !Notes.Failed(); }
     void AskInstall();
     // While the update runs, and when it has ended.
     Action UpdateInstall(const Updater::View& update, u64 down);

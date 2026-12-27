@@ -38,6 +38,8 @@ namespace
 constexpr const char* kUrl = "https://api.github.com/repos/Clutch0011/melonDS-NX2/releases/latest";
 constexpr const char* kFileName = "melonDS-NX2.nro";
 
+constexpr u64 kFresh = 10 * 60; // seconds an answer is good for
+
 constexpr size_t kStackSize = 0x40000; // curl
 constexpr int kPriority = 0x3B;        // as the save writer: below every emulation thread
 
@@ -102,8 +104,10 @@ void ReleaseFeed::Refresh(bool again)
     mutexLock(&Lock);
     const bool answered = Answered && Last == Problem::None;
     mutexUnlock(&Lock);
-    if (answered && !again)
+    const u64 now = UTCNow();
+    if (answered && !again && now >= AskedAt && now - AskedAt < kFresh)
         return;
+    AskedAt = now;
 
     Stop(); // the thread of the last time, which is done
     Cancel.Reset();

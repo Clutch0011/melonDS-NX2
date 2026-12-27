@@ -32,8 +32,8 @@ namespace Switch2
 
 class UiRender;
 
-// About > Release notes: what changed in the latest version, as a text that
-// scrolls. The notes are those of the release on GitHub (ReleaseFeed), in
+// About > Check for updates: whether there is a newer version, and what
+// changed in the latest one, as a text that scrolls. The notes are those of the release on GitHub (ReleaseFeed), in
 // English as they were written there. Only the section about the changes is
 // shown ("## 4.1"), not how to install or build it, and without its pictures.
 class ReleaseNotes
@@ -48,13 +48,13 @@ public:
 
     // From the start, and asks GitHub for what is new.
     void Open();
+    bool Asking() { return Feed.Look().Loading; }
     // After a try that failed; Retry asks again.
     bool Failed();
     void Retry();
 
-    // The title with where the notes come from, or why there are none, and
-    // the text in the area. With a newer version, that instead of where they
-    // come from; noteRight: where that must end.
+    // The title with what GitHub said: a newer version, none, or why it is
+    // not known (noteRight: where that must end), and the text in the area.
     void Render(UiRender& ui, float titleX, float titleY, const Area& area, const std::string& newer, float noteRight);
 
     // For the buttons: a few lines up or down, or a page.

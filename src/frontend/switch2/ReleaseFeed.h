@@ -56,8 +56,9 @@ public:
     ~ReleaseFeed() { Stop(); }
 
     // Asks GitHub in the background, unless that is under way or it has
-    // answered already: once per run of the app is enough for the notes and
-    // for the new version (again: ask in any case). Main thread.
+    // answered within the last ten minutes: the question at the start of the
+    // app is then also the one for the page (again: ask in any case). Main
+    // thread.
     void Refresh(bool again = false);
     // Ends what is under way. Main thread.
     void Stop();
@@ -101,6 +102,7 @@ private:
     Problem Last = Problem::None;
     u32 Generation = 0;
     bool Answered = false; // GitHub has, in this run
+    u64 AskedAt = 0;       // main thread: the last time, by the clock, which goes on in sleep mode
 
     // The worker's only.
     bool CacheRead = false;
