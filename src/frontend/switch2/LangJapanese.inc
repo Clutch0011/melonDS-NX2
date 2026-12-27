@@ -619,4 +619,6 @@ const Entry kJapanese[] = {
     {"Turn achievements on first.", "先に実績をONにしてください。"},
     {"Progress on screen", "進行状況の表示"},
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "ゲーム中、画面の右下に表示します。実績の進行度が変わると少しの間表示され、挑戦中でまだ失敗する可能性のあるものは、その間ずっと画像が表示されます。"},
+    {"Kept achievements sent: %u", "保管していた実績を%u件送りました"},
+    {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "未送信: %u件。解除した実績はSDカードに保管され、接続できるようになると送られます。"},
 };

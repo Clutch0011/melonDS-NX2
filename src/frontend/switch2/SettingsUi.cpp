@@ -369,6 +369,10 @@ void SettingsScreen::BuildRows()
         const bool busy = Account.Now == Achievements::Account::State::LoggingIn;
         a.Value = in ? Account.Name : T(busy ? "Logging in\xE2\x80\xA6" : "Log in");
         a.Help = in ? TF("Logged in as %s.", Account.Name.c_str()) + "\n\n" +
+                          (Account.Unsent ? TF("Not sent yet: %u. What you unlocked is kept on the SD card and is sent "
+                                               "when there is a connection.",
+                                               Account.Unsent) + "\n\n"
+                                          : "") +
                           T("This console keeps a login of its own, not your password. Logging out removes it.")
                     : std::string(T("Achievements need an account at retroachievements.org, which is free. Make one "
                                     "there first, then enter its user name and password here.\n\nThe password goes "

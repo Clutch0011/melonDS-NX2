@@ -619,4 +619,6 @@ const Entry kSpanish[] = {
     {"Turn achievements on first.", "Primero activa los logros."},
     {"Progress on screen", "Progreso en pantalla"},
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "Muestra abajo a la derecha durante el juego el progreso de un logro, un momento cada vez que cambia, y las imágenes de los que están en curso y aún pueden fallar."},
+    {"Kept achievements sent: %u", "Logros guardados enviados: %u"},
+    {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "Aún sin enviar: %u. Los logros desbloqueados se guardan en la tarjeta SD y se envían cuando hay conexión."},
 };

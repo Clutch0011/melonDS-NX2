@@ -27,8 +27,11 @@
 
 #include <algorithm>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
+#include "rc_api_runtime.h"
 #include "rc_client.h"
 #include "rc_consoles.h"
 #include "rc_hash.h"
@@ -41,6 +44,8 @@ namespace
 
 constexpr const char* kAccountName = "retroachievements.txt";
 constexpr const char* kAccountHead = "melonDS NX2 RetroAchievements 1";
+constexpr const char* kUnsentName = "retroachievements-unsent.txt";
+constexpr const char* kUnsentHead = "melonDS NX2 RetroAchievements unsent 1";
 
 constexpr size_t kStackSize = 0x40000; // curl
 constexpr int kPriority = 0x3B;        // as the save writer: below every emulation thread
@@ -50,6 +55,10 @@ constexpr u64 kIdleNS = 150'000'000'000;
 constexpr u64 kExitWaitMS = 5000; // for an unlock under way
 constexpr u64 kRetryMS[] = {10000, 20000, 40000, 80000, 120000};
 constexpr u64 kReportMS = 60000;
+constexpr u64 kUnclearMS = 30 * 60000; // Verdict::Unclear
+// The server takes "so long ago" up to here, and what is longer for a mistake:
+// it then counts from now.
+constexpr u64 kLongestAgoS = 14 * 24 * 60 * 60;
 
 // From here on they are no achievements but notes of the server's, such as
 // "Warning: Unknown Emulator" (RC_CLIENT_ACHIEVEMENT_WARNING_ID).
@@ -71,21 +80,39 @@ void Wipe(std::string& text)
     text.clear();
 }
 
-// The value of r in "r=login2&u=...", the server's name for the request.
+// The value of a one-letter parameter in "r=login2&u=...", or empty.
+std::string Param(const char* text, char name)
+{
+    for (const char* p = text; p && *p; p++)
+    {
+        if (p[0] != name || p[1] != '=' || (p != text && p[-1] != '&' && p[-1] != '?'))
+            continue;
+        const size_t length = strcspn(p + 2, "&");
+        return std::string(p + 2, std::min<size_t>(length, 32));
+    }
+    return "";
+}
+
+// The server's name for the request.
 std::string RequestName(const char* url, const char* post)
 {
-    const char* query = url ? strchr(url, '?') : nullptr;
-    for (const char* text : {post, query})
-    {
-        for (const char* p = text; p && *p; p++)
-        {
-            if (p[0] != 'r' || p[1] != '=' || (p != text && p[-1] != '&' && p[-1] != '?'))
-                continue;
-            const size_t length = strcspn(p + 2, "&");
-            return std::string(p + 2, std::min<size_t>(length, 32));
-        }
-    }
-    return "?";
+    std::string name = Param(post, 'r');
+    if (name.empty())
+        name = Param(url ? strchr(url, '?') : nullptr, 'r');
+    return name.empty() ? "?" : name;
+}
+
+// As the server compares them.
+bool SameUser(const std::string& a, const std::string& b)
+{
+    return strcasecmp(a.c_str(), b.c_str()) == 0;
+}
+
+// The server is there again after a while: those rcheevos tries again after
+// (rc_client_should_retry).
+bool GoesAway(int status)
+{
+    return status <= 0 || status == 429 || (status >= 502 && status <= 504) || (status >= 521 && status <= 525);
 }
 
 // The server does not take the kept login any more (another password, or
@@ -102,6 +129,7 @@ Achievements::Achievements()
     mutexInit(&Lock);
     condvarInit(&Wake);
     ReadAccount();
+    ReadUnsent();
 }
 
 // ------------------------------------------------------------------ Account
@@ -160,6 +188,9 @@ void Achievements::LogIn(const std::string& name, const std::string& password)
     GameReady = false;
     RetryAtMS = 0;
     Retries = 0;
+    BeginAfterKept = false;
+    LoginCount++;
+    NoneLive();
     User.Now = Account::State::LoggingIn;
     User.Name = name;
     User.Problem.clear();
@@ -178,6 +209,7 @@ void Achievements::OnLogin(int result, const char* error, rc_client_t* client, v
         LogPrint("achievements: login failed (%d)\n", result);
         a.User.Now = Account::State::LoggedOut;
         a.UserName = a.User.Name;
+        a.UnsentChanged();
         Wipe(a.Token);
         if (result == RC_INVALID_CREDENTIALS)
             a.User.Problem = T("The user name or the password is wrong.");
@@ -193,6 +225,8 @@ void Achievements::OnLogin(int result, const char* error, rc_client_t* client, v
     a.UserName = user->username;
     a.Token = user->token;
     a.WriteAccount();
+    a.KeptAtMS = 0; // now
+    a.UnsentChanged();
     LogPrint("achievements: logged in\n");
     a.Begin(); // for a game that is running
 }
@@ -207,10 +241,268 @@ void Achievements::LogOut()
     HideIndicators();
     RetryAtMS = 0;
     Retries = 0;
+    BeginAfterKept = false;
+    KeptSent = 0;
+    LoginCount++;
+    NoneLive(); // they stay for the next login
     Wipe(Token);
     User.Now = Account::State::LoggedOut;
     User.Problem.clear();
     WriteAccount(); // the name only
+}
+
+void Achievements::EndLogin()
+{
+    LoginCount++;
+    Wipe(Token);
+    User.Now = Account::State::LoggedOut;
+    User.Problem = T("The login is no longer valid. Log in again.");
+    WriteAccount();
+    Say(T("RetroAchievements: log in again in Settings"));
+}
+
+// ---------------------------------------------- Unlocked, and not sent yet
+
+void Achievements::ReadUnsent()
+{
+    const std::string path = DataPath(kUnsentName);
+    RecoverFile(path);
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return;
+    char line[256];
+    bool known = false;
+    for (int i = 0; fgets(line, sizeof(line), f); i++)
+    {
+        line[strcspn(line, "\r\n")] = 0;
+        if (i == 0)
+        {
+            known = strcmp(line, kUnsentHead) == 0;
+            if (!known)
+                break;
+            continue;
+        }
+        // The achievement, the time, the ROM, the user.
+        Kept kept;
+        unsigned long long at = 0;
+        char hash[33] = {};
+        int user = 0;
+        if (sscanf(line, "%u %llu %32[0-9a-f] %n", &kept.ID, &at, hash, &user) != 3 || user == 0 || !line[user] ||
+            kept.ID == 0 || kept.ID >= kServerNoteID || FindUnsent(kept.ID, line + user))
+            continue;
+        kept.At = at;
+        kept.Hash = hash;
+        kept.User = line + user;
+        Unsent.push_back(std::move(kept));
+    }
+    fclose(f);
+    if (!known)
+        LogPrint("achievements: %s cannot be used\n", kUnsentName);
+    UnsentText = CountUnsent();
+    if (!Unsent.empty())
+        LogPrint("achievements: %zu unlocked before and not sent yet\n", Unsent.size());
+}
+
+std::string Achievements::CountUnsent()
+{
+    User.Unsent = 0;
+    std::string text = std::string(kUnsentHead) + "\n";
+    for (const Kept& kept : Unsent)
+    {
+        User.Unsent += SameUser(kept.User, UserName);
+        char line[96];
+        snprintf(line, sizeof(line), "%u %llu %s ", kept.ID, (unsigned long long)kept.At, kept.Hash.c_str());
+        text += line + kept.User + "\n";
+    }
+    return Unsent.empty() ? "" : text;
+}
+
+void Achievements::UnsentChanged()
+{
+    const std::string text = CountUnsent();
+    mutexLock(&Lock);
+    const bool changed = text != UnsentText;
+    UnsentText = text;
+    UnsentDue |= changed;
+    mutexUnlock(&Lock);
+    if (!changed)
+        return;
+    // The card is slow for the main thread, which has a frame to make.
+    if (StartWorker())
+    {
+        mutexLock(&Lock);
+        condvarWakeOne(&Wake);
+        mutexUnlock(&Lock);
+    }
+    else
+    {
+        UnsentDue = false;
+        WriteUnsent(text);
+    }
+}
+
+void Achievements::WriteUnsent(const std::string& text)
+{
+    const std::string path = DataPath(kUnsentName);
+    if (text.empty())
+        remove(path.c_str());
+    else if (!ReplaceFile(path, text.data(), text.size()))
+        LogPrint("achievements: %s could not be written\n", kUnsentName);
+}
+
+Achievements::Kept* Achievements::FindUnsent(u32 id, const std::string& user)
+{
+    for (Kept& kept : Unsent)
+        if (kept.ID == id && SameUser(kept.User, user))
+            return &kept;
+    return nullptr;
+}
+
+bool Achievements::KeepUnlock(const Call& call, const char* post)
+{
+    if (Kept* kept = FindUnsent(call.Unlock, call.User))
+    {
+        kept->Live = true;
+        return true;
+    }
+    // rcheevos tries one again ("o": so many seconds ago) that is not there any
+    // more: SendKept was faster, or it is of the account before, whose unlock
+    // rcheevos would now send for this one.
+    if (!Param(post, 'o').empty())
+        return false;
+    Kept kept;
+    kept.ID = call.Unlock;
+    kept.Hash = Param(post, 'm');
+    kept.User = call.User;
+    kept.At = UTCNow();
+    kept.Live = true;
+    Unsent.push_back(std::move(kept));
+    UnsentChanged();
+    return true;
+}
+
+bool Achievements::SendKept()
+{
+    if (KeptUnderWay)
+        return true;
+    if (!Enabled || Ending || Token.empty() || User.Now != Account::State::LoggedIn)
+        return false;
+    const u64 now = TimeMS();
+    for (Kept& kept : Unsent)
+    {
+        // Before a game begins, also those rcheevos is waiting to try again: the
+        // server then knows them when it tells what is unlocked.
+        if (!SameUser(kept.User, UserName) || now < kept.NotBeforeMS || (kept.Live && !BeginAfterKept))
+            continue;
+        rc_api_award_achievement_request_t unlock = {};
+        unlock.username = UserName.c_str();
+        unlock.api_token = Token.c_str();
+        unlock.achievement_id = kept.ID;
+        unlock.game_hash = kept.Hash.c_str();
+        if (const u64 utc = UTCNow(); kept.At && utc > kept.At)
+            unlock.seconds_since_unlock = (u32)std::min(utc - kept.At, kLongestAgoS);
+        rc_api_request_t request = {};
+        const bool made = rc_api_init_award_achievement_request(&request, &unlock) == RC_OK;
+        if (made)
+        {
+            LogPrint("achievements: sending %u, unlocked %u s ago\n", kept.ID, unlock.seconds_since_unlock);
+            auto call = std::make_unique<Call>();
+            call->Name = "awardachievement";
+            call->Url = request.url;
+            call->Post = request.post_data;
+            call->ContentType = request.content_type;
+            call->Unlock = kept.ID;
+            call->User = UserName;
+            call->Login = LoginCount;
+            KeptUnderWay = true;
+            Ask(std::move(call));
+        }
+        else
+            kept.NotBeforeMS = now + kUnclearMS;
+        rc_api_destroy_request(&request);
+        if (made)
+            return true;
+    }
+    return false;
+}
+
+void Achievements::AfterKept(Verdict verdict)
+{
+    KeptUnderWay = false;
+    if (Stopping)
+        return;
+    if (verdict == Verdict::NoAnswer)
+    {
+        const u64 wait = kRetryMS[std::min<size_t>(KeptRetries, std::size(kRetryMS) - 1)];
+        KeptRetries++;
+        KeptAtMS = TimeMS() + wait;
+        LogPrint("achievements: %u not sent yet; trying again in %llu s\n", User.Unsent, (unsigned long long)wait / 1000);
+    }
+    else
+    {
+        KeptRetries = 0;
+        if (verdict == Verdict::Sent)
+            KeptSent++;
+        else if (verdict == Verdict::Refused)
+            Say(T("RetroAchievements did not accept an achievement"));
+        if (SendKept())
+            return;
+    }
+    UnsentChanged();
+    TellKept();
+    if (BeginAfterKept)
+    {
+        BeginAfterKept = false;
+        BeginGame();
+    }
+}
+
+void Achievements::TellKept()
+{
+    if (!KeptSent || !Console)
+        return; // told when a game starts
+    Say(TF("Kept achievements sent: %u", KeptSent));
+    KeptSent = 0;
+}
+
+Achievements::Verdict Achievements::TakeAnswer(const Call& call, const rc_api_server_response_t& response)
+{
+    const int status = response.http_status_code;
+    rc_api_award_achievement_response_t answer;
+    const int result = rc_api_process_award_achievement_server_response(&answer, &response);
+    const bool accepted = result == RC_OK && answer.response.succeeded;
+    rc_api_destroy_award_achievement_response(&answer);
+
+    Verdict verdict;
+    if (accepted)
+        verdict = Verdict::Sent;
+    else if (GoesAway(status))
+        verdict = Verdict::NoAnswer;
+    else if (status == 401)
+        verdict = Verdict::LoggedOut;
+    else if (call.Body[0] == '{' && status >= 200 && status < 500 && status != 403 && status != 408)
+        verdict = Verdict::Refused; // a 403 may be about this app, and a later version of it be welcome
+    else
+        verdict = Verdict::Unclear;
+
+    if (Kept* kept = FindUnsent(call.Unlock, call.User))
+    {
+        if (verdict == Verdict::Sent || verdict == Verdict::Refused)
+        {
+            Unsent.erase(Unsent.begin() + (kept - Unsent.data()));
+            if (call.Callback)
+                UnsentChanged();
+            else
+                CountUnsent(); // the file once, after the last one (AfterKept)
+        }
+        else if (call.Callback && verdict != Verdict::NoAnswer)
+            kept->Live = false; // rcheevos gives up
+        if (verdict == Verdict::Unclear)
+            kept->NotBeforeMS = TimeMS() + kUnclearMS;
+    }
+    if (verdict == Verdict::Sent)
+        KeptAtMS = 0; // there is a connection: the others at once
+    return verdict;
 }
 
 // --------------------------------------------------------------------- Game
@@ -223,11 +515,15 @@ void Achievements::SetEnabled(bool on)
     Enabled = on;
     LogPrint("achievements: %s\n", on ? "on" : "off");
     if (on)
+    {
+        KeptAtMS = 0; // now
         Begin();
+    }
     else
     {
         RetryAtMS = 0;
         Retries = 0;
+        BeginAfterKept = false;
         GameReady = false;
         if (Client)
             rc_client_unload_game(Client);
@@ -240,6 +536,7 @@ void Achievements::StartGame(melonDS::NDS* nds, const std::vector<std::string>& 
     StopGame();
     Console = nds;
     Hashes = hashes;
+    TellKept();
     Begin();
 }
 
@@ -251,7 +548,7 @@ void Achievements::StopGame()
     LogFrameTimes();
     Console = nullptr;
     Hashes.clear();
-    GameReady = TryNextHash = NotKnown = false;
+    GameReady = TryNextHash = NotKnown = BeginAfterKept = false;
     RetryAtMS = 0;
     Retries = 0;
     Messages.clear();
@@ -283,7 +580,18 @@ void Achievements::Begin()
 {
     RetryAtMS = 0;
     TryNextHash = NotKnown = false;
-    if (!Enabled || Stopping || !Console || Hashes.empty() || Token.empty() ||
+    if (!Enabled || Ending || !Console || Hashes.empty() || Token.empty() || User.Now != Account::State::LoggedIn)
+        return;
+    BeginAfterKept = true;
+    if (SendKept())
+        return; // AfterKept goes on
+    BeginAfterKept = false;
+    BeginGame();
+}
+
+void Achievements::BeginGame()
+{
+    if (!Enabled || Ending || !Console || Hashes.empty() || Token.empty() ||
         User.Now != Account::State::LoggedIn || !EnsureClient())
         return;
     if (!rc_client_get_user_info(Client) && !TokenLogin)
@@ -327,13 +635,7 @@ void Achievements::OnTokenLogin(int result, const char* error, rc_client_t* clie
     }
     LogPrint("achievements: the kept login did not work (%d)\n", result);
     if (LoginRefused(result))
-    {
-        Wipe(a.Token);
-        a.User.Now = Account::State::LoggedOut;
-        a.User.Problem = T("The login is no longer valid. Log in again.");
-        a.WriteAccount();
-        a.Say(T("RetroAchievements: log in again in Settings"));
-    }
+        a.EndLogin();
     else if (result != RC_ABORTED)
         a.RetryLater();
 }
@@ -418,13 +720,36 @@ void Achievements::OnReset()
     HideIndicators();
 }
 
-void Achievements::OnStateLoaded()
+std::vector<u8> Achievements::SaveProgress()
 {
-    // The state says nothing about how far the achievements were: they start
-    // over, so that nothing counts that did not happen in this state.
-    if (GameReady)
-        rc_client_deserialize_progress_sized(Client, nullptr, 0);
-    HideIndicators();
+    std::vector<u8> progress;
+    if (!GameReady)
+        return progress;
+    const u64 start = TimeUS();
+    progress.resize(rc_client_progress_size(Client));
+    if (progress.empty() || rc_client_serialize_progress_sized(Client, progress.data(), progress.size()) != RC_OK)
+        progress.clear();
+    LogPrint("achievements: %zu bytes of progress for the state in %.1f ms\n", progress.size(),
+             (TimeUS() - start) / 1000.0);
+    return progress;
+}
+
+void Achievements::OnStateLoaded(const u8* progress, u32 size)
+{
+    if (!GameReady)
+    {
+        HideIndicators();
+        return;
+    }
+    // rcheevos tells which of those under way go and come, not which stay.
+    Corner.Moved = {};
+    // Without any they start over, so that nothing counts that did not happen
+    // in this state. rcheevos does the same with what it cannot use, and with
+    // each achievement that was changed on the site since.
+    const u64 start = TimeUS();
+    const int result = rc_client_deserialize_progress_sized(Client, progress, progress ? size : 0);
+    LogPrint("achievements: the state has %u bytes of progress; %s in %.1f ms\n", progress ? size : 0,
+             !progress || result != RC_OK ? "they start over" : "they go on from there", (TimeUS() - start) / 1000.0);
 }
 
 void Achievements::Tick()
@@ -461,6 +786,8 @@ void Achievements::Tick()
     }
     if (RetryAtMS && TimeMS() >= RetryAtMS)
         Begin();
+    if (!Unsent.empty() && !KeptUnderWay && TimeMS() >= KeptAtMS)
+        SendKept();
     if (Client)
         rc_client_idle(Client); // what rcheevos sends again
     if (Frames && TimeMS() - FramesAt >= kReportMS)
@@ -702,13 +1029,17 @@ void Achievements::OnEvent(const rc_client_event_t* event, rc_client_t* client)
         LogPrint("achievements: the server refused %s of %u (%d): %s\n", event->server_error->api,
                  event->server_error->related_id, event->server_error->result,
                  event->server_error->error_message ? event->server_error->error_message : "");
-        a.Say(T("RetroAchievements did not accept an achievement"));
+        if (a.Answer != Verdict::LoggedOut) // Deliver says that
+            a.Say(T("RetroAchievements did not accept an achievement"));
         break;
     case RC_CLIENT_EVENT_DISCONNECTED:
+        a.SentAgain = false;
         a.Say(T("No connection: what you unlock is sent later"));
         break;
     case RC_CLIENT_EVENT_RECONNECTED:
-        a.Say(T("Connected again: your achievements were sent"));
+        if (a.SentAgain) // else SendKept was faster, and has told
+            a.Say(T("Connected again: your achievements were sent"));
+        a.SentAgain = false;
         break;
     default:
         break;
@@ -729,23 +1060,41 @@ void Achievements::OnServerCall(const rc_api_request_t* request,
     call->Name = RequestName(request->url, request->post_data);
     call->Callback = callback;
     call->Data = data;
-    call->Unlock = call->Name == "awardachievement";
-    if (call->Unlock)
+    if (call->Name == "awardachievement")
+    {
+        call->Unlock = (u32)strtoul(Param(request->post_data, 'a').c_str(), nullptr, 10);
+        call->User = a.UserName;
+        call->Login = a.LoginCount;
         a.Unlocks++;
+        if (!a.KeepUnlock(*call, request->post_data))
+        {
+            Wipe(call->Post);
+            call->Settled = true;
+            call->Status = 200;
+            call->Body = "{\"Success\":true,\"AchievementID\":" + std::to_string(call->Unlock) + "}";
+        }
+    }
+    a.Ask(std::move(call));
+}
 
-    const bool works = !a.Stopping && a.StartWorker();
-    mutexLock(&a.Lock);
+void Achievements::Ask(std::unique_ptr<Call> call)
+{
+    const bool works = !call->Settled && !Stopping && StartWorker();
+    mutexLock(&Lock);
     if (works)
-        a.Queue.push_back(std::move(call));
+        Queue.push_back(std::move(call));
     else
     {
         // Answered by the next Tick, or by Stop.
-        call->Status = a.Stopping ? RC_API_SERVER_RESPONSE_CLIENT_ERROR : RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
-        call->Body = a.Stopping ? "The app is closing" : "The network thread did not start";
-        a.Done.push_back(std::move(call));
+        if (!call->Settled)
+        {
+            call->Status = Stopping ? RC_API_SERVER_RESPONSE_CLIENT_ERROR : RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR;
+            call->Body = Stopping ? "The app is closing" : "The network thread did not start";
+        }
+        Done.push_back(std::move(call));
     }
-    condvarWakeOne(&a.Wake);
-    mutexUnlock(&a.Lock);
+    condvarWakeOne(&Wake);
+    mutexUnlock(&Lock);
 }
 
 void Achievements::Deliver(Call& call)
@@ -754,17 +1103,33 @@ void Achievements::Deliver(Call& call)
     response.body = call.Body.c_str();
     response.body_length = call.Body.size();
     response.http_status_code = call.Status;
-    if (call.Unlock)
-        Unlocks--;
+    // Before rcheevos has it, which may send the unlock again at once.
+    const bool unlock = call.Unlock && !call.Settled;
+    const Verdict verdict = unlock ? TakeAnswer(call, response) : Verdict::Sent;
     const u64 start = TimeUS();
-    call.Callback(&response, call.Data);
+    if (call.Callback)
+    {
+        if (call.Unlock)
+        {
+            Unlocks--;
+            Answer = verdict;
+            SentAgain |= unlock && verdict == Verdict::Sent;
+        }
+        call.Callback(&response, call.Data);
+    }
     const u64 us = TimeUS() - start;
-    if (call.Status > 0)
+    if (call.Settled)
+        LogPrint("achievements: %u needs no other try\n", call.Unlock);
+    else if (call.Status > 0)
         LogPrint("achievements: %s: HTTP %d, %zu bytes in %.0f ms, taken in in %.1f ms\n", call.Name.c_str(),
                  call.Status, call.Body.size(), call.MS, us / 1000.0);
     else
         LogPrint("achievements: %s: no answer: %s (after %.0f ms)\n", call.Name.c_str(), call.Body.c_str(), call.MS);
     Wipe(call.Body); // the login's has the token
+    if (verdict == Verdict::LoggedOut && call.Login == LoginCount && User.Now == Account::State::LoggedIn)
+        EndLogin();
+    if (!call.Callback)
+        AfterKept(verdict);
 }
 
 // Waits until the thread is done with rcheevos.
@@ -826,6 +1191,15 @@ void Achievements::Run()
     mutexLock(&Lock);
     while (!Quit)
     {
+        if (UnsentDue) // before the unlock itself is sent
+        {
+            const std::string text = UnsentText;
+            UnsentDue = false;
+            mutexUnlock(&Lock);
+            WriteUnsent(text);
+            mutexLock(&Lock);
+            continue;
+        }
         if (Set)
         {
             std::unique_ptr<Call> set = std::move(Set);
@@ -840,7 +1214,7 @@ void Achievements::Run()
         {
             if (!client)
                 condvarWait(&Wake, &Lock);
-            else if (R_FAILED(condvarWaitTimeout(&Wake, &Lock, kIdleNS)) && Queue.empty())
+            else if (R_FAILED(condvarWaitTimeout(&Wake, &Lock, kIdleNS)) && Queue.empty() && !UnsentDue)
             {
                 mutexUnlock(&Lock);
                 client.reset();
@@ -894,8 +1268,7 @@ void Achievements::Perform(Http::Client& client, Call& call)
 void Achievements::Stop()
 {
     Pictures.Stop();
-    if (!Client)
-        return;
+    Ending = true;
     StopGame();
     const u64 start = TimeMS();
     while (Unlocks > 0 && TimeMS() - start < kExitWaitMS)
@@ -925,13 +1298,27 @@ void Achievements::Stop()
         }
         else
             break;
-        call->Status = RC_API_SERVER_RESPONSE_CLIENT_ERROR;
-        call->Body = "The app is closing";
+        // An unlock that did get its answer is not to be sent once more.
+        if (!call->Unlock || call->Status <= 0)
+        {
+            call->Status = RC_API_SERVER_RESPONSE_CLIENT_ERROR;
+            call->Body = "The app is closing";
+        }
         Deliver(*call);
     }
-    rc_client_destroy(Client);
+    if (Client)
+        rc_client_destroy(Client);
     Client = nullptr;
-    Stopping = false;
+    if (const std::string text = CountUnsent(); UnsentDue || text != UnsentText)
+    {
+        UnsentDue = false;
+        UnsentText = text;
+        WriteUnsent(text);
+    }
+    NoneLive();
+    if (!Unsent.empty())
+        LogPrint("achievements: %zu are kept to be sent another time\n", Unsent.size());
+    Ending = Stopping = false;
 }
 
 // --------------------------------------------------------------------- Hash

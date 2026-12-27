@@ -442,6 +442,8 @@ int main(int argc, char* argv[])
     ReleaseFeed releases;
     Updater updater(argc > 0 && argv[0] ? argv[0] : "");
     Achievements achievements;
+    emu.SetProgressCalls([&] { return achievements.SaveProgress(); },
+                         [&](const u8* data, u32 size) { achievements.OnStateLoaded(data, size); });
     // Holds GL textures: goes before the GL context (see the end of main).
     auto library = std::make_unique<Library>(roms, font, config, releases, updater, StartDirectory());
     library->SetJITAvailable(Emulator::JITAvailable());
@@ -1510,7 +1512,6 @@ int main(int argc, char* argv[])
                 }
                 else if (emu.LoadStateFile(path, err))
                 {
-                    achievements.OnStateLoaded();
                     closeMenu();
                     showToast(TF("Loaded slot %d", slot));
                     continue;
@@ -1565,7 +1566,6 @@ int main(int argc, char* argv[])
             case GameMenu::Action::UndoLoad:
                 if (emu.UndoLoad())
                 {
-                    achievements.OnStateLoaded();
                     closeMenu();
                     showToast(T("Load undone"));
                     continue;
@@ -1657,7 +1657,6 @@ int main(int argc, char* argv[])
                 showToast(T("Nothing quick saved yet"));
             else if (emu.QuickLoad())
             {
-                achievements.OnStateLoaded();
                 showToast(T("Quick load"));
                 audio.ResetRate();
             }

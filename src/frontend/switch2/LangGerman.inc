@@ -619,4 +619,6 @@ const Entry kGerman[] = {
     {"Turn achievements on first.", "Schalte zuerst die Erfolge ein."},
     {"Progress on screen", "Fortschritt anzeigen"},
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "Zeigt während des Spiels unten rechts, wie weit ein Erfolg ist, kurz bei jeder Änderung, und die Bilder derer, bei denen du gerade dabei bist und noch scheitern kannst."},
+    {"Kept achievements sent: %u", "Aufbewahrte Erfolge gesendet: %u"},
+    {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "Noch nicht gesendet: %u. Freigeschaltete Erfolge bleiben auf der SD-Karte und werden gesendet, sobald eine Verbindung besteht."},
 };

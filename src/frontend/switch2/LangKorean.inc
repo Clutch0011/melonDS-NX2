@@ -619,4 +619,6 @@ const Entry kKorean[] = {
     {"Turn achievements on first.", "먼저 도전 과제를 켜세요."},
     {"Progress on screen", "진행 표시"},
     {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "게임 중 화면 오른쪽 아래에 표시합니다. 도전 과제의 진행도가 바뀌면 잠깐 나오고, 지금 도전 중이라 아직 실패할 수 있는 것은 그동안 그림이 나와 있습니다."},
+    {"Kept achievements sent: %u", "보관해 둔 도전 과제 %u개를 보냈습니다"},
+    {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "아직 보내지 않은 도전 과제: %u개. 달성한 도전 과제는 SD 카드에 보관했다가 연결되면 보냅니다."},
 };

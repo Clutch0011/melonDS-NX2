@@ -68,12 +68,16 @@ public:
         {
             LoggedOut,
             LoggingIn,
-            LoggedIn, // a login is kept; the server is asked when a game starts
+            LoggedIn, // a login is kept; the server is asked when there is something to ask
         };
         State Now = State::LoggedOut;
         std::string Name;    // as it is shown; also after a login that ended, to start from
         std::string Problem; // why the last login did not work, for the player
-        bool operator==(const Account& o) const { return Now == o.Now && Name == o.Name && Problem == o.Problem; }
+        u32 Unsent = 0;      // of this account's: unlocked, but the server has not said yes to them yet
+        bool operator==(const Account& o) const
+        {
+            return Now == o.Now && Name == o.Name && Problem == o.Problem && Unsent == o.Unsent;
+        }
     };
     const Account& GetAccount() const { return User; }
     // With the password, which goes to the server once and is not kept: the
@@ -91,9 +95,14 @@ public:
     void StopGame();
     // After each frame of the game.
     void Frame();
-    // The console was reset; another state of the game was put in.
+    // The console was reset.
     void OnReset();
-    void OnStateLoaded();
+    // How far the achievements are, to keep with a state of the game: rcheevos's
+    // data, 120 KB for a thousand of them. Empty when there are none to watch.
+    std::vector<u8> SaveProgress();
+    // Another state of the game was put in, with what SaveProgress gave for it.
+    // Null when the state has none: then they start over.
+    void OnStateLoaded(const u8* progress = nullptr, u32 size = 0);
 
     // Each turn of the main loop, in the menus too: the server's answers, and
     // what is due again.
@@ -186,12 +195,39 @@ private:
     {
         std::string Name; // the server's name for it ("login2"), for the log
         std::string Url, Post, ContentType; // Post: with the token
-        void (*Callback)(const rc_api_server_response_t*, void*) = nullptr;
+        void (*Callback)(const rc_api_server_response_t*, void*) = nullptr; // null: of SendKept
         void* Data = nullptr;
-        bool Unlock = false; // of the player's: worth waiting for
+        u32 Unlock = 0;       // the achievement it unlocks
+        std::string User;     // for whom
+        int Login = 0;        // LoginCount then
+        bool Settled = false; // answered here (OnServerCall)
         int Status = 0;      // HTTP, or one of rcheevos's own
         std::string Body;    // or why there is none
         double MS = 0;
+    };
+
+    // An achievement the player unlocked, until the server has said yes to it.
+    // All of them are on the SD card as well (retroachievements-unsent.txt),
+    // from before the first try to send them: none is lost, however the app
+    // ends. rcheevos tries again by itself while the app runs (Live); SendKept
+    // sends those of an earlier run, in the library too.
+    struct Kept
+    {
+        u32 ID = 0;
+        std::string Hash;    // of the ROM
+        std::string User;    // whose: sent with this account only
+        u64 At = 0;          // UTC, 0: not known
+        bool Live = false;
+        u64 NotBeforeMS = 0; // the server's answer was of no use: not again until then
+    };
+    // What the server says to an unlock.
+    enum class Verdict
+    {
+        Sent,      // or it was there already
+        NoAnswer,  // try again soon
+        Refused,   // for good
+        Unclear,   // an error of the server's: kept, and tried again much later
+        LoggedOut, // the login is no longer valid: kept for the next one
     };
 
     // rcheevos's callbacks; Self is behind its client.
@@ -205,12 +241,32 @@ private:
     static void OnGameLoaded(int result, const char* error, rc_client_t* client, void* self);
 
     bool EnsureClient();
-    void Begin();       // logs in if need be, and asks for the game
+    void Begin();       // sends what is kept, then BeginGame
+    void BeginGame();   // logs in if need be, and asks for the game
     void RetryLater();  // Begin again after a while
+    void EndLogin();    // the server does not take it any more
     void Say(std::string text) { Messages.push_back({std::move(text)}); }
     void HideIndicators() { Corner = {}; }
     void ReadAccount();
     void WriteAccount();
+
+    Kept* FindUnsent(u32 id, const std::string& user);
+    // rcheevos was logged out: it cannot send any of them again.
+    void NoneLive()
+    {
+        for (Kept& kept : Unsent)
+            kept.Live = false;
+    }
+    bool KeepUnlock(const Call& call, const char* post); // false: nothing is left to send
+    bool SendKept();    // the next one that is due; whether one is on its way
+    void AfterKept(Verdict verdict);
+    void TellKept();
+    Verdict TakeAnswer(const Call& call, const rc_api_server_response_t& response);
+    void ReadUnsent();
+    std::string CountUnsent(); // User.Unsent; gives what the file says of them
+    void UnsentChanged();      // then the file, too
+    void WriteUnsent(const std::string& text);
+
     void LogFrameTimes();
 
     // The thread that talks to the server, started by the first request.
@@ -218,17 +274,29 @@ private:
     void Run();
     bool StartWorker();
     void StopWorker();
+    void Ask(std::unique_ptr<Call> call);
     void Perform(Http::Client& client, Call& call);
     void Deliver(Call& call);
     void Settle();
 
     rc_client_t* Client = nullptr;
     bool Enabled = false;
-    bool Stopping = false;
+    bool Ending = false;   // nothing new is sent
+    bool Stopping = false; // nothing at all
 
     Account User;
     std::string UserName, Token; // for the server
     bool TokenLogin = false;     // under way
+    int LoginCount = 0;          // goes up with each login and logout
+
+    std::vector<Kept> Unsent;
+    bool KeptUnderWay = false;    // one of SendKept's
+    bool BeginAfterKept = false;  // a game waits for them (Begin)
+    u64 KeptAtMS = 0;
+    int KeptRetries = 0;
+    u32 KeptSent = 0;             // since the player was last told
+    Verdict Answer = Verdict::Sent; // to the unlock whose answer rcheevos takes in
+    bool SentAgain = false;       // one of rcheevos's got through after a while without a connection
 
     melonDS::NDS* Console = nullptr;
     std::vector<std::string> Hashes;
@@ -255,13 +323,15 @@ private:
     CondVar Wake;
     bool Quit = false;
     std::deque<std::unique_ptr<Call>> Queue, Done;
+    std::string UnsentText; // the file's new contents, written by the thread
+    bool UnsentDue = false;
     // While set, rcheevos and what its callbacks use here belong to the
     // thread: Tick and TakeMessage leave them alone, everything else that
     // needs them waits (Settle). No game is ready then, so Frame has nothing
     // to do. Set by the main thread, cleared by the other.
     std::atomic<bool> TakingIn = false;
     std::unique_ptr<Call> Set; // what it takes in
-    int Unlocks = 0; // Call::Unlock between OnServerCall and Deliver
+    int Unlocks = 0; // rcheevos's, between OnServerCall and Deliver
 };
 
 }

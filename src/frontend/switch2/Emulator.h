@@ -272,6 +272,15 @@ public:
     // console's state in memory, to go back to with UndoLoad.
     bool CanUndoLoad() const { return UndoState != nullptr; }
     bool UndoLoad();
+    // How far the game's achievements are, which every state keeps as well.
+    // save: as it is now, empty when there is nothing to keep. load: after a
+    // state took the console's place, with what it kept, or null. A state
+    // that does not load leaves it alone.
+    void SetProgressCalls(std::function<std::vector<u8>()> save, std::function<void(const u8*, u32)> load)
+    {
+        ProgressToKeep = std::move(save);
+        ProgressKept = std::move(load);
+    }
 
     // The top screen's last picture, 256x192 RGBA (alpha 255), for the save
     // state thumbnails. False without a picture, and with an OpenGL renderer,
@@ -393,6 +402,9 @@ private:
     // Puts a state into the console, keeping the current one for UndoLoad;
     // goes back to the current one if the state does not load.
     bool LoadStateBuffer(void* data, u32 length, const char* what);
+    // The console as it is now, and its progress. Null if it could not be made.
+    std::unique_ptr<melonDS::Savestate> MakeState();
+    void ProgressFrom(const void* state, u32 length);
     void LoadCheatFile();
     // The hash of the cartridge's ROM with its secure area decrypted.
     std::string HashDecrypted();
@@ -457,6 +469,8 @@ private:
     bool DirectBooted = false;
     std::unique_ptr<melonDS::Savestate> QuickState;
     std::unique_ptr<melonDS::Savestate> UndoState;
+    std::function<std::vector<u8>()> ProgressToKeep;
+    std::function<void(const u8*, u32)> ProgressKept;
     std::unique_ptr<melonDS::ARCodeFile> CheatFile;
     std::string CheatFilePath;
     bool CheatsOn = false;

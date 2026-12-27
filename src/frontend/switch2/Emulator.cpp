@@ -1180,19 +1180,39 @@ void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 wr
                                    writeOffset - eapStart, writeLength);
 }
 
+std::unique_ptr<Savestate> Emulator::MakeState()
+{
+    auto state = std::make_unique<Savestate>();
+    if (state->Error)
+        return nullptr;
+    if (ProgressToKeep)
+        SaveStates::AddProgress(*state, ProgressToKeep());
+    if (!NDS->DoSavestate(state.get()) || state->Error)
+        return nullptr;
+    state->Finish();
+    return state;
+}
+
+void Emulator::ProgressFrom(const void* state, u32 length)
+{
+    u32 size = 0;
+    const u8* progress = SaveStates::FindProgress(state, length, size);
+    if (ProgressKept)
+        ProgressKept(progress, size);
+}
+
 bool Emulator::QuickSave()
 {
     if (!NDS)
         return false;
     LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
-    auto state = std::make_unique<Savestate>();
-    if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
+    auto state = MakeState();
+    if (!state)
     {
         Log(LogLevel::Error, "quick save failed\n");
         return false;
     }
-    state->Finish();
     QuickState = std::move(state);
     Log(LogLevel::Info, "quick save: %u KB in %.1f ms\n", QuickState->Length() / 1024, (TimeUS() - start) / 1000.0);
     return true;
@@ -1211,13 +1231,12 @@ bool Emulator::LoadStateBuffer(void* data, u32 length, const char* what)
     const u64 start = TimeUS();
 
     // The state to go back to (Undo load, or a state that does not load).
-    auto backup = std::make_unique<Savestate>();
-    if (backup->Error || !NDS->DoSavestate(backup.get()) || backup->Error)
+    auto backup = MakeState();
+    if (!backup)
     {
         Log(LogLevel::Error, "%s: cannot keep the current state; not loaded\n", what);
         return false;
     }
-    backup->Finish();
     const u64 backedUp = TimeUS();
 
     Savestate state(data, length, false);
@@ -1230,6 +1249,7 @@ bool Emulator::LoadStateBuffer(void* data, u32 length, const char* what)
             restored ? "the game is back where it was" : "and the game could not be put back");
         return false;
     }
+    ProgressFrom(data, length);
     UndoState = std::move(backup);
     Log(LogLevel::Info, "%s: %.1f ms (keeping the earlier state %.1f ms)\n", what,
         (TimeUS() - start) / 1000.0, (backedUp - start) / 1000.0);
@@ -1248,6 +1268,7 @@ bool Emulator::UndoLoad()
         Log(LogLevel::Error, "undo load failed\n");
         return false;
     }
+    ProgressFrom(UndoState->Buffer(), UndoState->Length());
     UndoState.reset();
     Log(LogLevel::Info, "undo load: %.1f ms\n", (TimeUS() - start) / 1000.0);
     return true;
@@ -1259,13 +1280,12 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
         return false;
     LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
-    auto state = std::make_unique<Savestate>();
-    if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
+    const auto state = MakeState();
+    if (!state)
     {
         err = T("The state could not be made");
         return false;
     }
-    state->Finish();
     const u64 made = TimeUS();
 
     // A whole new file, then in place of the old one (the SD card's file
