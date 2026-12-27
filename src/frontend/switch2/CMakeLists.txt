@@ -39,6 +39,7 @@ set(SOURCES_SWITCH2
     Question.cpp
     GbaAuto.cpp
     GbaPicker.cpp
+    Http.cpp
     SaveStates.cpp
     Lang.cpp
     Clock.cpp
@@ -49,6 +50,7 @@ set(SOURCES_SWITCH2
     Microphone.cpp
     NetProbe.cpp
     Network.cpp
+    OnlineProbe.cpp
     Perf.cpp
     Rumble.cpp
     SafeFile.cpp
@@ -127,10 +129,18 @@ add_library(net-utils STATIC
 target_include_directories(net-utils PUBLIC ../../net ../..)
 target_link_libraries(net-utils PUBLIC slirp enet)
 
+# HTTPS (Http.cpp): devkitPro's curl from the Switch 1 portlibs, whose TLS is
+# the console's ssl service. It is built for libnx and uses only calls that
+# libounce has too.
+find_path(SWITCH_CURL_INCLUDE NAMES curl/curl.h REQUIRED)
+find_library(SWITCH_CURL_LIBRARY NAMES curl REQUIRED)
+find_library(SWITCH_ZLIB_LIBRARY NAMES z REQUIRED)
+set_source_files_properties(Http.cpp PROPERTIES INCLUDE_DIRECTORIES "${SWITCH_CURL_INCLUDE}")
+
 # OunceVK's libEGL (EGL + OpenGL through Zink) and libkaihen (the JIT's code
 # memory hooks for libounce's Jit API) must come before libounce, which the
 # toolchain appends as the standard library (-lnx).
-target_link_libraries(melonDS-NX2 PRIVATE core net-utils EGL)
+target_link_libraries(melonDS-NX2 PRIVATE core net-utils "${SWITCH_CURL_LIBRARY}" "${SWITCH_ZLIB_LIBRARY}" EGL)
 if (ENABLE_JIT)
     target_link_libraries(core PRIVATE kaihen)
     target_link_libraries(melonDS-NX2 PRIVATE kaihen)

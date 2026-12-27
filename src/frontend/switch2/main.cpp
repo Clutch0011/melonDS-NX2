@@ -53,6 +53,7 @@
 #include "MicProbe.h"
 #include "Motion.h"
 #include "NetProbe.h"
+#include "OnlineProbe.h"
 #include "Network.h"
 #include "Perf.h"
 #include "Power.h"
@@ -1062,6 +1063,13 @@ int main(int argc, char* argv[])
     MicProbe micProbe;
     if (const std::string mode = config.Extra("debug.mic_probe"); mode == "1" || mode == "blow")
         micProbe.Start(mode);
+    // Step 0 of the online features, the same way (OnlineProbe.h). It starts
+    // the app again at its end: that run only says so.
+    OnlineProbe onlineProbe;
+    if (argc > 1 && argv[1] && strcmp(argv[1], OnlineProbe::kRestartArgument) == 0)
+        LogPrint("online: started again by the probe\n");
+    else if (config.Extra("debug.online_probe") == "1")
+        onlineProbe.Start(argc > 0 && argv[0] ? argv[0] : "");
 
     UpdateNotice notice(font);
     if (config.FromOldFile())
@@ -1110,6 +1118,17 @@ int main(int argc, char* argv[])
             library->SetMessage(note);
         if (std::string note; micProbe.TakeNotice(note))
             library->SetMessage(note);
+        if (std::string note; onlineProbe.TakeNotice(note))
+            library->SetMessage(note);
+        if (!inGame && onlineProbe.TakeMainPart())
+        {
+            onlineProbe.Keyboard();
+            if (onlineProbe.PrepareRestart())
+            {
+                quitFromMenu = true;
+                break;
+            }
+        }
 
         power.Poll();
         if (power.TakeBatteryChange() && inGame)
@@ -1700,6 +1719,7 @@ int main(int argc, char* argv[])
     tilt.Shutdown();
     trace.Step("stop the probes");
     micProbe.Stop();
+    onlineProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
     trace.Step("network");
     Network::Shutdown();
