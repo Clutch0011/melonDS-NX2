@@ -26,12 +26,14 @@
 #include "Util.h"
 
 #include <algorithm>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
 #include "rc_api_runtime.h"
+#include "rc_api_user.h"
 #include "rc_client.h"
 #include "rc_consoles.h"
 #include "rc_hash.h"
@@ -46,6 +48,8 @@ constexpr const char* kAccountName = "retroachievements.txt";
 constexpr const char* kAccountHead = "melonDS NX2 RetroAchievements 1";
 constexpr const char* kUnsentName = "retroachievements-unsent.txt";
 constexpr const char* kUnsentHead = "melonDS NX2 RetroAchievements unsent 1";
+constexpr const char* kSessionHead = "melonDS NX2 RetroAchievements unlocks 1";
+constexpr const char* kCardFolder = "achievements";
 
 constexpr size_t kStackSize = 0x40000; // curl
 constexpr int kPriority = 0x3B;        // as the save writer: below every emulation thread
@@ -91,6 +95,39 @@ std::string Param(const char* text, char name)
         return std::string(p + 2, std::min<size_t>(length, 32));
     }
     return "";
+}
+
+// For a JSON text, between its quotes.
+std::string Escaped(const std::string& text)
+{
+    std::string out;
+    for (const char c : text)
+    {
+        if (c == '"' || c == '\\')
+            out += '\\';
+        if ((unsigned char)c >= 0x20)
+            out += c;
+    }
+    return out;
+}
+
+bool ReadWhole(const std::string& path, std::string& text)
+{
+    text.clear();
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    bool ok = size >= 0;
+    if (size > 0)
+    {
+        text.resize(size);
+        ok = fread(text.data(), size, 1, f) == 1;
+    }
+    fclose(f);
+    return ok;
 }
 
 // The server's name for the request.
@@ -376,8 +413,10 @@ bool Achievements::KeepUnlock(const Call& call, const char* post)
     kept.User = call.User;
     kept.At = UTCNow();
     kept.Live = true;
+    const u64 at = kept.At;
     Unsent.push_back(std::move(kept));
     UnsentChanged();
+    AddToSession(call.Unlock, at); // after it: this file must never say more than the server and that one do
     return true;
 }
 
@@ -453,6 +492,7 @@ void Achievements::AfterKept(Verdict verdict)
     if (BeginAfterKept)
     {
         BeginAfterKept = false;
+        NoAnswerYet = verdict == Verdict::NoAnswer;
         BeginGame();
     }
 }
@@ -505,6 +545,185 @@ Achievements::Verdict Achievements::TakeAnswer(const Call& call, const rc_api_se
     return verdict;
 }
 
+// --------------------------------------------------- A game without a connection
+
+std::string Achievements::SetPath(const std::string& hash)
+{
+    return DataPath(kCardFolder) + "/" + hash + ".json";
+}
+
+std::string Achievements::SessionPath(const std::string& hash, const std::string& user)
+{
+    // One file for each account. Not with its name, which would get into the
+    // log when a file cannot be written.
+    u32 number = 2166136261u;
+    for (const char c : user)
+        number = (number ^ (u8)tolower((unsigned char)c)) * 16777619u;
+    char name[16];
+    snprintf(name, sizeof(name), "-%08x.txt", number);
+    return DataPath(kCardFolder) + "/" + hash + name;
+}
+
+// The three requests a game starts with. What the thread needs to answer them
+// from the card goes along: it does not look at anything else of this class.
+void Achievements::PrepareCard(Call& call, const char* post)
+{
+    if (call.Name == "login2" && Param(post, 'p').empty())
+    {
+        call.On = Call::Card::Login;
+        call.CardText = "{\"Success\":true,\"User\":\"" + Escaped(UserName) + "\",\"Token\":\"" + Escaped(Token) + "\"}";
+    }
+    else if (call.Name == "achievementsets")
+        call.On = Call::Card::Set;
+    else if (call.Name == "startsession")
+    {
+        call.On = Call::Card::Session;
+        for (const Kept& kept : Unsent)
+            if (SameUser(kept.User, UserName) && std::find(Hashes.begin(), Hashes.end(), kept.Hash) != Hashes.end())
+                call.CardText += std::to_string(kept.ID) + " " + std::to_string(kept.At) + " 0\n";
+    }
+    else
+        return;
+    call.User = UserName;
+    call.Hash = Param(post, 'm');
+    call.Hashes = Hashes;
+    call.CardFirst = CardOnly;
+}
+
+bool Achievements::AnswerFromCard(Call& call)
+{
+    // Both files of a game, or it is as if there were none: without the second
+    // one, what is unlocked already would be unlocked again.
+    auto known = [&](const std::string& hash) {
+        const std::string set = SetPath(hash), session = SessionPath(hash, call.User);
+        RecoverFile(set);
+        RecoverFile(session);
+        return FileExists(set) && FileExists(session);
+    };
+    const u64 start = TimeUS();
+    std::string body;
+    int status = 200;
+    switch (call.On)
+    {
+    case Call::Card::Nothing:
+        return false;
+    case Call::Card::Login:
+        if (std::none_of(call.Hashes.begin(), call.Hashes.end(), known))
+            return false;
+        body = std::move(call.CardText);
+        break;
+    case Call::Card::Set:
+        if (!known(call.Hash))
+        {
+            if (std::none_of(call.Hashes.begin(), call.Hashes.end(), known))
+                return false;
+            // The game has another one, by which the server knew it.
+            status = 404;
+            body = "{\"Success\":false,\"Error\":\"Unknown game\",\"Code\":\"not_found\",\"Status\":404}";
+        }
+        else if (!ReadWhole(SetPath(call.Hash), body))
+            return false;
+        break;
+    case Call::Card::Session:
+    {
+        std::string text;
+        if (!known(call.Hash) || !ReadWhole(SessionPath(call.Hash, call.User), text) ||
+            text.compare(0, strlen(kSessionHead), kSessionHead) != 0)
+            return false;
+        text += call.CardText;
+        // Lines of the achievement, the time, and 1 for one of the hardcore mode.
+        std::string unlocks[2];
+        for (const char* line = strchr(text.c_str(), '\n'); line; line = strchr(line + 1, '\n'))
+        {
+            char *p, *q, *end;
+            const unsigned long id = strtoul(line + 1, &p, 10);
+            const unsigned long long when = std::min(strtoull(p, &q, 10), 0xFFFFFFFFFFull); // of a damaged file
+            const long hardcore = strtol(q, &end, 10);
+            if (!id || p == q || q == end)
+                continue;
+            std::string& list = unlocks[hardcore != 0];
+            list += std::string(list.empty() ? "" : ",") + "{\"ID\":" + std::to_string(id) + ",\"When\":" +
+                    std::to_string(when) + "}";
+        }
+        body = "{\"Success\":true,\"Unlocks\":[" + unlocks[0] + "],\"HardcoreUnlocks\":[" + unlocks[1] + "]}";
+        break;
+    }
+    }
+    call.Body = std::move(body);
+    call.Status = status;
+    call.FromCard = true;
+    call.MS = (TimeUS() - start) / 1000.0;
+    return true;
+}
+
+void Achievements::KeepSession(const Call& call)
+{
+    rc_api_server_response_t response = {};
+    response.body = call.Body.c_str();
+    response.body_length = call.Body.size();
+    response.http_status_code = call.Status;
+    rc_api_start_session_response_t session;
+    if (rc_api_process_start_session_server_response(&session, &response) == RC_OK && session.response.succeeded)
+    {
+        std::string text = std::string(kSessionHead) + "\n";
+        auto add = [&](const rc_api_unlock_entry_t* list, u32 count, const char* mode) {
+            for (u32 i = 0; i < count; i++)
+                text += std::to_string(list[i].achievement_id) + " " +
+                        std::to_string((unsigned long long)std::max<time_t>(list[i].when, 0)) + mode;
+        };
+        add(session.unlocks, session.num_unlocks, " 0\n");
+        add(session.hardcore_unlocks, session.num_hardcore_unlocks, " 1\n");
+        Write(SessionPath(call.Hash, call.User), text);
+        // It may be of the game before.
+        if (Console && HashIndex < Hashes.size() && Hashes[HashIndex] == call.Hash)
+            SessionText = std::move(text);
+    }
+    rc_api_destroy_start_session_response(&session);
+}
+
+void Achievements::AddToSession(u32 id, u64 at)
+{
+    if (SessionText.empty() || HashIndex >= Hashes.size())
+        return;
+    SessionText += std::to_string(id) + " " + std::to_string(at) + " 0\n";
+    Write(SessionPath(Hashes[HashIndex], UserName), SessionText);
+}
+
+void Achievements::Write(const std::string& path, std::string text)
+{
+    const bool runs = StartWorker();
+    if (!runs)
+    {
+        WriteCard(path, text);
+        return;
+    }
+    mutexLock(&Lock);
+    Writes[path] = std::move(text);
+    condvarWakeOne(&Wake);
+    mutexUnlock(&Lock);
+}
+
+void Achievements::WriteCard(const std::string& path, const std::string& text)
+{
+    if (text.empty())
+    {
+        remove(path.c_str());
+        return;
+    }
+    // A set is up to 1 MB and mostly the same as last time.
+    std::string there;
+    RecoverFile(path);
+    if (ReadWhole(path, there) && there == text)
+        return;
+    const u64 start = TimeUS();
+    const bool ok = MakeDirs(DataPath(kCardFolder)) && ReplaceFile(path, text.data(), text.size());
+    if (ok)
+        LogPrint("achievements: %zu bytes kept for a start without a connection, in %.0f ms\n", text.size(),
+                 (TimeUS() - start) / 1000.0);
+    else
+        LogPrint("achievements: %s could not be written\n", FileNameOf(path).c_str());
+}
+
 // --------------------------------------------------------------------- Game
 
 void Achievements::SetEnabled(bool on)
@@ -548,7 +767,9 @@ void Achievements::StopGame()
     LogFrameTimes();
     Console = nullptr;
     Hashes.clear();
-    GameReady = TryNextHash = NotKnown = BeginAfterKept = false;
+    GameReady = TryNextHash = NotKnown = BeginAfterKept = NoAnswerYet = false;
+    SetText.clear();
+    SessionText.clear();
     RetryAtMS = 0;
     Retries = 0;
     Messages.clear();
@@ -594,6 +815,9 @@ void Achievements::BeginGame()
     if (!Enabled || Ending || !Console || Hashes.empty() || Token.empty() ||
         User.Now != Account::State::LoggedIn || !EnsureClient())
         return;
+    CardOnly = NoAnswerYet;
+    NoAnswerYet = false;
+    SetText.clear();
     if (!rc_client_get_user_info(Client) && !TokenLogin)
     {
         TokenLogin = true;
@@ -624,8 +848,8 @@ void Achievements::OnTokenLogin(int result, const char* error, rc_client_t* clie
         return;
     if (result == RC_OK)
     {
-        LogPrint("achievements: logged in with the kept login\n");
-        const rc_client_user_t* user = rc_client_get_user_info(client);
+        LogPrint("achievements: %s\n", a.CardOnly ? "no connection: from what is on the card" : "logged in with the kept login");
+        const rc_client_user_t* user = a.CardOnly ? nullptr : rc_client_get_user_info(client);
         if (user && user->display_name && a.User.Name != user->display_name)
         {
             a.User.Name = user->display_name;
@@ -664,9 +888,16 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
         return;
     default:
         LogPrint("achievements: the game's achievements did not come (%d): %s\n", result, error ? error : "");
+        if (a.AnswerStatus == 401)
+            return; // Deliver ends the login
+        if (a.CardOnly) // what is there is of no use
+            a.Write(SetPath(a.Hashes[a.HashIndex]), "");
         a.RetryLater();
         return;
     }
+    if (!a.SetText.empty())
+        a.Write(SetPath(a.Hashes[a.HashIndex]), std::move(a.SetText));
+    a.SetText.clear();
 
     a.GameReady = true;
     a.Retries = 0;
@@ -677,14 +908,16 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
     const rc_client_game_t* game = rc_client_get_game_info(client);
     rc_client_user_game_summary_t summary = {};
     rc_client_get_user_game_summary(client, &summary);
-    LogPrint("achievements: game %u \"%s\" (hash %zu of %zu): %u of %u unlocked, %u not supported\n", game->id,
-             game->title, a.HashIndex + 1, a.Hashes.size(), summary.num_unlocked_achievements,
-             summary.num_core_achievements, summary.num_unsupported_achievements);
+    LogPrint("achievements: game %u \"%s\" (hash %zu of %zu%s): %u of %u unlocked, %u not supported\n", game->id,
+             game->title, a.HashIndex + 1, a.Hashes.size(), a.CardOnly ? ", from the card" : "",
+             summary.num_unlocked_achievements, summary.num_core_achievements, summary.num_unsupported_achievements);
     if (summary.num_core_achievements)
         a.Say(TF("%s: %u of %u achievements", game->title, summary.num_unlocked_achievements,
                  summary.num_core_achievements));
     else
         a.Say(TF("%s has no achievements yet", game->title));
+    if (a.CardOnly && summary.num_core_achievements)
+        a.Say(T("No connection: what you unlock is sent later"));
 }
 
 void Achievements::Frame()
@@ -855,6 +1088,7 @@ Achievements::List Achievements::GetList()
     {
         const rc_client_achievement_bucket_t& bucket = list->buckets[b];
         Section section;
+        Section unsent; // of those unlocked before: kept on the card
         const auto name = [&](const char* text, int order) {
             section.Name = text;
             section.Order = order;
@@ -886,6 +1120,7 @@ Achievements::List Achievements::GetList()
                 item.UnlockedAt = a.unlock_time > 0 ? (u64)a.unlock_time : 0;
             else
                 item.Progress = a.measured_progress;
+            const bool waits = section.Order == 4 && FindUnsent(a.id, UserName);
             out.Count++;
             out.Points += a.points;
             if (item.Unlocked)
@@ -893,10 +1128,25 @@ Achievements::List Achievements::GetList()
                 out.Unlocked++;
                 out.PointsUnlocked += a.points;
             }
-            section.Items.push_back(std::move(item));
+            (waits ? unsent : section).Items.push_back(std::move(item));
         }
-        if (!section.Items.empty())
-            out.Sections.push_back(std::move(section));
+        unsent.Name = "Not sent yet";
+        unsent.Order = 3;
+        unsent.Set = section.Set;
+        for (Section* s : {&unsent, &section})
+        {
+            if (s->Items.empty())
+                continue;
+            // rcheevos may have some that are not sent yet as well.
+            const auto same = std::find_if(out.Sections.begin(), out.Sections.end(), [&](const Section& o) {
+                return o.Order == s->Order && o.Set == s->Set;
+            });
+            if (same == out.Sections.end())
+                out.Sections.push_back(std::move(*s));
+            else
+                for (Item& item : s->Items)
+                    same->Items.push_back(std::move(item));
+        }
     }
     rc_client_destroy_achievement_list(list);
 
@@ -1060,11 +1310,12 @@ void Achievements::OnServerCall(const rc_api_request_t* request,
     call->Name = RequestName(request->url, request->post_data);
     call->Callback = callback;
     call->Data = data;
+    call->Login = a.LoginCount;
+    a.PrepareCard(*call, request->post_data);
     if (call->Name == "awardachievement")
     {
         call->Unlock = (u32)strtoul(Param(request->post_data, 'a').c_str(), nullptr, 10);
         call->User = a.UserName;
-        call->Login = a.LoginCount;
         a.Unlocks++;
         if (!a.KeepUnlock(*call, request->post_data))
         {
@@ -1106,6 +1357,12 @@ void Achievements::Deliver(Call& call)
     // Before rcheevos has it, which may send the unlock again at once.
     const bool unlock = call.Unlock && !call.Settled;
     const Verdict verdict = unlock ? TakeAnswer(call, response) : Verdict::Sent;
+    const bool ended = call.Status == 401 && call.Login == LoginCount;
+    if (call.On != Call::Card::Nothing)
+        CardOnly = call.FromCard; // rcheevos asks the next thing from in the callback
+    if (call.On == Call::Card::Session && call.Status == 200)
+        KeepSession(call);
+    AnswerStatus = call.Status;
     const u64 start = TimeUS();
     if (call.Callback)
     {
@@ -1118,15 +1375,21 @@ void Achievements::Deliver(Call& call)
         call.Callback(&response, call.Data);
     }
     const u64 us = TimeUS() - start;
+    if (call.On == Call::Card::Set && call.Status == 200 && !call.FromCard)
+        SetText = std::move(call.Body); // to the card once rcheevos has made a game of it
     if (call.Settled)
         LogPrint("achievements: %u needs no other try\n", call.Unlock);
+    else if (call.FromCard)
+        LogPrint("achievements: %s: from the card in %.1f ms, taken in in %.1f ms\n", call.Name.c_str(), call.MS,
+                 us / 1000.0);
     else if (call.Status > 0)
         LogPrint("achievements: %s: HTTP %d, %zu bytes in %.0f ms, taken in in %.1f ms\n", call.Name.c_str(),
                  call.Status, call.Body.size(), call.MS, us / 1000.0);
     else
         LogPrint("achievements: %s: no answer: %s (after %.0f ms)\n", call.Name.c_str(), call.Body.c_str(), call.MS);
     Wipe(call.Body); // the login's has the token
-    if (verdict == Verdict::LoggedOut && call.Login == LoginCount && User.Now == Account::State::LoggedIn)
+    Wipe(call.CardText);
+    if (ended && call.Login == LoginCount && User.Now == Account::State::LoggedIn)
         EndLogin();
     if (!call.Callback)
         AfterKept(verdict);
@@ -1200,6 +1463,14 @@ void Achievements::Run()
             mutexLock(&Lock);
             continue;
         }
+        if (!Writes.empty())
+        {
+            const auto next = Writes.extract(Writes.begin());
+            mutexUnlock(&Lock);
+            WriteCard(next.key(), next.mapped());
+            mutexLock(&Lock);
+            continue;
+        }
         if (Set)
         {
             std::unique_ptr<Call> set = std::move(Set);
@@ -1214,7 +1485,8 @@ void Achievements::Run()
         {
             if (!client)
                 condvarWait(&Wake, &Lock);
-            else if (R_FAILED(condvarWaitTimeout(&Wake, &Lock, kIdleNS)) && Queue.empty() && !UnsentDue)
+            else if (R_FAILED(condvarWaitTimeout(&Wake, &Lock, kIdleNS)) && Queue.empty() && !UnsentDue &&
+                     Writes.empty())
             {
                 mutexUnlock(&Lock);
                 client.reset();
@@ -1236,6 +1508,11 @@ void Achievements::Run()
 
 void Achievements::Perform(Http::Client& client, Call& call)
 {
+    if (call.CardFirst && AnswerFromCard(call))
+    {
+        Wipe(call.Post);
+        return;
+    }
     const u64 start = TimeUS();
     call.Status = RC_API_SERVER_RESPONSE_RETRYABLE_CLIENT_ERROR; // no answer
     if (!Network::MayBeOnline())
@@ -1263,6 +1540,13 @@ void Achievements::Perform(Http::Client& client, Call& call)
     }
     Wipe(call.Post);
     call.MS = (TimeUS() - start) / 1000.0;
+    if (call.On != Call::Card::Nothing && (GoesAway(call.Status) || call.Status >= 500) && !Cancel.Cancelled())
+    {
+        const std::string why = call.Status > 0 ? "HTTP " + std::to_string(call.Status) : call.Body;
+        const double tried = call.MS;
+        if (AnswerFromCard(call))
+            LogPrint("achievements: %s: %s (after %.0f ms)\n", call.Name.c_str(), why.c_str(), tried);
+    }
 }
 
 void Achievements::Stop()
@@ -1315,6 +1599,9 @@ void Achievements::Stop()
         UnsentText = text;
         WriteUnsent(text);
     }
+    for (const auto& [path, text] : Writes)
+        WriteCard(path, text);
+    Writes.clear();
     NoneLive();
     if (!Unsent.empty())
         LogPrint("achievements: %zu are kept to be sent another time\n", Unsent.size());

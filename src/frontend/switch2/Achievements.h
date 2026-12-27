@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -53,6 +54,9 @@ namespace Switch2
 // only the waiting for them has a thread of its own. The one exception is a
 // game's set of achievements, whose answer that thread takes in as well: up to
 // 0.2 s (TakingIn). Without an account nothing is ever sent.
+//
+// A game that was started once with a connection starts without one as well:
+// what the server said about it is on the SD card then (AnswerFromCard).
 class Achievements
 {
 public:
@@ -201,6 +205,13 @@ private:
         std::string User;     // for whom
         int Login = 0;        // LoginCount then
         bool Settled = false; // answered here (OnServerCall)
+        // What the card can answer without a connection.
+        enum class Card { Nothing, Login, Set, Session } On = Card::Nothing;
+        bool CardFirst = false; // there was no connection a moment ago
+        bool FromCard = false;  // it did answer
+        std::string Hash;       // of the ROM it is about
+        std::vector<std::string> Hashes; // of the running game
+        std::string CardText;   // Login: the answer; Session: unlocks the server does not know yet
         int Status = 0;      // HTTP, or one of rcheevos's own
         std::string Body;    // or why there is none
         double MS = 0;
@@ -267,6 +278,19 @@ private:
     void UnsentChanged();      // then the file, too
     void WriteUnsent(const std::string& text);
 
+    // On the card, for each game that was started with a connection
+    // ("achievements" in the data folder): its set of achievements, as the
+    // server sent it, and what the player has unlocked of it, with everything
+    // unlocked since.
+    static std::string SetPath(const std::string& hash);
+    static std::string SessionPath(const std::string& hash, const std::string& user);
+    void PrepareCard(Call& call, const char* post);
+    static bool AnswerFromCard(Call& call);        // on the thread
+    void KeepSession(const Call& call);            // the server's answer to "startsession"
+    void AddToSession(u32 id, u64 at);
+    void Write(const std::string& path, std::string text); // on the thread; empty: removes it
+    static void WriteCard(const std::string& path, const std::string& text);
+
     void LogFrameTimes();
 
     // The thread that talks to the server, started by the first request.
@@ -296,6 +320,7 @@ private:
     int KeptRetries = 0;
     u32 KeptSent = 0;             // since the player was last told
     Verdict Answer = Verdict::Sent; // to the unlock whose answer rcheevos takes in
+    int AnswerStatus = 0;           // of what it takes in
     bool SentAgain = false;       // one of rcheevos's got through after a while without a connection
 
     melonDS::NDS* Console = nullptr;
@@ -304,6 +329,10 @@ private:
     bool TryNextHash = false;
     bool NotKnown = false; // none of the hashes
     bool GameReady = false;
+    bool CardOnly = false;    // the game is being loaded, or was, from the card
+    bool NoAnswerYet = false; // a moment ago (AfterKept): the card first
+    std::string SetText;      // the server's answer, until the set is known to be good
+    std::string SessionText;  // the file's contents, of the running game
     u64 RetryAtMS = 0; // 0: not waiting
     int Retries = 0;
     std::deque<Message> Messages;
@@ -325,6 +354,7 @@ private:
     std::deque<std::unique_ptr<Call>> Queue, Done;
     std::string UnsentText; // the file's new contents, written by the thread
     bool UnsentDue = false;
+    std::map<std::string, std::string> Writes; // other files, by their path; after that one
     // While set, rcheevos and what its callbacks use here belong to the
     // thread: Tick and TakeMessage leave them alone, everything else that
     // needs them waits (Settle). No game is ready then, so Frame has nothing

@@ -282,10 +282,11 @@ std::vector<SettingDef> MakeSettings()
 
     // -------------------------------------------------- RetroAchievements
     s.push_back({S::Achievements, C::Achievements, T::Toggle, "retroachievements.enabled", "Achievements",
-                 "Watches the game for the achievements other players made for it, and adds the ones you "
-                 "unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\n"
+                 "Adds the achievements you unlock to your account. Only for the ROMs RetroAchievements knows, "
+                 "and not in DSi mode.\n\n"
                  "It uses the casual mode, in which save states may be used. Your profile page there shows the "
-                 "game you are playing.",
+                 "game you are playing.\n\nA game needs a connection only the first time you start it. What you "
+                 "unlock without one is sent later.",
                  false, 1});
     s.push_back({S::AchievementProgress, C::Achievements, T::Toggle, "retroachievements.progress",
                  "Progress on screen",

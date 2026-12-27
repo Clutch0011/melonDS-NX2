@@ -570,7 +570,7 @@ const Entry kItalian[] = {
     {"Rotation %d°", "Rotazione %d°"},
     {"Account, achievements in your games", "Account, obiettivi dei tuoi giochi"},
     {"Achievements", "Obiettivi"},
-    {"Watches the game for the achievements other players made for it, and adds the ones you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.", "Controlla nel gioco gli obiettivi creati da altri giocatori e aggiunge al tuo account quelli che sblocchi. Solo per le ROM che RetroAchievements conosce, e non in modalità DSi.\n\nUsa la modalità casual, in cui gli stati salvati sono permessi. La tua pagina del profilo mostra il gioco in corso."},
+    {"Adds the achievements you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.\n\nA game needs a connection only the first time you start it. What you unlock without one is sent later.", "Aggiunge al tuo account gli obiettivi che sblocchi. Solo per le ROM che RetroAchievements conosce, e non in modalità DSi.\n\nUsa la modalità casual, in cui gli stati salvati sono permessi. La tua pagina del profilo mostra il gioco in corso.\n\nUn gioco richiede la connessione solo al primo avvio. Ciò che sblocchi senza connessione viene inviato più tardi."},
     {"Account", "Account"},
     {"Logging in…", "Accesso in corso…"},
     {"Log in", "Accedi"},

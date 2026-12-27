@@ -570,7 +570,7 @@ const Entry kChinese[] = {
     {"Rotation %d°", "旋转 %d°"},
     {"Account, achievements in your games", "账号、游戏成就"},
     {"Achievements", "成就"},
-    {"Watches the game for the achievements other players made for it, and adds the ones you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.", "监视游戏，达成其他玩家为它制作的成就时，记录到你的账号。只支持RetroAchievements已登记的ROM，DSi模式下不可用。\n\n以可使用即时存档的休闲模式记录。你的个人主页会显示正在玩的游戏。"},
+    {"Adds the achievements you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.\n\nA game needs a connection only the first time you start it. What you unlock without one is sent later.", "达成成就时，记录到你的账号。只支持RetroAchievements已登记的ROM，DSi模式下不可用。\n\n以可使用即时存档的休闲模式记录。你的个人主页会显示正在玩的游戏。\n\n游戏只在第一次启动时需要联网。离线时达成的成就会在稍后发送。"},
     {"Account", "账号"},
     {"Logging in…", "正在登录…"},
     {"Log in", "登录"},

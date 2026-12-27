@@ -570,7 +570,7 @@ const Entry kKorean[] = {
     {"Rotation %d°", "회전 %d°"},
     {"Account, achievements in your games", "계정, 게임의 도전 과제"},
     {"Achievements", "도전 과제"},
-    {"Watches the game for the achievements other players made for it, and adds the ones you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.", "다른 플레이어들이 게임에 만들어 둔 도전 과제를 지켜보다가, 달성하면 계정에 기록합니다. RetroAchievements에 등록된 롬에서만 되며, DSi 모드에서는 되지 않습니다.\n\n상태 저장을 쓸 수 있는 캐주얼 모드로 기록합니다. 지금 하는 게임이 프로필 페이지에 표시됩니다."},
+    {"Adds the achievements you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.\n\nA game needs a connection only the first time you start it. What you unlock without one is sent later.", "도전 과제를 달성하면 계정에 기록합니다. RetroAchievements에 등록된 롬에서만 되며, DSi 모드에서는 되지 않습니다.\n\n상태 저장을 쓸 수 있는 캐주얼 모드로 기록합니다. 지금 하는 게임이 프로필 페이지에 표시됩니다.\n\n게임을 처음 시작할 때만 인터넷 연결이 필요합니다. 그다음부터는 연결 없이 달성해도 나중에 보냅니다."},
     {"Account", "계정"},
     {"Logging in…", "로그인 중…"},
     {"Log in", "로그인"},

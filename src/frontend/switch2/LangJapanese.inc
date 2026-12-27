@@ -570,7 +570,7 @@ const Entry kJapanese[] = {
     {"Rotation %d°", "回転 %d°"},
     {"Account, achievements in your games", "アカウント、ゲームの実績"},
     {"Achievements", "実績"},
-    {"Watches the game for the achievements other players made for it, and adds the ones you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.", "ほかのプレイヤーがゲーム用に作った実績を見張り、解除したものをアカウントに記録します。RetroAchievementsに登録されたROMだけが対象で、DSiモードでは使えません。\n\nステートセーブを使えるカジュアルモードで記録します。プレイ中のゲームはプロフィールページに表示されます。"},
+    {"Adds the achievements you unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\nIt uses the casual mode, in which save states may be used. Your profile page there shows the game you are playing.\n\nA game needs a connection only the first time you start it. What you unlock without one is sent later.", "解除した実績をアカウントに記録します。RetroAchievementsに登録されたROMだけが対象で、DSiモードでは使えません。\n\nステートセーブを使えるカジュアルモードで記録します。プレイ中のゲームはプロフィールページに表示されます。\n\n接続が必要なのは、ゲームを初めて起動するときだけです。接続なしで解除した実績は後で送られます。"},
     {"Account", "アカウント"},
     {"Logging in…", "ログイン中…"},
     {"Log in", "ログイン"},
