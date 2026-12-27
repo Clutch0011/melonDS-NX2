@@ -212,9 +212,14 @@ SettingsScreen::Shape SettingsScreen::Layout() const
     return s;
 }
 
+int SettingsScreen::Categories() const
+{
+    return GameKeyName.empty() ? kCategories : (int)SettingCategory::Achievements;
+}
+
 int SettingsScreen::CategoryCount() const
 {
-    return kCategories + (GameKeyName.empty() ? 0 : 1);
+    return Categories() + (GameKeyName.empty() ? 0 : 1);
 }
 
 int SettingsScreen::Value(SettingId id) const
@@ -292,6 +297,10 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
         if (!Value(SettingId::Overlay))
             return T("Turn the performance overlay on first.");
         break;
+    case SettingId::Achievements:
+        if (Account.Now != Achievements::Account::State::LoggedIn)
+            return T("Log in to an account first.");
+        break;
     default:
         break;
     }
@@ -329,7 +338,7 @@ void SettingsScreen::BuildRows()
 {
     Rows.clear();
     RowsLanguage = UiLanguage();
-    if (Category >= kCategories)
+    if (Category >= Categories())
         return;
 
     const SettingCategory cat = (SettingCategory)Category;
@@ -342,6 +351,22 @@ void SettingsScreen::BuildRows()
         map.Value = T("Open");
         map.Help = T("The current buttons on the whole screen. Press a button to see what it does.");
         Rows.push_back(map);
+    }
+    if (cat == SettingCategory::Achievements)
+    {
+        Row a;
+        a.IsSetting = false;
+        a.IsAccount = true;
+        a.Name = T("Account");
+        const bool in = Account.Now == Achievements::Account::State::LoggedIn;
+        const bool busy = Account.Now == Achievements::Account::State::LoggingIn;
+        a.Value = in ? Account.Name : T(busy ? "Logging in\xE2\x80\xA6" : "Log in");
+        a.Help = in ? TF("Logged in as %s.", Account.Name.c_str()) + "\n\n" +
+                          T("This console keeps a login of its own, not your password. Logging out removes it.")
+                    : std::string(T("Achievements need an account at retroachievements.org, which is free. Make one "
+                                    "there first, then enter its user name and password here.\n\nThe password goes "
+                                    "to RetroAchievements only and is not kept."));
+        Rows.push_back(a);
     }
     for (int i = 0; i < (int)SettingId::Count; i++)
     {
@@ -416,6 +441,11 @@ void SettingsScreen::BuildRows()
         Rows.push_back(bios);
     }
 
+    if (cat == SettingCategory::Achievements) // one switch
+    {
+        PlaceRows();
+        return;
+    }
     Row reset;
     reset.IsSetting = false;
     reset.IsReset = true;
@@ -462,7 +492,7 @@ void SettingsScreen::SelectCategory(int index)
 
 void SettingsScreen::EnterCategory(int index)
 {
-    Category = std::clamp(index, 0, kCategories - 1);
+    Category = std::clamp(index, 0, Categories() - 1);
     Shown = Level::Category;
     PopupKind = Popup::None;
     BuildRows();
@@ -535,10 +565,36 @@ void SettingsScreen::AskReset()
     if (!Rows[Selected].Disabled.empty())
         return;
     Prompt = Question();
+    PromptLogOut = false;
     Prompt.Open = true;
     Prompt.Title = Rows[Selected].Name;
     Prompt.Text = Rows[Selected].Help;
     Prompt.Confirm = T("Reset all");
+}
+
+void SettingsScreen::SetAccount(const Achievements::Account& account)
+{
+    if (account == Account)
+        return;
+    Account = account;
+    if (Shown == Level::Category && (SettingCategory)Category == SettingCategory::Achievements)
+        BuildRows(); // as many as before
+}
+
+SettingsScreen::Action SettingsScreen::ActivateAccount()
+{
+    if (Account.Now == Achievements::Account::State::LoggedOut)
+        return Action::LogIn;
+    if (Account.Now == Achievements::Account::State::LoggedIn)
+    {
+        Prompt = Question();
+        PromptLogOut = true;
+        Prompt.Open = true;
+        Prompt.Title = T("Log out?");
+        Prompt.Text = T("Games then run without achievements. The ones you unlocked stay in your account.");
+        Prompt.Confirm = T("Log out");
+    }
+    return Action::None;
 }
 
 int SettingsScreen::ChoiceCount(const SettingDef& d) const
@@ -745,6 +801,8 @@ SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touc
     {
         if (Prompt.Update(down, nav) != Question::Answer::Yes)
             return Action::None;
+        if (PromptLogOut)
+            return Action::LogOut;
         Cfg.Reset((SettingCategory)Category, GameKeyName);
         BuildRows();
         SelectRow((int)Rows.size() - 1); // where it was asked
@@ -776,7 +834,7 @@ SettingsScreen::Action SettingsScreen::UpdateHome(u64 down, u64 nav)
     // Only A opens a category (not Right as well, 2026-11-27).
     if (down & HidNpadButton_A)
     {
-        if (Category < kCategories)
+        if (Category < Categories())
             EnterCategory(Category);
         else if (Cfg.HasGame(GameKeyName))
         {
@@ -803,7 +861,7 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
     // L and R step through the categories.
     if (down & (HidNpadButton_L | HidNpadButton_R))
     {
-        const int next = std::clamp(Category + ((down & HidNpadButton_L) ? -1 : 1), 0, kCategories - 1);
+        const int next = std::clamp(Category + ((down & HidNpadButton_L) ? -1 : 1), 0, Categories() - 1);
         if (next != Category)
             EnterCategory(next);
         return action;
@@ -842,6 +900,13 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
     {
         if (down & HidNpadButton_A)
             AskReset();
+        return action;
+    }
+
+    if (!Rows.empty() && Rows[Selected].IsAccount)
+    {
+        if (down & HidNpadButton_A)
+            action = ActivateAccount();
         return action;
     }
 
@@ -955,7 +1020,7 @@ void SettingsScreen::Tap(float x, float y, Action& action)
             y - kCardsTop - index * cards.Step >= cards.H)
             return;
         Category = index;
-        if (index < kCategories)
+        if (index < Categories())
             EnterCategory(index);
         else if (Cfg.HasGame(GameKeyName))
         {
@@ -988,6 +1053,8 @@ void SettingsScreen::Tap(float x, float y, Action& action)
             Shown = Level::Map;
         else if (Rows[index].IsReset)
             AskReset();
+        else if (Rows[index].IsAccount)
+            action = ActivateAccount();
         else if (Rows[index].IsGbaRom)
         {
             if (Rows[index].Disabled.empty())
@@ -1236,7 +1303,7 @@ void SettingsScreen::DrawHome(UiRender& ui)
     {
         const float y = kCardsTop + i * cards.Step;
         const bool focused = i == Category;
-        const bool clear = i >= kCategories; // "use all-game settings"
+        const bool clear = i >= Categories(); // "use all-game settings"
         if (clear)
             ui.Rect(kCardX + 12, y - (cards.Step - cards.H) / 2 - 1, g.CardW - 24, 1, c.Line);
 
@@ -1340,6 +1407,8 @@ void SettingsScreen::DrawRows(UiRender& ui)
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
         if (r.IsGbaRom && !disabled && Cfg.GbaRom(GameKeyName).empty())
             valueInk = c.Warn;
+        else if (r.IsAccount)
+            valueInk = Account.Now == Achievements::Account::State::LoggingIn ? c.Dim : c.Accent;
         else if (!choosable && !r.IsBind && !r.IsMap && !disabled)
             valueInk = c.Dim;
 
@@ -1398,6 +1467,8 @@ void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, 
     font.Draw(ui, x, y, T("In this category"), 15, c.Faint, FontWeight::Medium, w);
     y += 30;
     std::vector<const char*> names;
+    if (category == SettingCategory::Achievements)
+        names.push_back(T("Account"));
     for (int i = 0; i < (int)SettingId::Count; i++)
         if (Setting((SettingId)i).Category == category)
             names.push_back(T(Setting((SettingId)i).Name));
@@ -1426,7 +1497,7 @@ void SettingsScreen::DrawHelp(UiRender& ui)
 
     if (Shown == Level::Home)
     {
-        if (Category >= kCategories)
+        if (Category >= Categories())
         {
             Font.Draw(ui, x, g.TitleY, T("Use all-game settings"), 22, c.Ink, FontWeight::Medium, w);
             Font.DrawWrapped(ui, x, g.TextY, w,
@@ -1469,7 +1540,7 @@ void SettingsScreen::DrawHelp(UiRender& ui)
     {
         title = r.Name;
         help = r.Help;
-        disabled = r.Disabled;
+        disabled = r.IsAccount ? Account.Problem : r.Disabled;
     }
 
     Font.Draw(ui, x, g.TitleY, title.c_str(), 22, c.Ink, FontWeight::Medium, w);
@@ -1818,7 +1889,7 @@ void SettingsScreen::DrawFooter(UiRender& ui)
     }
     else if (Shown == Level::Home)
     {
-        if (Category < kCategories)
+        if (Category < Categories())
             add("A", "Open", HidNpadButton_A);
         else if (Cfg.HasGame(GameKeyName))
             add("A", "Remove", HidNpadButton_A);
@@ -1863,6 +1934,9 @@ void SettingsScreen::DrawFooter(UiRender& ui)
             add("A", "Open", HidNpadButton_A);
         else if (!Rows.empty() && Rows[Selected].IsReset && Rows[Selected].Disabled.empty())
             add("A", "Reset all", HidNpadButton_A);
+        else if (!Rows.empty() && Rows[Selected].IsAccount &&
+                 Account.Now != Achievements::Account::State::LoggingIn)
+            add("A", Account.Now == Achievements::Account::State::LoggedIn ? "Log out" : "Log in", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
     }
     if (!left && Shown == Level::Category)

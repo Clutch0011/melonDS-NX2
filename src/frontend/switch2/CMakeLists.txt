@@ -8,6 +8,7 @@
 
 set(SOURCES_SWITCH2
     main.cpp
+    Achievements.cpp
     Archive.cpp
     Platform.cpp
     Emulator.cpp
@@ -42,6 +43,7 @@ set(SOURCES_SWITCH2
     GbaPicker.cpp
     Http.cpp
     Json.cpp
+    Keyboard.cpp
     ReleaseFeed.cpp
     ReleaseNotes.cpp
     SaveStates.cpp
@@ -133,6 +135,42 @@ add_library(net-utils STATIC
 target_include_directories(net-utils PUBLIC ../../net ../..)
 target_link_libraries(net-utils PUBLIC slirp enet)
 
+# RetroAchievements (Achievements.cpp): rcheevos 12.5.0 (MIT) from
+# third_party, only what the client needs: no disc images, no zips, no
+# threads (everything runs on the main thread). One line differs from the
+# original: see [NX2: ...] in rc_client.c.
+set(RCHEEVOS third_party/rcheevos)
+add_library(rcheevos STATIC
+    ${RCHEEVOS}/src/rc_client.c
+    ${RCHEEVOS}/src/rc_compat.c
+    ${RCHEEVOS}/src/rc_util.c
+    ${RCHEEVOS}/src/rc_version.c
+    ${RCHEEVOS}/src/rapi/rc_api_common.c
+    ${RCHEEVOS}/src/rapi/rc_api_info.c
+    ${RCHEEVOS}/src/rapi/rc_api_runtime.c
+    ${RCHEEVOS}/src/rapi/rc_api_user.c
+    ${RCHEEVOS}/src/rcheevos/alloc.c
+    ${RCHEEVOS}/src/rcheevos/condition.c
+    ${RCHEEVOS}/src/rcheevos/condset.c
+    ${RCHEEVOS}/src/rcheevos/consoleinfo.c
+    ${RCHEEVOS}/src/rcheevos/format.c
+    ${RCHEEVOS}/src/rcheevos/lboard.c
+    ${RCHEEVOS}/src/rcheevos/memref.c
+    ${RCHEEVOS}/src/rcheevos/operand.c
+    ${RCHEEVOS}/src/rcheevos/richpresence.c
+    ${RCHEEVOS}/src/rcheevos/runtime.c
+    ${RCHEEVOS}/src/rcheevos/runtime_progress.c
+    ${RCHEEVOS}/src/rcheevos/trigger.c
+    ${RCHEEVOS}/src/rcheevos/value.c
+    ${RCHEEVOS}/src/rhash/hash.c
+    ${RCHEEVOS}/src/rhash/hash_rom.c
+    ${RCHEEVOS}/src/rhash/md5.c
+)
+target_include_directories(rcheevos PUBLIC ${RCHEEVOS}/include PRIVATE ${RCHEEVOS}/src)
+target_compile_definitions(rcheevos PUBLIC RC_STATIC RC_NO_THREADS
+    PRIVATE RC_HASH_NO_DISC RC_HASH_NO_ENCRYPTED RC_HASH_NO_ZIP)
+target_compile_options(rcheevos PRIVATE -w)
+
 # HTTPS (Http.cpp): devkitPro's curl from the Switch 1 portlibs, whose TLS is
 # the console's ssl service. It is built for libnx and uses only calls that
 # libounce has too.
@@ -144,7 +182,7 @@ set_source_files_properties(Http.cpp PROPERTIES INCLUDE_DIRECTORIES "${SWITCH_CU
 # OunceVK's libEGL (EGL + OpenGL through Zink) and libkaihen (the JIT's code
 # memory hooks for libounce's Jit API) must come before libounce, which the
 # toolchain appends as the standard library (-lnx).
-target_link_libraries(melonDS-NX2 PRIVATE core net-utils "${SWITCH_CURL_LIBRARY}" "${SWITCH_ZLIB_LIBRARY}" EGL)
+target_link_libraries(melonDS-NX2 PRIVATE core net-utils rcheevos "${SWITCH_CURL_LIBRARY}" "${SWITCH_ZLIB_LIBRARY}" EGL)
 if (ENABLE_JIT)
     target_link_libraries(core PRIVATE kaihen)
     target_link_libraries(melonDS-NX2 PRIVATE kaihen)

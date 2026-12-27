@@ -179,6 +179,7 @@ turns on (see `NetProbe.h`).
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
 - [curl](https://curl.se) by Daniel Stenberg and contributors (curl license), for HTTPS, in devkitPro's build for the
   Switch
+- [rcheevos](https://github.com/RetroAchievements/rcheevos) by the RetroAchievements team (MIT), for achievements
 - [ENet](http://enet.bespin.org) by Lee Salzman (MIT), for local multiplayer over the LAN (as in upstream melonDS)
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
 - [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0) and the button symbols in
@@ -214,4 +215,5 @@ option) any later version.
 - Images used in the Qt Input Config Dialog: see `src/frontend/qt_sdl/InputConfig/resources/LICENSE.md`
 - Noto Sans: SIL Open Font License, see `res/switch2/fonts/`
 - miniz: MIT License, see `src/frontend/switch2/third_party/miniz/LICENSE`
+- rcheevos: MIT License, see `src/frontend/switch2/third_party/rcheevos/LICENSE`
 - ENet: MIT License, see `src/frontend/switch2/third_party/enet/LICENSE`

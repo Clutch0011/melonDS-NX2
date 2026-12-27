@@ -25,6 +25,7 @@
 
 #include <switch/types.h>
 
+#include "Achievements.h"
 #include "ButtonMap.h"
 #include "Config.h"
 #include "Emulator.h"
@@ -64,7 +65,8 @@ class SettingsScreen
 public:
     // PickGbaRom: A on the GBA game row; the caller shows the list of GBA
     // ROMs (GbaPicker) and gives the choice to SetGbaRom.
-    enum class Action { None, Changed, Close, PickGbaRom };
+    // LogIn, LogOut: of RetroAchievements, on the account's row.
+    enum class Action { None, Changed, Close, PickGbaRom, LogIn, LogOut };
 
     SettingsScreen(UiFont& font, Config& config) : Font(font), Cfg(config) {}
 
@@ -93,6 +95,9 @@ public:
 
     const std::string& Game() const { return GameKeyName; }
 
+    // The RetroAchievements account as it is now; each frame.
+    void SetAccount(const Achievements::Account& account);
+
     // This game's GBA ROM (Config::GbaRom), where the list opens.
     std::string GbaRom() const { return Cfg.GbaRom(GameKeyName); }
     // The ROM chosen after PickGbaRom, for this game.
@@ -120,6 +125,8 @@ private:
         // The GBA game's ROM, under GBA slot when that is a GBA game: A
         // asks the caller for the list (Action::PickGbaRom).
         bool IsGbaRom = false;
+        // The RetroAchievements account: A logs in or out.
+        bool IsAccount = false;
         // Opens Level::Map.
         bool IsMap = false;
         // Puts the whole category back (Config::Reset), after a question.
@@ -186,6 +193,9 @@ private:
     float MaxScroll() const;
     float RowsHeight() const; // all of them
     void AskReset(); // the selected row's question
+    Action ActivateAccount();
+    // How many categories there are here: not all for one game.
+    int Categories() const;
     int CategoryCount() const; // with the "use all-game settings" entry for one game
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
@@ -235,7 +245,9 @@ private:
     float Scroll = 0, ScrollTarget = 0;
     std::vector<Row> Rows;
     Language RowsLanguage = Language::English; // that they were made in
-    Question Prompt; // whether to reset the category
+    Question Prompt; // whether to reset the category, or
+    bool PromptLogOut = false; // to log out
+    Achievements::Account Account;
 
     int Turn = 0, PadTurn = 0; // SetTurn
     int RepeatFrames = 0;

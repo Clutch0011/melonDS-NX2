@@ -280,6 +280,14 @@ std::vector<SettingDef> MakeSettings()
                  "Nothing is installed until you choose it: About > Check for updates.",
                  false, 1});
 
+    // -------------------------------------------------- RetroAchievements
+    s.push_back({S::Achievements, C::Achievements, T::Toggle, "retroachievements.enabled", "Achievements",
+                 "Watches the game for the achievements other players made for it, and adds the ones you "
+                 "unlock to your account. Only for the ROMs RetroAchievements knows, and not in DSi mode.\n\n"
+                 "It uses the casual mode, in which save states may be used. Your profile page there shows the "
+                 "game you are playing.",
+                 false, 1});
+
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
     return s;
 }
@@ -448,6 +456,7 @@ const char* CategoryName(SettingCategory category)
     case SettingCategory::Input: return T("Input");
     case SettingCategory::Performance: return T("Performance");
     case SettingCategory::Interface: return T("Interface");
+    case SettingCategory::Achievements: return "RetroAchievements";
     default: return "?";
     }
 }
@@ -462,6 +471,7 @@ const char* CategoryHelp(SettingCategory category)
     case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
     case SettingCategory::Performance: return T("CPU and GPU clock, overlay, latency");
     case SettingCategory::Interface: return T("Language, how the game list looks, confirmations");
+    case SettingCategory::Achievements: return T("Account, achievements in your games");
     default: return "";
     }
 }

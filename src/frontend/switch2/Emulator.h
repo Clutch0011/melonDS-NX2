@@ -209,6 +209,9 @@ public:
     melonDS::NDS* GetNDS() { return NDS.get(); }
     // The ROM file of the game, empty for the firmware.
     const std::string& ROMPath() const { return RomPath; }
+    // What RetroAchievements may know the game by, most likely first
+    // (Achievements::HashROM). Empty for the firmware and in DSi mode.
+    const std::vector<std::string>& RomHashes() const { return Hashes; }
 
     // Starts the console again, as turning a DS off and on (with the same
     // console and settings; the save file stays).
@@ -391,6 +394,8 @@ private:
     // goes back to the current one if the state does not load.
     bool LoadStateBuffer(void* data, u32 length, const char* what);
     void LoadCheatFile();
+    // The hash of the cartridge's ROM with its secure area decrypted.
+    std::string HashDecrypted();
 
     // Makes the console (and puts the cartridge in, when there is one).
     bool CreateConsole(double audioSampleRate, const BootOptions& options,
@@ -448,6 +453,7 @@ private:
 
     bool Stopped = false;
     std::string RomPath;
+    std::vector<std::string> Hashes;
     bool DirectBooted = false;
     std::unique_ptr<melonDS::Savestate> QuickState;
     std::unique_ptr<melonDS::Savestate> UndoState;

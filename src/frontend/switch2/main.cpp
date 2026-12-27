@@ -34,6 +34,7 @@
 #include "Platform.h"
 #include "version.h"
 
+#include "Achievements.h"
 #include "Archive.h"
 #include "Audio.h"
 #include "Canvas.h"
@@ -47,6 +48,7 @@
 #include "GbaAuto.h"
 #include "GbaPicker.h"
 #include "Input.h"
+#include "Keyboard.h"
 #include "Lang.h"
 #include "Library.h"
 #include "Log.h"
@@ -85,6 +87,7 @@ namespace
 constexpr u64 kFastForwardBudgetUS = 15000;
 // How long a message stays up, and how long it fades.
 constexpr u64 kToastMS = 1800;
+constexpr u64 kAchievementToastMS = 4000;
 constexpr u64 kSaveToastMS = 4000; // a save that could not be written
 constexpr u64 kToastFadeMS = 300;
 // The speed shown during fast-forward: measured over the last two of these
@@ -435,6 +438,7 @@ int main(int argc, char* argv[])
     roms.Start();
     ReleaseFeed releases;
     Updater updater(argc > 0 && argv[0] ? argv[0] : "");
+    Achievements achievements;
     // Holds GL textures: goes before the GL context (see the end of main).
     auto library = std::make_unique<Library>(roms, font, config, releases, updater, StartDirectory());
     library->SetJITAvailable(Emulator::JITAvailable());
@@ -586,10 +590,11 @@ int main(int argc, char* argv[])
                 text = T("Fast-forward"); // the number's place is kept
         }
         else
-            w = font.Measure(text.c_str(), 20, FontWeight::Medium) + 48;
+            // An achievement's title can be longer than the screen is wide.
+            w = std::min(r.Width() - 48, font.Measure(text.c_str(), 20, FontWeight::Medium) + 48);
         const float x = r.Width() - 24 - w, y = 24;
         r.Rect(x, y, w, 52, fade(c.Panel & 0xF0FFFFFF), 26);
-        font.Draw(r, x + 24, y + 13, text.c_str(), 20, fade(c.Ink), FontWeight::Medium);
+        font.Draw(r, x + 24, y + 13, text.c_str(), 20, fade(c.Ink), FontWeight::Medium, message ? w - 47 : 0);
     };
     auto drawOverGame = [&](UiRender& r)
     {
@@ -720,6 +725,7 @@ int main(int argc, char* argv[])
         rumbleAmplitude = kRumbleAmplitude[std::clamp(get(SettingId::Rumble), 0, 2)];
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
+        achievements.SetEnabled(get(SettingId::Achievements) != 0);
         drawOverlay();
     };
     applySettings();
@@ -752,6 +758,7 @@ int main(int argc, char* argv[])
             showToast(TF("GBA slot: %s", gbaError.c_str()));
         if (!emu.RendererNote().empty())
             showToast(emu.RendererNote());
+        achievements.StartGame(emu.GetNDS(), emu.RomHashes());
     };
 
     // The GBA slot as the menu shows it.
@@ -912,6 +919,7 @@ int main(int argc, char* argv[])
         perf.LogLatencySession(latency);
         perf.EndSession();
         audio.Attach(nullptr);
+        achievements.StopGame(); // before the memory it reads goes
         emu.Unload();
         library->RefreshSave(); // the save is on the card now
         // Started by the game's first frame through melonAP (Platform
@@ -1011,6 +1019,16 @@ int main(int argc, char* argv[])
                   [](const UpdateNotice::Row& a, const UpdateNotice::Row& b) { return a.Title < b.Title; });
         LogPrint("notice: the rotation settings have moved, %zu shown\n", rows.size());
         notice.Open(rows);
+    };
+    // The RetroAchievements account's row in the settings.
+    auto logIn = [&]()
+    {
+        std::string name, password;
+        if (!AskText(T("RetroAchievements user name"), T("User name"), achievements.GetAccount().Name, 32, false, name) ||
+            !AskText(TF("Password of %s", name.c_str()).c_str(), T("Password"), "", 128, true, password))
+            return;
+        achievements.LogIn(name, password);
+        std::fill(password.begin(), password.end(), '\0');
     };
     auto closeMenu = [&]()
     {
@@ -1123,6 +1141,11 @@ int main(int argc, char* argv[])
         }
         if (emu.TakeMicFailure())
             showToast(T("The microphone did not open"));
+        achievements.Tick();
+        settings.SetAccount(achievements.GetAccount());
+        // One after the other, and not over the menu.
+        if (std::string text; inGame && !inMenu && TimeMS() >= toastUntilMS && achievements.TakeMessage(text))
+            showToast(text, kAchievementToastMS);
         // Not over the menu, which has no such messages: once it is closed.
         if (inGame && !inMenu)
         {
@@ -1295,6 +1318,10 @@ int main(int argc, char* argv[])
                     applySettings();
                 if (action == SettingsScreen::Action::PickGbaRom)
                     openGbaPicker(settings.GbaRom(), library->CurrentDir());
+                if (action == SettingsScreen::Action::LogIn)
+                    logIn();
+                if (action == SettingsScreen::Action::LogOut)
+                    achievements.LogOut();
                 if (action == SettingsScreen::Action::Close)
                 {
                     inSettings = false;
@@ -1398,6 +1425,10 @@ int main(int argc, char* argv[])
                     applySettings();
                 if (action == SettingsScreen::Action::PickGbaRom)
                     openGbaPicker(settings.GbaRom(), emu.ROMPath().empty() ? std::string() : FolderOfROM(emu.ROMPath()));
+                if (action == SettingsScreen::Action::LogIn)
+                    logIn();
+                if (action == SettingsScreen::Action::LogOut)
+                    achievements.LogOut();
                 if (action == SettingsScreen::Action::Close)
                 {
                     inSettings = false;
@@ -1447,6 +1478,7 @@ int main(int argc, char* argv[])
                 }
                 else if (emu.LoadStateFile(path, err))
                 {
+                    achievements.OnStateLoaded();
                     closeMenu();
                     showToast(TF("Loaded slot %d", slot));
                     continue;
@@ -1501,6 +1533,7 @@ int main(int argc, char* argv[])
             case GameMenu::Action::UndoLoad:
                 if (emu.UndoLoad())
                 {
+                    achievements.OnStateLoaded();
                     closeMenu();
                     showToast(T("Load undone"));
                     continue;
@@ -1517,6 +1550,7 @@ int main(int argc, char* argv[])
             }
             case GameMenu::Action::Reset:
                 emu.Reset();
+                achievements.OnReset();
                 closeMenu();
                 showToast(T("Reset"));
                 continue;
@@ -1591,6 +1625,7 @@ int main(int argc, char* argv[])
                 showToast(T("Nothing quick saved yet"));
             else if (emu.QuickLoad())
             {
+                achievements.OnStateLoaded();
                 showToast(T("Quick load"));
                 audio.ResetRate();
             }
@@ -1654,6 +1689,7 @@ int main(int argc, char* argv[])
         const u64 t0 = TimeUS();
         emu.SetInput(keys, touching, touchX, touchY);
         emu.RunFrame();
+        achievements.Frame();
         int framesRun = 1;
         if (fastForward)
         {
@@ -1661,6 +1697,7 @@ int main(int argc, char* argv[])
                    (fastForwardFrames ? framesRun < fastForwardFrames : TimeUS() - t0 < kFastForwardBudgetUS))
             {
                 emu.RunFrame();
+                achievements.Frame();
                 framesRun++;
             }
             ffEmulated += framesRun;
@@ -1759,6 +1796,8 @@ int main(int argc, char* argv[])
     micProbe.Stop();
     onlineProbe.Stop();
     netProbe.Stop(); // its sockets and services closed: hbloader reuses the process
+    trace.Step("achievements");
+    achievements.Stop(); // may take a few seconds for one that was just unlocked
     trace.Step("release notes");
     releases.Stop(); // the same
     trace.Step("update");

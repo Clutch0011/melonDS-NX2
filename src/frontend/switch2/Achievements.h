@@ -1,0 +1,192 @@
+/*
+    Copyright 2016-2026 melonDS team
+
+    This file is part of melonDS.
+
+    melonDS is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your option)
+    any later version.
+
+    melonDS is distributed in the hope that it will be useful, but WITHOUT ANY
+    WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+    FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License along
+    with melonDS. If not, see http://www.gnu.org/licenses/.
+*/
+
+#ifndef SWITCH2_ACHIEVEMENTS_H
+#define SWITCH2_ACHIEVEMENTS_H
+
+#include <atomic>
+#include <deque>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <switch.h>
+
+#include "Http.h"
+
+struct rc_client_t;
+struct rc_client_event_t;
+struct rc_api_request_t;
+struct rc_api_server_response_t;
+
+namespace melonDS { class NDS; }
+
+namespace Switch2
+{
+
+// RetroAchievements (docs/SWITCH2-ONLINE.md, section 6): the achievements
+// other players made for a game, watched in the DS's memory while it runs
+// and sent to the player's account at retroachievements.org. rcheevos
+// (third_party) does the watching and knows the server's language; this
+// class gives it the DS's memory, a connection and the account.
+//
+// Casual mode only: hardcore needs an approval of the emulator, and is never
+// turned on. Only DS mode: the memory of a DSi game lies elsewhere.
+//
+// Everything runs on the main thread, the answers of the server too (Tick);
+// only the waiting for them has a thread of its own. The one exception is a
+// game's set of achievements, whose answer that thread takes in as well: up to
+// 0.2 s (TakingIn). Without an account nothing is ever sent.
+class Achievements
+{
+public:
+    Achievements();
+    ~Achievements() { Stop(); }
+    Achievements(const Achievements&) = delete;
+    Achievements& operator=(const Achievements&) = delete;
+
+    // The account, for the settings screen.
+    struct Account
+    {
+        enum class State
+        {
+            LoggedOut,
+            LoggingIn,
+            LoggedIn, // a login is kept; the server is asked when a game starts
+        };
+        State Now = State::LoggedOut;
+        std::string Name;    // as it is shown; also after a login that ended, to start from
+        std::string Problem; // why the last login did not work, for the player
+        bool operator==(const Account& o) const { return Now == o.Now && Name == o.Name && Problem == o.Problem; }
+    };
+    const Account& GetAccount() const { return User; }
+    // With the password, which goes to the server once and is not kept: the
+    // server gives a token in its place (retroachievements.txt in the data
+    // folder; never in the log). The answer comes through GetAccount.
+    void LogIn(const std::string& name, const std::string& password);
+    void LogOut();
+
+    // Settings > RetroAchievements > Achievements.
+    void SetEnabled(bool on);
+
+    // A game runs from now on, known by these hashes (HashROM: the first the
+    // server knows counts). nds stays valid until StopGame.
+    void StartGame(melonDS::NDS* nds, const std::vector<std::string>& hashes);
+    void StopGame();
+    // After each frame of the game.
+    void Frame();
+    // The console was reset; another state of the game was put in.
+    void OnReset();
+    void OnStateLoaded();
+
+    // Each turn of the main loop, in the menus too: the server's answers, and
+    // what is due again.
+    void Tick();
+
+    // The next message for the player ("Unlocked: ..."), once.
+    bool TakeMessage(std::string& text);
+
+    // At exit. An achievement on its way to the server gets a few seconds.
+    void Stop();
+
+    // What RetroAchievements knows a DS ROM by: of the file as it is, before
+    // the core changes it. Empty when it is no DS ROM.
+    static std::string HashROM(const u8* rom, u32 length);
+
+private:
+    // A request, and later its answer.
+    struct Call
+    {
+        std::string Name; // the server's name for it ("login2"), for the log
+        std::string Url, Post, ContentType; // Post: with the token
+        void (*Callback)(const rc_api_server_response_t*, void*) = nullptr;
+        void* Data = nullptr;
+        bool Unlock = false; // of the player's: worth waiting for
+        int Status = 0;      // HTTP, or one of rcheevos's own
+        std::string Body;    // or why there is none
+        double MS = 0;
+    };
+
+    // rcheevos's callbacks; Self is behind its client.
+    static u32 ReadMemory(u32 address, u8* buffer, u32 count, rc_client_t* client);
+    static void OnServerCall(const rc_api_request_t* request, void (*callback)(const rc_api_server_response_t*, void*),
+                             void* data, rc_client_t* client);
+    static void OnEvent(const rc_client_event_t* event, rc_client_t* client);
+    static void OnLogMessage(const char* message, const rc_client_t* client);
+    static void OnLogin(int result, const char* error, rc_client_t* client, void* self);
+    static void OnTokenLogin(int result, const char* error, rc_client_t* client, void* self);
+    static void OnGameLoaded(int result, const char* error, rc_client_t* client, void* self);
+
+    bool EnsureClient();
+    void Begin();       // logs in if need be, and asks for the game
+    void RetryLater();  // Begin again after a while
+    void Say(std::string text) { Messages.push_back(std::move(text)); }
+    void ReadAccount();
+    void WriteAccount();
+    void LogFrameTimes();
+
+    // The thread that talks to the server, started by the first request.
+    static void ThreadEntry(void* arg);
+    void Run();
+    bool StartWorker();
+    void StopWorker();
+    void Perform(Http::Client& client, Call& call);
+    void Deliver(Call& call);
+    void Settle();
+
+    rc_client_t* Client = nullptr;
+    bool Enabled = false;
+    bool Stopping = false;
+
+    Account User;
+    std::string UserName, Token; // for the server
+    bool TokenLogin = false;     // under way
+
+    melonDS::NDS* Console = nullptr;
+    std::vector<std::string> Hashes;
+    size_t HashIndex = 0;
+    bool TryNextHash = false;
+    bool GameReady = false;
+    u64 RetryAtMS = 0; // 0: not waiting
+    int Retries = 0;
+    std::deque<std::string> Messages;
+
+    // The time the watching takes, for the log.
+    u64 FrameTicks = 0, FrameTicksMax = 0, FramesAt = 0;
+    u32 Frames = 0;
+    u64 Reads = 0; // of the DS's memory
+
+    Thread Worker = {};
+    bool Running = false;
+    Http::Canceller Cancel;
+    Mutex Lock;
+    CondVar Wake;
+    bool Quit = false;
+    std::deque<std::unique_ptr<Call>> Queue, Done;
+    // While set, rcheevos and what its callbacks use here belong to the
+    // thread: Tick and TakeMessage leave them alone, everything else that
+    // needs them waits (Settle). No game is ready then, so Frame has nothing
+    // to do. Set by the main thread, cleared by the other.
+    std::atomic<bool> TakingIn = false;
+    std::unique_ptr<Call> Set; // what it takes in
+    int Unlocks = 0; // Call::Unlock between OnServerCall and Deliver
+};
+
+}
+
+#endif
