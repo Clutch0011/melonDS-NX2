@@ -110,6 +110,26 @@ public:
     // The next one, once.
     bool TakeMessage(Message& message);
 
+    // What the corner of the screen shows during the game (ProgressTags).
+    struct Indicator
+    {
+        u32 ID = 0;           // 0: none
+        std::string Progress; // "184/200" or "87%"
+        float Percent = 0;
+        std::string Url;      // of its picture
+        std::shared_ptr<const Badges::Picture> Badge;
+    };
+    struct Indicators
+    {
+        // Those whose conditions are met right now, and that can still fail
+        // ("without losing a Pokemon"); the oldest first.
+        std::vector<Indicator> UnderWay;
+        // The one that has come further within the last two seconds.
+        Indicator Moved;
+    };
+    // Main thread. Asks for their pictures, so only when they are shown.
+    const Indicators& GetIndicators();
+
     // How far it is with the running game.
     enum class GameState
     {
@@ -188,6 +208,7 @@ private:
     void Begin();       // logs in if need be, and asks for the game
     void RetryLater();  // Begin again after a while
     void Say(std::string text) { Messages.push_back({std::move(text)}); }
+    void HideIndicators() { Corner = {}; }
     void ReadAccount();
     void WriteAccount();
     void LogFrameTimes();
@@ -219,11 +240,13 @@ private:
     int Retries = 0;
     std::deque<Message> Messages;
     Badges Pictures;
+    Indicators Corner;
 
     // The time the watching takes, for the log.
     u64 FrameTicks = 0, FrameTicksMax = 0, FramesAt = 0;
     u32 Frames = 0;
     u64 Reads = 0; // of the DS's memory
+    u32 Moves = 0, Starts = 0; // of the indicators
 
     Thread Worker = {};
     bool Running = false;

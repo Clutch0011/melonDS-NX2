@@ -88,6 +88,7 @@ enum class SettingId
     CheckUpdates,
     // RetroAchievements (the account is not a setting: Achievements)
     Achievements,
+    AchievementProgress,
     UnlockSound,
     Count,
 };

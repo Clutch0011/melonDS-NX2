@@ -615,6 +615,8 @@ const Entry kChinese[] = {
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements未登记此ROM。它通过文件内容识别游戏，因此打过补丁的ROM或其他版本的游戏可能未登记。"},
     {"Achievement unlocked", "成就达成"},
     {"Unlock sound", "达成音效"},
-    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "达成成就时，会在游戏声音之上播放一段简短的提示音。主机音量同样适用。"},
+    {"A short sound when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "达成成就时，会在游戏声音之上播放一声简短的提示音。主机音量同样适用。"},
     {"Turn achievements on first.", "请先开启成就。"},
+    {"Progress on screen", "屏幕上的进度"},
+    {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "游戏中在画面右下角显示：成就的进度变化时会短暂显示，正在进行且仍可能失败的成就会一直显示其图片。"},
 };

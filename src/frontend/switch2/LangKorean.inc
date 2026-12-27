@@ -615,6 +615,8 @@ const Entry kKorean[] = {
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements에 등록되지 않은 롬입니다. 파일 내용으로 게임을 알아보므로, 패치한 롬이나 다른 버전의 롬은 등록되어 있지 않을 수 있습니다."},
     {"Achievement unlocked", "도전 과제 달성"},
     {"Unlock sound", "달성 효과음"},
-    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "도전 과제를 달성하면 게임 소리 위로 짧은 알림음이 납니다. 콘솔 볼륨도 적용됩니다."},
+    {"A short sound when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "도전 과제를 달성하면 게임 소리 위로 짧은 알림음이 납니다. 콘솔 볼륨도 적용됩니다."},
     {"Turn achievements on first.", "먼저 도전 과제를 켜세요."},
+    {"Progress on screen", "진행 표시"},
+    {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "게임 중 화면 오른쪽 아래에 표시합니다. 도전 과제의 진행도가 바뀌면 잠깐 나오고, 지금 도전 중이라 아직 실패할 수 있는 것은 그동안 그림이 나와 있습니다."},
 };

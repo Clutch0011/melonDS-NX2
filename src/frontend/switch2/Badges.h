@@ -23,6 +23,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <switch.h>
@@ -33,8 +34,8 @@ namespace Switch2
 {
 
 // The achievements' pictures, from RetroAchievements' server for them: 64x64
-// PNGs of about 8 KB, each asked for when it is to be shown. A thread of its
-// own, so that a server that does not answer holds up nothing else (an
+// PNGs of about 8 KB, each asked for when it is to be shown, and kept while
+// the game runs (16 KB each). A thread of its own, so that a server that does not answer holds up nothing else (an
 // achievement on its way to the account least of all).
 class Badges
 {
@@ -47,13 +48,17 @@ public:
     struct Picture
     {
         std::atomic<bool> Ready {false}; // the rest is there, and stays as it is
+        std::atomic<bool> Failed {false}; // it does not come
         int Width = 0, Height = 0;
         std::vector<u8> Pixels; // RGBA
     };
 
     // The picture at this address: not Ready at first, and never when it does
-    // not come (offline, no such picture). Main thread.
+    // not come (offline, no such picture); asking again half a minute later
+    // tries once more. Main thread.
     std::shared_ptr<const Picture> Get(const std::string& url);
+    // Lets go of the pictures kept so far (another game). Main thread.
+    void Forget() { Kept.clear(); }
     // Ends what is under way. Main thread.
     void Stop();
 
@@ -67,9 +72,17 @@ private:
         std::shared_ptr<Picture> Out;
     };
 
+    struct Entry
+    {
+        std::shared_ptr<Picture> Image;
+        u64 AskedAtMS = 0;
+    };
+
     static void ThreadEntry(void* arg);
     void Run();
     void Load(Http::Client& client, const Job& job);
+
+    std::unordered_map<std::string, Entry> Kept; // by address
 
     Thread Worker = {};
     bool Running = false;

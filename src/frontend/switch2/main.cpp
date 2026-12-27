@@ -58,6 +58,7 @@
 #include "OnlineProbe.h"
 #include "Network.h"
 #include "Perf.h"
+#include "ProgressTags.h"
 #include "Power.h"
 #include "ReleaseFeed.h"
 #include "RomInfo.h"
@@ -563,6 +564,8 @@ int main(int argc, char* argv[])
     // fast-forward is on and there is no other message, its speed.
     std::string toastText;
     u64 toastUntilMS = 0;
+    ProgressTags progressTags; // in the lower right corner
+    bool showProgress = true;
     UnlockCard unlockCard; // instead of the text, while it shows an achievement
     auto showToast = [&](const std::string& text, u64 ms = kToastMS)
     {
@@ -609,6 +612,8 @@ int main(int argc, char* argv[])
     {
         if (stickPointer)
             touchPointer.Draw(r, video.BottomScreen());
+        progressTags.Update(showProgress ? achievements.GetIndicators() : Achievements::Indicators(), TimeMS());
+        progressTags.Draw(r, font);
         drawToast(r);
     };
     u64 lastFrameEnd = 0;
@@ -735,6 +740,7 @@ int main(int argc, char* argv[])
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
         achievements.SetEnabled(get(SettingId::Achievements) != 0);
+        showProgress = get(SettingId::AchievementProgress) != 0;
         if (UiSound::SetUnlockLevel(get(SettingId::UnlockSound)) && inSettings)
             UiSound::Unlock(); // to hear what was chosen
         drawOverlay();
@@ -932,6 +938,7 @@ int main(int argc, char* argv[])
         audio.Attach(nullptr);
         achievements.StopGame(); // before the memory it reads goes
         unlockCard.Clear();
+        progressTags.Clear();
         emu.Unload();
         library->RefreshSave(); // the save is on the card now
         // Started by the game's first frame through melonAP (Platform

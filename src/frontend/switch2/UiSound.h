@@ -26,11 +26,11 @@ namespace Switch2
 
 // The app's own sounds: a short click each time the cursor moves to another
 // item or a button does something in the menus (the library, the settings, the
-// in-game menu), and a few notes when an achievement is unlocked. The audio
+// in-game menu), and one when an achievement is unlocked. The audio
 // thread mixes them over whatever it plays, game or silence, so they sound in
 // every menu. The click of 10 ms is a CC0 sample in UiSoundData.h, chosen
 // by ear on 2026-12-05 from the candidates in docs/sfx (local notes), and the
-// notes of 0.5 s in UiSounds.c.
+// other in UiSounds.c.
 namespace UiSound
 {
 

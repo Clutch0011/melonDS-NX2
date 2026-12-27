@@ -204,6 +204,7 @@ void Achievements::LogOut()
     if (Client)
         rc_client_logout(Client);
     GameReady = false;
+    HideIndicators();
     RetryAtMS = 0;
     Retries = 0;
     Wipe(Token);
@@ -230,6 +231,7 @@ void Achievements::SetEnabled(bool on)
         GameReady = false;
         if (Client)
             rc_client_unload_game(Client);
+        HideIndicators();
     }
 }
 
@@ -256,6 +258,8 @@ void Achievements::StopGame()
     // What is on its way to the server still goes there.
     if (Client)
         rc_client_unload_game(Client);
+    HideIndicators();
+    Pictures.Forget();
 }
 
 bool Achievements::EnsureClient()
@@ -396,11 +400,13 @@ void Achievements::Frame()
 void Achievements::LogFrameTimes()
 {
     if (Frames)
-        LogPrint("achievements: %u frames, %.1f us each, %.1f us at most, %llu reads each\n", Frames,
-                 armTicksToNs(FrameTicks) / 1000.0 / Frames, armTicksToNs(FrameTicksMax) / 1000.0,
-                 (unsigned long long)(Reads / Frames));
+        LogPrint("achievements: %u frames, %.1f us each, %.1f us at most, %llu reads each; %u came further, %u under "
+                 "way\n",
+                 Frames, armTicksToNs(FrameTicks) / 1000.0 / Frames, armTicksToNs(FrameTicksMax) / 1000.0,
+                 (unsigned long long)(Reads / Frames), Moves, Starts);
     Frames = 0;
     Reads = 0;
+    Moves = Starts = 0;
     FrameTicks = FrameTicksMax = 0;
     FramesAt = TimeMS();
 }
@@ -409,6 +415,7 @@ void Achievements::OnReset()
 {
     if (GameReady)
         rc_client_reset(Client);
+    HideIndicators();
 }
 
 void Achievements::OnStateLoaded()
@@ -417,6 +424,7 @@ void Achievements::OnStateLoaded()
     // over, so that nothing counts that did not happen in this state.
     if (GameReady)
         rc_client_deserialize_progress_sized(Client, nullptr, 0);
+    HideIndicators();
 }
 
 void Achievements::Tick()
@@ -485,6 +493,22 @@ Achievements::GameState Achievements::GetGameState() const
     if (NotKnown)
         return GameState::Unknown;
     return Retries ? GameState::Waiting : GameState::Loading;
+}
+
+const Achievements::Indicators& Achievements::GetIndicators()
+{
+    static const Indicators none;
+    if (!GameReady)
+        return none;
+    auto picture = [&](Indicator& i) {
+        if (!i.Badge || i.Badge->Failed)
+            i.Badge = Pictures.Get(i.Url);
+    };
+    for (Indicator& i : Corner.UnderWay)
+        picture(i);
+    if (Corner.Moved.ID)
+        picture(Corner.Moved);
+    return Corner;
 }
 
 Achievements::List Achievements::GetList()
@@ -612,6 +636,16 @@ void Achievements::OnLogMessage(const char* message, const rc_client_t*)
     LogPrint("achievements: %s\n", message);
 }
 
+// The picture of an achievement in its colors (a locked one is gray).
+static std::string PictureUrl(const rc_client_achievement_t& achievement)
+{
+    char url[256];
+    if (rc_client_achievement_get_image_url(&achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof(url)) !=
+        RC_OK)
+        return "";
+    return url;
+}
+
 void Achievements::OnEvent(const rc_client_event_t* event, rc_client_t* client)
 {
     Achievements& a = *Self(client);
@@ -628,10 +662,36 @@ void Achievements::OnEvent(const rc_client_event_t* event, rc_client_t* client)
             a.Say(e.title);
             break;
         }
-        char url[256];
-        if (rc_client_achievement_get_image_url(&e, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof(url)) != RC_OK)
-            url[0] = 0;
-        a.Messages.push_back({e.title, true, PointsText(e.points), a.Pictures.Get(url)});
+        if (a.Corner.Moved.ID == e.id)
+            a.Corner.Moved = {};
+        a.Messages.push_back({e.title, true, PointsText(e.points), a.Pictures.Get(PictureUrl(e))});
+        break;
+    }
+    case RC_CLIENT_EVENT_ACHIEVEMENT_PROGRESS_INDICATOR_SHOW:
+    case RC_CLIENT_EVENT_ACHIEVEMENT_PROGRESS_INDICATOR_UPDATE:
+    {
+        const rc_client_achievement_t& e = *event->achievement;
+        a.Moves++;
+        // The picture asked for before stays with it.
+        auto badge = a.Corner.Moved.ID == e.id ? a.Corner.Moved.Badge : nullptr;
+        a.Corner.Moved = {e.id, e.measured_progress, e.measured_percent, PictureUrl(e), badge};
+        break;
+    }
+    case RC_CLIENT_EVENT_ACHIEVEMENT_PROGRESS_INDICATOR_HIDE:
+        a.Corner.Moved = {};
+        break;
+    case RC_CLIENT_EVENT_ACHIEVEMENT_CHALLENGE_INDICATOR_SHOW:
+    case RC_CLIENT_EVENT_ACHIEVEMENT_CHALLENGE_INDICATOR_HIDE:
+    {
+        const rc_client_achievement_t& e = *event->achievement;
+        auto& list = a.Corner.UnderWay;
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Indicator& i) { return i.ID == e.id; }),
+                   list.end());
+        if (event->type == RC_CLIENT_EVENT_ACHIEVEMENT_CHALLENGE_INDICATOR_SHOW && e.id < kServerNoteID)
+        {
+            a.Starts++;
+            list.push_back({e.id, "", 0, PictureUrl(e), nullptr});
+        }
         break;
     }
     case RC_CLIENT_EVENT_GAME_COMPLETED:

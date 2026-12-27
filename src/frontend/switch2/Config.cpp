@@ -287,8 +287,13 @@ std::vector<SettingDef> MakeSettings()
                  "It uses the casual mode, in which save states may be used. Your profile page there shows the "
                  "game you are playing.",
                  false, 1});
+    s.push_back({S::AchievementProgress, C::Achievements, T::Toggle, "retroachievements.progress",
+                 "Progress on screen",
+                 "Shows in the lower right corner during a game how far an achievement has come, for a moment each "
+                 "time that changes, and the pictures of the ones you are in the middle of and can still fail.",
+                 false, 1});
     s.push_back({S::UnlockSound, C::Achievements, T::Choice, "retroachievements.sound", "Unlock sound",
-                 "A few notes when an achievement is unlocked, over the game's sound. The console's volume "
+                 "A short sound when an achievement is unlocked, over the game's sound. The console's volume "
                  "applies to it too.",
                  false, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
 

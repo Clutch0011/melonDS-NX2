@@ -10,6 +10,7 @@ set(SOURCES_SWITCH2
     main.cpp
     Achievements.cpp
     Badges.cpp
+    ProgressTags.cpp
     UnlockCard.cpp
     Archive.cpp
     Platform.cpp

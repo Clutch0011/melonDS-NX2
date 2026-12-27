@@ -615,6 +615,8 @@ const Entry kJapanese[] = {
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievementsに登録されていないROMです。ファイルの内容でゲームを見分けるため、パッチを当てたROMや別バージョンのROMは登録されていないことがあります。"},
     {"Achievement unlocked", "実績を解除"},
     {"Unlock sound", "解除の効果音"},
-    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "実績を解除すると、ゲームの音に重ねて短いメロディーが鳴ります。本体の音量も反映されます。"},
+    {"A short sound when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "実績を解除すると、ゲームの音に重ねて短い効果音が鳴ります。本体の音量も反映されます。"},
     {"Turn achievements on first.", "先に実績をONにしてください。"},
+    {"Progress on screen", "進行状況の表示"},
+    {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "ゲーム中、画面の右下に表示します。実績の進行度が変わると少しの間表示され、挑戦中でまだ失敗する可能性のあるものは、その間ずっと画像が表示されます。"},
 };

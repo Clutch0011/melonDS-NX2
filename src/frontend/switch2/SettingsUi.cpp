@@ -301,6 +301,7 @@ std::string SettingsScreen::DisabledReason(SettingId id) const
         if (Account.Now != Achievements::Account::State::LoggedIn)
             return T("Log in to an account first.");
         break;
+    case SettingId::AchievementProgress:
     case SettingId::UnlockSound:
         if (Account.Now != Achievements::Account::State::LoggedIn)
             return T("Log in to an account first.");
@@ -447,7 +448,7 @@ void SettingsScreen::BuildRows()
         Rows.push_back(bios);
     }
 
-    if (cat == SettingCategory::Achievements) // two settings
+    if (cat == SettingCategory::Achievements) // its settings
     {
         PlaceRows();
         return;

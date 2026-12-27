@@ -615,6 +615,8 @@ const Entry kSpanish[] = {
     {"RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a patched ROM or another version of the game may be unknown.", "RetroAchievements no conoce esta ROM. Un juego se reconoce por el contenido de su archivo: una ROM parcheada u otra versión del juego puede ser desconocida."},
     {"Achievement unlocked", "Logro desbloqueado"},
     {"Unlock sound", "Sonido al desbloquear"},
-    {"A few notes when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "Unas notas cuando se desbloquea un logro, sobre el sonido del juego. También se le aplica el volumen de la consola."},
+    {"A short sound when an achievement is unlocked, over the game's sound. The console's volume applies to it too.", "Un sonido breve cuando se desbloquea un logro, sobre el sonido del juego. También se le aplica el volumen de la consola."},
     {"Turn achievements on first.", "Primero activa los logros."},
+    {"Progress on screen", "Progreso en pantalla"},
+    {"Shows in the lower right corner during a game how far an achievement has come, for a moment each time that changes, and the pictures of the ones you are in the middle of and can still fail.", "Muestra abajo a la derecha durante el juego el progreso de un logro, un momento cada vez que cambia, y las imágenes de los que están en curso y aún pueden fallar."},
 };

@@ -43,6 +43,7 @@ constexpr size_t kStackSize = 0x40000; // curl
 constexpr int kPriority = 0x3B;        // as Achievements
 constexpr u64 kIdleNS = 30'000'000'000; // the connection closes after this long without a request
 constexpr u64 kMaxBytes = 512 * 1024;
+constexpr u64 kAgainMS = 30'000; // a picture that did not come may be asked for again
 
 }
 
@@ -55,8 +56,13 @@ Badges::Badges()
 std::shared_ptr<const Badges::Picture> Badges::Get(const std::string& url)
 {
     auto picture = std::make_shared<Picture>();
+    picture->Failed = true; // until it is asked for
     if (url.empty())
         return picture;
+    Entry& kept = Kept[url];
+    if (kept.Image && (!kept.Image->Failed || TimeMS() - kept.AskedAtMS < kAgainMS))
+        return kept.Image;
+    kept = {picture, TimeMS()};
     if (!Running)
     {
         Cancel.Reset();
@@ -73,6 +79,7 @@ std::shared_ptr<const Badges::Picture> Badges::Get(const std::string& url)
         RegisterThread("badges", Worker.handle, core);
         Running = true;
     }
+    picture->Failed = false;
     mutexLock(&Lock);
     Queue.push_back({url, picture});
     condvarWakeOne(&Wake);
@@ -97,6 +104,7 @@ void Badges::Stop()
     threadClose(&Worker);
     Running = false;
     Queue.clear();
+    Forget();
 }
 
 void Badges::ThreadEntry(void* arg)
@@ -136,7 +144,10 @@ void Badges::Run()
 void Badges::Load(Http::Client& client, const Job& job)
 {
     if (!Network::MayBeOnline())
+    {
+        job.Out->Failed = true;
         return;
+    }
     Http::Request request;
     Http::Response response;
     request.Url = job.Url;
@@ -149,6 +160,7 @@ void Badges::Load(Http::Client& client, const Job& job)
     else
         LogPrint("badges: %dx%d, %zu bytes in %.0f ms\n", job.Out->Width, job.Out->Height, response.Body.size(),
                  response.TotalMS);
+    job.Out->Failed = !job.Out->Ready;
 }
 
 bool Badges::Decode(const std::string& png, Picture& out)
