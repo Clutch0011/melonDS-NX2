@@ -316,7 +316,6 @@ const Entry kChinese[] = {
     {"Too many requests to GitHub. Try again later.", "对GitHub的请求过多，请稍后重试。"},
     {"GitHub did not answer as expected", "GitHub的响应异常"},
     {"Try again", "重试"},
-    {"Version", "版本"},
     {"Version %s is available", "新版本%s已发布"},
     {"Install version %s?", "要安装版本%s吗？"},
     {"The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves and settings stay as they are.", "将从GitHub下载应用（%d MB），完成后应用会自动重新启动。游戏、存档和设置都会保持不变。"},

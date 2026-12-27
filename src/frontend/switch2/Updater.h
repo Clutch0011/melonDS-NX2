@@ -51,9 +51,9 @@ public:
     Updater(const Updater&) = delete;
     Updater& operator=(const Updater&) = delete;
 
-    // The highest version in the list that is newer than this app and has a
-    // file to install; null when there is none. Never a pre-release.
-    static const Release* Newer(const ReleaseList& list);
+    // Whether the release is newer than this app and has a file to install.
+    // Never a pre-release.
+    static bool IsNewer(const Release& release);
 
     // At the start of the app: what became of the last update.
     enum class Outcome

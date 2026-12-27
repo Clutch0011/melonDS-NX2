@@ -316,7 +316,6 @@ const Entry kItalian[] = {
     {"Too many requests to GitHub. Try again later.", "Troppe richieste a GitHub. Riprova più tardi."},
     {"GitHub did not answer as expected", "GitHub ha dato una risposta inattesa"},
     {"Try again", "Riprova"},
-    {"Version", "Versione"},
     {"Version %s is available", "È disponibile la versione %s"},
     {"Install version %s?", "Installare la versione %s?"},
     {"The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves and settings stay as they are.", "L'app viene scaricata da GitHub (%d MB) e poi si riavvia da sola. Giochi, salvataggi e impostazioni restano come sono."},

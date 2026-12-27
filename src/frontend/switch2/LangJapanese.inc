@@ -316,7 +316,6 @@ const Entry kJapanese[] = {
     {"Too many requests to GitHub. Try again later.", "GitHubへのリクエストが多すぎます。後でお試しください。"},
     {"GitHub did not answer as expected", "GitHubから予期しない応答がありました"},
     {"Try again", "再試行"},
-    {"Version", "バージョン"},
     {"Version %s is available", "バージョン%sが公開されています"},
     {"Install version %s?", "バージョン%sをインストールしますか？"},
     {"The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves and settings stay as they are.", "GitHubからアプリをダウンロードし（%d MB）、そのあとアプリが自動で再起動します。ゲーム、セーブデータ、設定はそのまま残ります。"},

@@ -34,7 +34,8 @@ namespace Switch2
 namespace
 {
 
-constexpr const char* kUrl = "https://api.github.com/repos/Clutch0011/melonDS-NX2/releases?per_page=30";
+// Never a draft or a pre-release.
+constexpr const char* kUrl = "https://api.github.com/repos/Clutch0011/melonDS-NX2/releases/latest";
 constexpr const char* kFileName = "melonDS-NX2.nro";
 
 constexpr size_t kStackSize = 0x40000; // curl
@@ -67,38 +68,30 @@ ReleaseFeed::ReleaseFeed()
     mutexInit(&Lock);
 }
 
-bool ReleaseFeed::Parse(const std::string& json, ReleaseList& out)
+bool ReleaseFeed::Parse(const std::string& json, Release& out)
 {
-    out.clear();
+    out = Release();
     Json root;
-    if (!Json::Parse(json, root) || root.Kind() != Json::Type::Array)
+    if (!Json::Parse(json, root) || root.Kind() != Json::Type::Object)
         return false;
-    for (const Json& r : root.Items())
+    const std::string& tag = root["tag_name"].Text();
+    if (tag.empty() || root["draft"].True())
+        return false;
+    const bool v = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') && isdigit((unsigned char)tag[1]);
+    out.Version = v ? tag.substr(1) : tag;
+    out.Published = ParseTime(root["published_at"].Text());
+    out.Prerelease = root["prerelease"].True();
+    out.Notes = root["body"].Text();
+    for (const Json& asset : root["assets"].Items())
     {
-        const std::string& tag = r["tag_name"].Text();
-        if (tag.empty() || r["draft"].True())
+        if (asset["name"].Text() != kFileName)
             continue;
-        Release release;
-        const bool v = tag.size() > 1 && (tag[0] == 'v' || tag[0] == 'V') && isdigit((unsigned char)tag[1]);
-        release.Version = v ? tag.substr(1) : tag;
-        release.Published = ParseTime(r["published_at"].Text());
-        release.Prerelease = r["prerelease"].True();
-        release.Notes = r["body"].Text();
-        for (const Json& asset : r["assets"].Items())
-        {
-            if (asset["name"].Text() != kFileName)
-                continue;
-            release.FileUrl = asset["browser_download_url"].Text();
-            release.FileSize = (u64)std::max(0.0, asset["size"].Number());
-            const std::string& digest = asset["digest"].Text();
-            if (digest.compare(0, 7, "sha256:") == 0)
-                release.FileSha256 = digest.substr(7);
-        }
-        out.push_back(std::move(release));
+        out.FileUrl = asset["browser_download_url"].Text();
+        out.FileSize = (u64)std::max(0.0, asset["size"].Number());
+        const std::string& digest = asset["digest"].Text();
+        if (digest.compare(0, 7, "sha256:") == 0)
+            out.FileSha256 = digest.substr(7);
     }
-    // GitHub's order is that of the tags' commits.
-    std::stable_sort(out.begin(), out.end(),
-                     [](const Release& a, const Release& b) { return a.Published > b.Published; });
     return true;
 }
 
@@ -155,7 +148,7 @@ ReleaseFeed::View ReleaseFeed::Look()
 {
     View view;
     mutexLock(&Lock);
-    view.List = List;
+    view.Latest = Latest;
     view.Failed = Last;
     view.Generation = Generation;
     view.Loading = Busy;
@@ -182,11 +175,11 @@ void ReleaseFeed::Run()
     mutexUnlock(&Lock);
 }
 
-void ReleaseFeed::Publish(ReleaseList&& list)
+void ReleaseFeed::Publish(Release&& release)
 {
-    auto shared = std::make_shared<const ReleaseList>(std::move(list));
+    auto shared = std::make_shared<const Release>(std::move(release));
     mutexLock(&Lock);
-    List = std::move(shared);
+    Latest = std::move(shared);
     Generation++;
     mutexUnlock(&Lock);
 }
@@ -206,15 +199,15 @@ void ReleaseFeed::LoadCache()
     // if there were none.
     const size_t head = text.find('\n');
     const size_t tag = head == std::string::npos ? head : text.find('\n', head + 1);
-    ReleaseList list;
-    if (tag == std::string::npos || text.compare(0, head, kCacheHead) != 0 || !Parse(text.substr(tag + 1), list))
+    Release release;
+    if (tag == std::string::npos || text.compare(0, head, kCacheHead) != 0 || !Parse(text.substr(tag + 1), release))
     {
         LogPrint("releases: %s cannot be used (%zu bytes)\n", kCacheName, text.size());
         return;
     }
     ETag = text.substr(head + 1, tag - head - 1);
-    LogPrint("releases: %zu in %s\n", list.size(), kCacheName);
-    Publish(std::move(list));
+    LogPrint("releases: %s in %s\n", release.Version.c_str(), kCacheName);
+    Publish(std::move(release));
 }
 
 void ReleaseFeed::SaveCache(const std::string& body)
@@ -259,11 +252,11 @@ ReleaseFeed::Problem ReleaseFeed::Ask()
         return Problem::None;
     if (response.Status == 429 || (response.Status == 403 && response.Header("x-ratelimit-remaining") == "0"))
         return Problem::TooMany;
-    ReleaseList list;
-    if (!response.Ok() || !Parse(response.Body, list))
+    Release release;
+    if (!response.Ok() || !Parse(response.Body, release))
         return Problem::BadAnswer;
     ETag = response.Header("etag");
-    Publish(std::move(list));
+    Publish(std::move(release));
     SaveCache(response.Body);
     return Problem::None;
 }

@@ -22,7 +22,6 @@
 #include <atomic>
 #include <memory>
 #include <string>
-#include <vector>
 
 #include <switch.h>
 
@@ -43,13 +42,13 @@ struct Release
     u64 FileSize = 0;
     std::string FileSha256; // hex, small letters; "" when GitHub has none
 };
-using ReleaseList = std::vector<Release>; // the newest first
 
-// The app's releases on GitHub: one request brings the notes and the files
-// of all of them. The last answer stays in the data folder (releases.cache),
-// so that the notes can also be read offline, and a request with its ETag
-// brings nothing when nothing is new (GitHub counts that as one, too, of the
-// 60 an hour it answers for one address). Nothing goes out before Refresh().
+// The app's latest release on GitHub: one request brings its notes and its
+// file. Only that one, so that the answer does not grow with every release.
+// The last answer stays in the data folder (releases.cache), so that the
+// notes can also be read offline, and a request with its ETag brings nothing
+// when nothing is new (GitHub counts that as one, too, of the 60 an hour it
+// answers for one address). Nothing goes out before Refresh().
 class ReleaseFeed
 {
 public:
@@ -73,23 +72,23 @@ public:
     };
     struct View
     {
-        std::shared_ptr<const ReleaseList> List; // null: never seen
+        std::shared_ptr<const Release> Latest; // null: never seen
         bool Loading = false;
         Problem Failed = Problem::None; // of the last try
-        // Changes whenever List does.
+        // Changes whenever Latest does.
         u32 Generation = 0;
     };
     View Look();
 
-    // GitHub's answer as a list. False when it is not one.
-    static bool Parse(const std::string& json, ReleaseList& out);
+    // GitHub's answer as a release. False when it is not one.
+    static bool Parse(const std::string& json, Release& out);
 
 private:
     static void ThreadEntry(void* arg);
     void Run();
     void LoadCache();
     void SaveCache(const std::string& body);
-    void Publish(ReleaseList&& list);
+    void Publish(Release&& release);
     Problem Ask();
 
     Thread Worker = {};
@@ -98,14 +97,14 @@ private:
     Http::Canceller Cancel;
 
     Mutex Lock;
-    std::shared_ptr<const ReleaseList> List;
+    std::shared_ptr<const Release> Latest;
     Problem Last = Problem::None;
     u32 Generation = 0;
     bool Answered = false; // GitHub has, in this run
 
     // The worker's only.
     bool CacheRead = false;
-    std::string ETag; // of List
+    std::string ETag; // of Latest
 };
 
 }

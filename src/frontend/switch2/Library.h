@@ -177,7 +177,7 @@ private:
     // On About with the cursor in the page.
     bool AtNotes() const { return CurrentPage == Page::About && FocusOn == Focus::Content; }
     ReleaseNotes::Area NotesArea() const;
-    // Sets NewVersion from the releases as they are known now.
+    // Sets NewVersion from the latest release as it is known now.
     void LookForNewVersion();
     // On the release notes, with one to install.
     bool CanInstall() { return AtNotes() && NewVersion && !Notes.Failed(); }
@@ -278,9 +278,9 @@ private:
     Updater& Installer;
     ReleaseNotes Notes;
     // The version that can be installed over this one; null without one.
-    // It is in NewList.
+    // Latest when it is newer than this app, else null.
     const Release* NewVersion = nullptr;
-    std::shared_ptr<const ReleaseList> NewList;
+    std::shared_ptr<const Release> Latest;
     bool TellNew = false;        // when GitHub has answered (CheckForUpdates)
     bool InstalledShown = false; // the picture that stays while the app starts again
 

@@ -316,7 +316,6 @@ const Entry kKorean[] = {
     {"Too many requests to GitHub. Try again later.", "GitHub 요청이 너무 많습니다. 나중에 다시 시도하세요."},
     {"GitHub did not answer as expected", "GitHub의 응답이 예상과 다릅니다"},
     {"Try again", "다시 시도"},
-    {"Version", "버전"},
     {"Version %s is available", "새 버전(%s)이 나왔습니다"},
     {"Install version %s?", "새 버전(%s)을 설치할까요?"},
     {"The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves and settings stay as they are.", "GitHub에서 앱(%d MB)을 다운로드 받은 뒤 저절로 다시 시작합니다. 게임과 세이브, 설정은 그대로 남습니다."},

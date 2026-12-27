@@ -32,11 +32,10 @@ namespace Switch2
 
 class UiRender;
 
-// About > Release notes: what changed in every version, the newest first, as
-// one text that scrolls. The notes come from the releases on GitHub
-// (ReleaseFeed), in English as they were written there. Of a release only
-// the section about its changes is shown ("## 4.1"), not how to install or
-// build it, and without its pictures.
+// About > Release notes: what changed in the latest version, as a text that
+// scrolls. The notes are those of the release on GitHub (ReleaseFeed), in
+// English as they were written there. Only the section about the changes is
+// shown ("## 4.1"), not how to install or build it, and without its pictures.
 class ReleaseNotes
 {
 public:
@@ -58,10 +57,9 @@ public:
     // come from; noteRight: where that must end.
     void Render(UiRender& ui, float titleX, float titleY, const Area& area, const std::string& newer, float noteRight);
 
-    // For the buttons: a few lines up or down, and to the start of the
-    // version before or after.
+    // For the buttons: a few lines up or down, or a page.
     void Move(int steps);
-    void GoToVersion(int by);
+    void MovePage(int by);
     // For TouchScroll. The last position is that of the last Render.
     float Scroll = 0, ScrollTarget = 0;
     float MaxScroll() const { return Last; }
@@ -110,10 +108,10 @@ private:
     };
     std::vector<Piece> Pieces;
     std::vector<Shape> Shapes;
-    std::vector<float> BlockY;   // where each block starts
-    std::vector<float> VersionY; // where each version starts
-    float Height = 0;            // of it all
+    std::vector<float> BlockY; // where each block starts
+    float Height = 0;          // of it all
     float Last = 0;
+    float PageH = 0; // of the area it is shown in
 
     // What it was laid out for.
     ReleaseFeed::View Shown;

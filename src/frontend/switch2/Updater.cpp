@@ -201,20 +201,13 @@ int Updater::CompareVersions(const std::string& a, const std::string& b)
     return restA.compare(restB);
 }
 
-const Release* Updater::Newer(const ReleaseList& list)
+bool Updater::IsNewer(const Release& release)
 {
-    const Release* best = nullptr;
-    for (const Release& r : list)
-    {
-        // Without its SHA-256 the file could not be checked.
-        const bool file = !r.FileUrl.empty() && r.FileSha256.size() == 2 * SHA256_HASH_SIZE && r.FileSize > 0 &&
-                          r.FileSize <= kMaxFileSize;
-        if (r.Prerelease || !file || !isdigit((unsigned char)r.Version[0]))
-            continue;
-        if (CompareVersions(r.Version, best ? best->Version : MELONDS_NX2_VERSION) > 0)
-            best = &r;
-    }
-    return best;
+    // Without its SHA-256 the file could not be checked.
+    const bool file = !release.FileUrl.empty() && release.FileSha256.size() == 2 * SHA256_HASH_SIZE &&
+                      release.FileSize > 0 && release.FileSize <= kMaxFileSize;
+    return file && !release.Prerelease && isdigit((unsigned char)release.Version[0]) &&
+           CompareVersions(release.Version, MELONDS_NX2_VERSION) > 0;
 }
 
 bool Updater::ReadNro(const Reader& read, u64 fileSize, NroInfo& out)

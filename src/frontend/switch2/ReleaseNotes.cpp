@@ -422,21 +422,10 @@ void ReleaseNotes::Move(int steps)
     SetTarget(ScrollTarget + steps * kMoveStep);
 }
 
-void ReleaseNotes::GoToVersion(int by)
+void ReleaseNotes::MovePage(int by)
 {
-    // Back leads to the start of the version one is in, then to the one before.
-    float target = by > 0 ? Last : 0;
-    for (const float y : VersionY)
-    {
-        if (by > 0 && y > ScrollTarget + 1)
-        {
-            target = y;
-            break;
-        }
-        if (by < 0 && y < ScrollTarget - 1)
-            target = y;
-    }
-    SetTarget(target);
+    // The last lines of one page are the first of the next.
+    SetTarget(ScrollTarget + by * std::max(kMoveStep, PageH - kMoveStep));
 }
 
 float ReleaseNotes::AddText(const std::vector<Run>& runs, float x, float y, float width, float size, bool medium,
@@ -535,68 +524,58 @@ void ReleaseNotes::Build(float width)
     Pieces.clear();
     Shapes.clear();
     BlockY.clear();
-    VersionY.clear();
     Height = 0;
-    if (!Shown.List)
+    if (!Shown.Latest)
         return;
 
+    const Release& release = *Shown.Latest;
     float y = 0;
-    for (const Release& release : *Shown.List)
+    BlockY.push_back(y);
+
+    // The version and its day.
+    float x = Font.Measure(release.Version.c_str(), 26, FontWeight::Medium) + 14;
+    Pieces.push_back({0, y, release.Version, 26, FontWeight::Medium, c.Ink});
+    const std::string day = FormatDay(release.Published);
+    Pieces.push_back({x, y + 9, day, 16, FontWeight::Regular, c.Dim});
+    x += Font.Measure(day.c_str(), 16) + 14;
+    if (release.Version == MELONDS_NX2_VERSION)
     {
-        if (!VersionY.empty())
-        {
-            y += 26;
-            Shapes.push_back({0, y, width, 1, c.Line, 0});
-            y += 26;
-        }
-        VersionY.push_back(y);
-        BlockY.push_back(y);
+        const std::string label = T("Installed");
+        Shapes.push_back({x, y + 6, Font.Measure(label.c_str(), 14, FontWeight::Medium) + 24, 26, c.Active, 13});
+        Pieces.push_back({x + 12, y + 9, label, 14, FontWeight::Medium, c.Ink});
+    }
+    y += 48;
 
-        // The version and its day.
-        float x = Font.Measure(release.Version.c_str(), 26, FontWeight::Medium) + 14;
-        Pieces.push_back({0, y, release.Version, 26, FontWeight::Medium, c.Ink});
-        const std::string day = FormatDay(release.Published);
-        Pieces.push_back({x, y + 9, day, 16, FontWeight::Regular, c.Dim});
-        x += Font.Measure(day.c_str(), 16) + 14;
-        if (release.Version == MELONDS_NX2_VERSION)
+    const std::vector<Block> blocks = ParseMarkdown(Changes(release));
+    for (size_t i = 0; i < blocks.size(); i++)
+    {
+        const Block& block = blocks[i];
+        if (block.What == Block::Heading)
         {
-            const std::string label = T("Installed");
-            Shapes.push_back({x, y + 6, Font.Measure(label.c_str(), 14, FontWeight::Medium) + 24, 26, c.Active, 13});
-            Pieces.push_back({x + 12, y + 9, label, 14, FontWeight::Medium, c.Ink});
-        }
-        y += 48;
-
-        const std::vector<Block> blocks = ParseMarkdown(Changes(release));
-        for (size_t i = 0; i < blocks.size(); i++)
-        {
-            const Block& block = blocks[i];
-            if (block.What == Block::Heading)
-            {
-                y += i ? 16 : 0;
-                BlockY.push_back(y);
-                y = AddText(block.Runs, 0, y, width, 19, true, c.Accent) + 6;
-                continue;
-            }
+            y += i ? 16 : 0;
             BlockY.push_back(y);
-            float left = 0;
-            if (block.What == Block::Bullet)
-            {
-                left = kIndent * (block.Level + 1);
-                if (block.Marker.empty())
-                {
-                    const float middle = y + Font.LineHeight(kTextSize) * 0.54f;
-                    Shapes.push_back({left - 16, middle - 3, 6, 6, block.Level ? c.Faint : c.Dim, 3});
-                }
-                else
-                {
-                    const float w = Font.Measure(block.Marker.c_str(), kTextSize) + 8;
-                    left = std::max(left, w + kIndent * block.Level);
-                    Pieces.push_back({left - w, y, block.Marker, kTextSize, FontWeight::Regular, c.Dim});
-                }
-            }
-            y = AddText(block.Runs, left, y, width - left, kTextSize, false, c.Ink);
-            y += block.What == Block::Bullet && i + 1 < blocks.size() && blocks[i + 1].What == Block::Bullet ? 5 : 12;
+            y = AddText(block.Runs, 0, y, width, 19, true, c.Accent) + 6;
+            continue;
         }
+        BlockY.push_back(y);
+        float left = 0;
+        if (block.What == Block::Bullet)
+        {
+            left = kIndent * (block.Level + 1);
+            if (block.Marker.empty())
+            {
+                const float middle = y + Font.LineHeight(kTextSize) * 0.54f;
+                Shapes.push_back({left - 16, middle - 3, 6, 6, block.Level ? c.Faint : c.Dim, 3});
+            }
+            else
+            {
+                const float w = Font.Measure(block.Marker.c_str(), kTextSize) + 8;
+                left = std::max(left, w + kIndent * block.Level);
+                Pieces.push_back({left - w, y, block.Marker, kTextSize, FontWeight::Regular, c.Dim});
+            }
+        }
+        y = AddText(block.Runs, left, y, width - left, kTextSize, false, c.Ink);
+        y += block.What == Block::Bullet && i + 1 < blocks.size() && blocks[i + 1].What == Block::Bullet ? 5 : 12;
     }
     Height = y;
 }
@@ -627,7 +606,7 @@ void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& 
     }
     float x = titleX;
     x += Font.Draw(ui, x, titleY, T("Release notes"), 24, c.Ink, FontWeight::Medium) + 14;
-    if (view.List || view.Loading)
+    if (view.Latest || view.Loading)
         Font.Draw(ui, x, titleY + 6, note.c_str(), 16, noteColor, FontWeight::Regular, noteRight - x);
     else
         Font.DrawWrapped(ui, titleX, area.Y + 16, area.W - 24, note.c_str(), 18, noteColor);
@@ -653,6 +632,7 @@ void ReleaseNotes::Render(UiRender& ui, float titleX, float titleY, const Area& 
         Scroll = ScrollTarget = std::clamp(Scroll, 0.f, Last);
     }
     Last = std::max(0.f, Height - area.H);
+    PageH = area.H;
 
     ui.PushClip(area.X - 4, area.Y, area.W + 4, area.H);
     for (const Shape& s : Shapes)

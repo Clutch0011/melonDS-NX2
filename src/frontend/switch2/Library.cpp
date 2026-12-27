@@ -550,10 +550,10 @@ void Library::CheckForUpdates()
 void Library::LookForNewVersion()
 {
     const ReleaseFeed::View view = Feed.Look();
-    if (view.List != NewList)
+    if (view.Latest != Latest)
     {
-        NewList = view.List;
-        NewVersion = NewList ? Updater::Newer(*NewList) : nullptr;
+        Latest = view.Latest;
+        NewVersion = Latest && Updater::IsNewer(*Latest) ? Latest.get() : nullptr;
         if (NewVersion)
             LogPrint("update: version %s is there\n", NewVersion->Version.c_str());
     }
@@ -889,7 +889,7 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         if (nav & (kUp | kDown))
             Notes.Move(nav & kUp ? -1 : 1);
         else if (nav & (kPageUp | kPageDown))
-            Notes.GoToVersion(nav & kPageUp ? -1 : 1);
+            Notes.MovePage(nav & kPageUp ? -1 : 1);
         if (down & HidNpadButton_A && Notes.Failed())
             Notes.Retry();
         else if (down & HidNpadButton_A && CanInstall())
@@ -2031,11 +2031,9 @@ void Library::DrawFooter(UiRender& ui)
         // The release notes.
         if (Notes.Failed())
             add("A", "Try again", HidNpadButton_A);
-        else if (CanInstall() && !g.Tall) // no room; its button above says the same
+        else if (CanInstall())
             add("A", "Install", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
-        if (Notes.MaxScroll() > 0 && !(g.Tall && Notes.Failed()))
-            add("L / R", "Version", HidNpadButton_R);
         add("+", "Exit", HidNpadButton_Plus);
     }
 

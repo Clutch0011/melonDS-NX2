@@ -32,12 +32,12 @@ and play at full speed. DSi mode is experimental.
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
   Banners are read in the background and cached
-- **Updates and release notes** (About > Release notes): what changed in every version, from the releases on GitHub. The
-  app asks GitHub once at each start whether there is a newer version (Settings > Interface > Check for updates turns
-  that off) and tells you with a short message and a dot on About. Nothing is installed until you press Install on that
-  page: the file is downloaded, checked against GitHub's SHA-256 and put in place, and the app starts again. The version
-  before stays next to it as `melonDS-NX2.old.nro` until the new one has shown its menu; should the new one not start,
-  start the old one from the homebrew menu and it puts itself back
+- **Updates and release notes** (About > Release notes): what changed in the latest version, from its release on GitHub.
+  The app asks GitHub once at each start whether there is a newer version (Settings > Interface > Check for updates
+  turns that off) and tells you with a short message and a dot on About. Nothing is installed until you press Install
+  on that page: the file is downloaded, checked against GitHub's SHA-256 and put in place, and the app starts again.
+  The version before stays next to it as `melonDS-NX2.old.nro` until the new one has shown its menu; should the new one
+  not start, start the old one from the homebrew menu and it puts itself back
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
 - **Internet connection** for Nintendo WFC replacement servers, as on PC melonDS: the DS's Wi-Fi traffic through the
