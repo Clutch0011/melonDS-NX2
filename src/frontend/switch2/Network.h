@@ -45,6 +45,12 @@ namespace Network
 Result AcquireSockets(const char* who);
 void ReleaseSockets(const char* who);
 
+// Whether it is worth asking a server: false when the Switch has no
+// connection at all. An address on a network counts, also when the system
+// does not call that the internet: its own check fails where Nintendo's
+// servers are blocked. Any thread.
+bool MayBeOnline();
+
 // The DS's Wi-Fi traffic to access points (the Net_* calls of Platform),
 // one DS: instance 0.
 melonDS::Net& DSNet();

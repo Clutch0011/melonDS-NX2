@@ -79,6 +79,9 @@ constexpr u64 kPageDown = HidNpadButton_R;
 
 constexpr size_t kMaxRecent = 30;
 
+constexpr u64 kToastMS = 7000;
+constexpr u64 kToastFadeMS = 300;
+
 // UiIcons::ArrowLeft and ArrowRight, as the key of a hint.
 const char* kSideways = "\xEF\xA3\x81\xEF\xA2\xBF"; // U+F8C1, U+F8BF
 
@@ -162,8 +165,10 @@ bool StatFile(const std::string& path, u64& size, u64& mtime)
 
 }
 
-Library::Library(RomInfoCache& roms, UiFont& font, Config& config, const std::string& startDir)
-    : Roms(roms), Font(font), Cfg(config)
+Library::Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
+                 const std::string& startDir)
+    : Roms(roms), Font(font), Cfg(config), Feed(releases), Installer(updater), Notes(font, releases),
+      AchList(font)
 {
     PsmReady = R_SUCCEEDED(psmInitialize());
     LoadRecent();
@@ -339,6 +344,7 @@ void Library::BuildRecentItems()
 
 void Library::NoteLaunched(const std::string& path)
 {
+    CloseAchievements();
     Recent.erase(std::remove_if(Recent.begin(), Recent.end(),
                                 [&](const RecentEntry& r) { return r.Path == path; }),
                  Recent.end());
@@ -356,6 +362,7 @@ void Library::SetSidebar(int index)
     SidebarIndex = std::clamp(index, 0, (int)Page::Count - 1);
     CurrentPage = (Page)SidebarIndex;
     HaveBackPage = false;
+    CloseAchievements();
     if (CurrentPage == Page::Recent)
         BuildRecentItems();
     if (CurrentPage == Page::Firmware)
@@ -432,6 +439,11 @@ void Library::SetTurn(int turn)
     {
         KeepSelectionVisible(li);
         Scroll[li] = ScrollTarget[li];
+    }
+    if (reshaped && AtAchievements())
+    {
+        FitAchievements();
+        AchList.Scroll = AchList.ScrollTarget;
     }
 }
 
@@ -517,8 +529,169 @@ void Library::ActivateZip(const Item& item, Action& action)
     }
 }
 
+void Library::EnterContent()
+{
+    FocusOn = Focus::Content;
+    if (CurrentPage == Page::About)
+    {
+        Message.clear(); // it would be over the notes in portrait
+        Touch.Stop();
+        Notes.Open();
+    }
+}
+
+ReleaseNotes::Area Library::NotesArea() const
+{
+    const Shape g = Layout();
+    const float bottom = (g.Tall ? g.Nav.Y : g.Footer.Y) - 8;
+    return {g.Rows.X + 28, g.Rows.Y, g.W - g.Rows.X - (g.Tall ? 28 + 12 : 28 + 16), bottom - g.Rows.Y};
+}
+
+// ---------------------------------------------------------- achievements
+
+void Library::OpenAchievements()
+{
+    const std::vector<Item>& items = ListItems();
+    if (!IsListPage() || items.empty())
+        return;
+    const Item& item = items[Selected[ListIndex()]];
+    if (!IsGame(item) || RomPathOf(item).empty())
+        return;
+    AchRom = RomPathOf(item);
+    AchKey = Config::GameKeyForROM(AchRom);
+    AchTitle = DisplayTitle(item);
+    Achievements::List list;
+    list.State = Achievements::GameState::Loading;
+    SetAchievements(std::move(list)); // until there is an answer
+    Message.clear();
+    Touch.Interrupt();
+}
+
+void Library::CloseAchievements()
+{
+    if (!AtAchievements())
+        return;
+    AchRom.clear();
+    AchList.Set({});
+    Touch.Interrupt();
+}
+
+void Library::SetAchievements(Achievements::List list)
+{
+    if (!AtAchievements())
+        return;
+    // What the server says comes over what was on the card.
+    const bool keep = AchList.Usable();
+    AchList.Set(std::move(list), keep);
+    FitAchievements();
+}
+
+std::string Library::AchBlock() const
+{
+    if (Cfg.Get(SettingId::Console, AchKey) == kConsoleDSi)
+        return T("There are no achievements in DSi mode.");
+    if (Cfg.Get(SettingId::Achievements, AchKey))
+        return "";
+    return T(Cfg.Overrides(SettingId::Achievements, AchKey)
+                 ? "Achievements are off for this game. Switch them on in its settings (X) under RetroAchievements."
+                 : "Achievements are off. Switch them on under Settings > RetroAchievements in the main menu.");
+}
+
+Library::Box Library::AchArea() const
+{
+    // In portrait the summary has a line of its own above them.
+    const Shape g = Layout();
+    const float top = g.Rows.Y + (g.Tall ? 24 : 0), bottom = (g.Tall ? g.Nav.Y : g.Footer.Y) - 8;
+    return {g.Rows.X + 16, top, g.W - g.Rows.X - 32, bottom - top};
+}
+
+void Library::FitAchievements(float scale)
+{
+    const Box area = AchArea();
+    AchList.Fit(area.W, scale);
+    AchList.SetView(area.H);
+}
+
+void Library::CheckForUpdates()
+{
+    if (!Cfg.Get(SettingId::CheckUpdates))
+        return;
+    TellNew = true;
+    Feed.Refresh();
+}
+
+void Library::LookForNewVersion()
+{
+    const ReleaseFeed::View view = Feed.Look();
+    if (view.Latest != Latest)
+    {
+        Latest = view.Latest;
+        NewVersion = Latest && Updater::IsNewer(*Latest) ? Latest.get() : nullptr;
+        if (NewVersion)
+            LogPrint("update: version %s is there\n", NewVersion->Version.c_str());
+    }
+    if (!TellNew || view.Loading)
+        return;
+    // Nothing about a question that failed: the notes say why when they are
+    // opened.
+    TellNew = false;
+    if (NewVersion && view.Failed == ReleaseFeed::Problem::None && !AtNotes())
+        ShowToast(TF("Version %s is available", NewVersion->Version.c_str()),
+                  std::string(T("About")) + " > " + T("Check for updates"));
+}
+
+void Library::AskInstall()
+{
+    Prompt = Question();
+    Prompt.Open = true;
+    PromptInstalls = true;
+    Prompt.Title = TF("Install version %s?", NewVersion->Version.c_str());
+    Prompt.Text = TF("The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves "
+                     "and settings stay as they are.",
+                     (int)((NewVersion->FileSize + 512 * 1024) / (1024 * 1024)));
+    Prompt.Confirm = T("Install");
+    Touch.Interrupt();
+}
+
+Library::Action Library::UpdateInstall(const Updater::View& update, u64 down)
+{
+    if (update.Busy())
+    {
+        if (down & HidNpadButton_B)
+            Installer.Cancel();
+        return Action::None;
+    }
+    if (update.Now == Updater::Step::Installed)
+        return InstalledShown ? Action::Restart : Action::None;
+
+    const char* text = "";
+    switch (update.Failed)
+    {
+    case Updater::Problem::OwnFile:
+        text = T("The app's own file was not found, so it cannot be replaced.");
+        break;
+    case Updater::Problem::NoRoom:
+        text = T("There is not enough free space on the SD card.");
+        break;
+    case Updater::Problem::WrongFile:
+        text = T("The downloaded file is not the one the release names. Try again later.");
+        break;
+    case Updater::Problem::Card:
+        text = T("The new version could not be written to the SD card. Check the card's free space and condition.");
+        break;
+    default:
+        text = T("The download did not finish. Check the internet connection and try again.");
+        break;
+    }
+    Installer.Forget();
+    ShowNotice(T("The update was not installed"), text);
+    return Action::None;
+}
+
 bool Library::AtLastRow() const
 {
+    if (CurrentPage == Page::About || AtAchievements())
+        return false; // reading on at the end leads nowhere
     if (CurrentPage == Page::Settings)
         return CategoryIndex + 1 >= (int)SettingCategory::Count;
     return Selected[ListIndex()] + 1 >= (int)(ListIndex() == 0 ? RecentItems : GameItems).size();
@@ -567,6 +740,9 @@ void Library::ActivatePage(Action& action)
         if (CanBootFirmware())
             action = Action::BootFirmware;
         break;
+    case Page::About:
+        EnterContent();
+        break;
     default:
         break;
     }
@@ -576,6 +752,7 @@ void Library::AskExit()
 {
     Prompt = Question();
     Prompt.Open = true;
+    PromptInstalls = false;
     Prompt.Title = T("Exit melonDS NX2?");
     Prompt.Text = T("You return to the homebrew menu.");
     Prompt.Confirm = T("Exit");
@@ -586,10 +763,19 @@ void Library::ShowNotice(const std::string& title, const std::string& text)
 {
     Prompt = Question();
     Prompt.Open = true;
+    PromptInstalls = false;
     Prompt.Title = title;
     Prompt.Text = text;
     Prompt.Cancel = T("OK");
     Touch.Interrupt();
+}
+
+void Library::ShowToast(const std::string& text, const std::string& below)
+{
+    ToastText = text;
+    ToastBelow = below;
+    ToastStartMS = 0;
+    LogPrint("message: %s\n", text.c_str());
 }
 
 void Library::OpenAllSettings(Action& action)
@@ -621,7 +807,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     // button does something (an action, or a change on screen); a tapped
     // hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 9> before = MenuState();
+    const std::array<int, 11> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     // Something else comes over the list now. A finger that is down is lifted
     // unseen there, or belongs to that when it is back here.
@@ -636,10 +822,11 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     return action;
 }
 
-std::array<int, 9> Library::MenuState() const
+std::array<int, 11> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
-            Cfg.Get(SettingId::FileNames), CategoryIndex, (int)Prompt.Open, Prompt.Choice};
+            Cfg.Get(SettingId::FileNames), CategoryIndex, (int)Prompt.Open, Prompt.Choice,
+            (int)AtAchievements(), AchList.Selected()};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -654,8 +841,19 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     if (action != Action::None)
         return action;
 
+    if (const Updater::View update = Installer.Look(); update.Now != Updater::Step::None)
+        return UpdateInstall(update, down);
     if (Prompt.Open)
-        return Prompt.Update(down, down) == Question::Answer::Yes ? Action::Quit : Action::None;
+    {
+        if (Prompt.Update(down, down) != Question::Answer::Yes)
+            return action;
+        if (!PromptInstalls)
+            return Action::Quit;
+        InstalledShown = false;
+        if (NewVersion)
+            Installer.Start(*NewVersion);
+        return action;
+    }
     if (down & HidNpadButton_Plus)
     {
         AskExit();
@@ -698,7 +896,7 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         return action;
     }
 
-    if (down & HidNpadButton_Minus)
+    if (down & HidNpadButton_Minus && !AtAchievements())
     {
         Cfg.Set(SettingId::FileNames, !Cfg.Get(SettingId::FileNames));
         Cfg.Save();
@@ -714,7 +912,7 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         if (down & (HidNpadButton_A | enter))
         {
             if (HasContent())
-                FocusOn = Focus::Content;
+                EnterContent();
             else if (down & HidNpadButton_A)
                 ActivatePage(action);
             else if (CurrentPage == Page::Settings)
@@ -728,6 +926,18 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
     {
         FocusOn = Focus::Sidebar;
         HaveBackPage = false; // B is for the page now
+        CloseAchievements();
+        return action;
+    }
+
+    if (AtAchievements())
+    {
+        if (down & (HidNpadButton_B | HidNpadButton_Y))
+            CloseAchievements();
+        else if (AchUsable() && nav & (kUp | kDown))
+            AchList.Move(nav & kUp ? -1 : 1);
+        else if (AchUsable() && nav & (kPageUp | kPageDown))
+            AchList.MovePage(nav & kPageUp ? -1 : 1);
         return action;
     }
 
@@ -748,6 +958,8 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
             Activate(action);
         else if (down & HidNpadButton_B)
             Back();
+        else if (down & HidNpadButton_Y)
+            OpenAchievements();
         break;
 
     case Page::Settings:
@@ -759,6 +971,19 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
             action = Action::OpenSettingsCategory;
         else if (down & HidNpadButton_B)
             LeaveSettings();
+        break;
+
+    case Page::About:
+        if (nav & (kUp | kDown))
+            Notes.Move(nav & kUp ? -1 : 1);
+        else if (nav & (kPageUp | kPageDown))
+            Notes.MovePage(nav & kPageUp ? -1 : 1);
+        if (down & HidNpadButton_A && Notes.Failed())
+            Notes.Retry();
+        else if (down & HidNpadButton_A && CanInstall())
+            AskInstall();
+        else if (down & HidNpadButton_B)
+            FocusOn = Focus::Sidebar;
         break;
 
     default:
@@ -773,12 +998,34 @@ void Library::HandleTouch(bool touching, float x, float y, Action& action)
 {
     const int li = ListIndex();
     TouchScroll::Area list = {};
-    if (IsListPage() && !Prompt.Open)
+    float *scroll = &Scroll[li], *target = &ScrollTarget[li], max = MaxScroll(li);
+    const bool window = Prompt.Open || Installer.Look().Now != Updater::Step::None;
+    if (AtAchievements())
+    {
+        const Box area = AchArea();
+        if (AchUsable() && !window)
+            list = {area.X, area.Y, area.W, area.H};
+        scroll = &AchList.Scroll;
+        target = &AchList.ScrollTarget;
+        max = AchList.MaxScroll();
+    }
+    else if (IsListPage() && !window)
     {
         const Box rows = Layout().Rows;
         list = {rows.X, rows.Y, rows.W, rows.H};
     }
-    if (Touch.Update(touching, x, y, list, &Scroll[li], &ScrollTarget[li], MaxScroll(li)))
+    else if (AtNotes() && !window)
+    {
+        const ReleaseNotes::Area area = NotesArea();
+        list = {area.X, area.Y, area.W, area.H};
+    }
+    if (AtNotes())
+    {
+        scroll = &Notes.Scroll;
+        target = &Notes.ScrollTarget;
+        max = Notes.MaxScroll();
+    }
+    if (Touch.Update(touching, x, y, list, scroll, target, max))
         Tap(Touch.StartX, Touch.StartY, action);
 }
 
@@ -793,10 +1040,31 @@ void Library::Tap(float x, float y, Action& action)
         }
     }
 
+    if (Installer.Look().Now != Updater::Step::None)
+    {
+        if (CancelButton.Contains(x, y))
+            PendingDown |= HidNpadButton_B;
+        return;
+    }
     if (Prompt.Open)
     {
         if (Prompt.Tap(x, y))
             PendingDown |= HidNpadButton_A;
+        return;
+    }
+    if (ToastBox.Contains(x, y))
+    {
+        ToastText.clear();
+        if (!ToastBelow.empty())
+        {
+            SetSidebar((int)Page::About);
+            EnterContent();
+        }
+        return;
+    }
+    if (InstallButton.Contains(x, y))
+    {
+        PendingDown |= HidNpadButton_A;
         return;
     }
 
@@ -808,11 +1076,18 @@ void Library::Tap(float x, float y, Action& action)
             if (!PageBoxes[i].Contains(x, y))
                 continue;
             SetSidebar(i);
-            FocusOn = HasContent() ? Focus::Content : Focus::Sidebar;
+            // About shows itself first, and leads back there from its notes.
+            FocusOn = HasContent() && CurrentPage != Page::About ? Focus::Content : Focus::Sidebar;
         }
         return;
     }
 
+    if (AtAchievements())
+    {
+        if (AchUsable())
+            AchList.SelectAt(y - AchArea().Y);
+        return;
+    }
     if (StartButton.Contains(x, y) && IsListPage())
     {
         Activate(action);
@@ -1038,13 +1313,21 @@ void Library::Render(UiRender& ui)
 {
     Font.SetScale(ui.Scale());
     UpdateStatus();
+    LookForNewVersion();
 
     for (int li = 0; li < 2; li++)
     {
-        if (li == ListIndex())
+        if (li == ListIndex() && !AtNotes() && !AtAchievements())
             Touch.Step(Scroll[li], ScrollTarget[li], MaxScroll(li));
         else
             TouchScroll::Approach(Scroll[li], ScrollTarget[li]);
+    }
+    if (AtNotes())
+        Touch.Step(Notes.Scroll, Notes.ScrollTarget, Notes.MaxScroll());
+    if (AtAchievements())
+    {
+        FitAchievements(ui.Scale()); // with another number of pixels the text may break elsewhere
+        Touch.Step(AchList.Scroll, AchList.ScrollTarget, AchList.MaxScroll());
     }
     UpdateSelectedFile();
 
@@ -1054,12 +1337,18 @@ void Library::Render(UiRender& ui)
     StartButton = Box();
     SettingsButton = Box();
     PageButton = Box();
+    InstallButton = CancelButton = ToastBox = Box();
     CategoryBoxes.clear();
 
     switch (CurrentPage)
     {
     case Page::Recent:
     case Page::Games:
+        if (AtAchievements())
+        {
+            DrawAchievements(ui);
+            break;
+        }
         DrawList(ui);
         DrawDetail(ui);
         break;
@@ -1073,25 +1362,101 @@ void Library::Render(UiRender& ui)
             DrawSettings(ui);
         break;
     default:
-        DrawAbout(ui);
+        if (AtNotes())
+        {
+            const ReleaseNotes::Area area = NotesArea();
+            float right = area.X + area.W;
+            if (CanInstall())
+            {
+                const float w = 78 + Font.Measure(T("Install"), 18, FontWeight::Medium); // DrawButton's
+                DrawButton(ui, InstallButton, right - w, g.TitleY - 7, "A", "Install", c.Accent, c.AccentInk);
+                right -= w + 16;
+            }
+            Notes.Render(ui, g.Rows.X + 28, g.TitleY, area, NewVersion ? NewVersion->Version : "", right);
+        }
+        else
+            DrawAbout(ui);
         break;
     }
     if (g.Tall)
     {
         DrawTabs(ui);
-        DrawWhere(ui, g.W - 2 * 28);
-        if (CurrentPage != Page::About) // it has no panel
+        if (!AtNotes() && !AtAchievements()) // they are where it would be
+            DrawWhere(ui, g.W - 2 * 28);
+        if (CurrentPage != Page::About && !AtAchievements()) // no panel there
             ui.Rect(28, g.Panel.Y + kTallWhereH, g.W - 2 * 28, 1, c.Line);
     }
     else
         DrawSidebar(ui);
     DrawFooter(ui);
+    DrawToast(ui);
+    if (const Updater::View update = Installer.Look(); update.Busy() || update.Now == Updater::Step::Installed)
+        DrawInstall(ui, update);
     if (Prompt.Open)
         Prompt.Render(ui, Font);
 }
 
+void Library::DrawToast(UiRender& ui)
+{
+    if (ToastText.empty())
+        return;
+    const u64 now = TimeMS();
+    if (!ToastStartMS)
+        ToastStartMS = now;
+    const u64 shown = now - ToastStartMS;
+    if (shown >= kToastMS)
+    {
+        ToastText.clear();
+        return;
+    }
+    // At the end of the list, which is still there in part.
+    const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    const float alpha = std::min(1.f, (float)(kToastMS - shown) / kToastFadeMS);
+    auto fade = [&](u32 color) { return ((u32)((color >> 24) * alpha) << 24) | (color & 0xFFFFFF); };
+    const float most = g.Rows.W - 2 * 24;
+    const float w = std::min(most, 2 * 28 + 1 + std::max(Font.Measure(ToastText.c_str(), 18, FontWeight::Medium),
+                                                     Font.Measure(ToastBelow.c_str(), 15)));
+    const float h = ToastBelow.empty() ? 52 : 74;
+    const float x = g.Rows.X + (g.Rows.W - w) / 2, y = g.Rows.Y + g.Rows.H - h - 8;
+    ui.Rect(x, y, w, h, fade(c.Chip), ToastBelow.empty() ? 26 : 20);
+    Font.Draw(ui, x + 28, y + 13, ToastText.c_str(), 18, fade(c.ChipInk), FontWeight::Medium, w - 2 * 28);
+    if (!ToastBelow.empty())
+        Font.Draw(ui, x + 28, y + 41, ToastBelow.c_str(), 15, fade(c.ChipInk), FontWeight::Regular, w - 2 * 28);
+    ToastBox = {x, y, w, h};
+}
+
+void Library::DrawInstall(UiRender& ui, const Updater::View& update)
+{
+    const Palette& c = Theme::Colors();
+    ui.Rect(0, 0, ui.Width(), ui.Height(), 0x80000000);
+    const float w = 580, h = 236, x = (ui.Width() - w) / 2, y = (ui.Height() - h) / 2 - 20; // Question's
+    ui.Rect(x, y, w, h, c.Panel, 20);
+    const std::string version = NewVersion ? NewVersion->Version : "";
+    Font.Draw(ui, x + 32, y + 28, TF("Installing version %s", version.c_str()).c_str(), 22, c.Ink, FontWeight::Medium,
+              w - 64);
+    const char* what = update.Now == Updater::Step::Downloading ? "Downloading\xE2\x80\xA6"
+                       : update.Now == Updater::Step::Writing   ? "Writing to the SD card\xE2\x80\xA6"
+                                                                : "Starting again\xE2\x80\xA6";
+    char percent[8];
+    snprintf(percent, sizeof(percent), "%d%%", (int)(update.Progress * 100));
+    const float percentW = Font.Measure(percent, 16);
+    Font.Draw(ui, x + 32, y + 70, T(what), 16, c.Dim, FontWeight::Regular, w - 64 - percentW - 16);
+    Font.Draw(ui, x + w - 32 - percentW, y + 70, percent, 16, c.Dim);
+    ui.Rect(x + 32, y + 108, w - 64, 8, c.Line, 4);
+    ui.Rect(x + 32, y + 108, std::max(8.f, (w - 64) * std::clamp(update.Progress, 0.f, 1.f)), 8, c.Accent, 4);
+    if (update.Now == Updater::Step::Installed)
+    {
+        InstalledShown = true;
+        return;
+    }
+    const float buttonW = 78 + Font.Measure(T("Cancel"), 18, FontWeight::Medium); // DrawButton's
+    DrawButton(ui, CancelButton, x + w - 32 - buttonW, y + h - 28 - 48, "B", "Cancel", c.Active, c.Ink);
+}
+
 void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u32 back)
 {
+    const Palette& c = Theme::Colors();
     switch (page)
     {
     case Page::Recent:
@@ -1123,6 +1488,11 @@ void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u
         ui.Outline(x, y, 20, 20, ink, 10, 2);
         ui.Rect(x + 9, y + 8, 2, 7, ink);
         ui.Rect(x + 9, y + 4, 2, 2, ink);
+        if (NewVersion) // a dot: there is something new
+        {
+            ui.Rect(x + 11, y - 5, 14, 14, back, 7);
+            ui.Rect(x + 13, y - 3, 10, 10, c.New, 5);
+        }
         break;
     }
 }
@@ -1362,16 +1732,50 @@ void Library::DrawList(UiRender& ui)
     }
     ui.PopClip();
 
-    // Scroll position.
-    const float view = rows.H;
-    const float content = items.size() * kRowStep;
-    if (content > view)
+    DrawScrollBar(ui, rows.X + rows.W - 8, rows.Y, rows.H, Scroll[li], items.size() * kRowStep);
+}
+
+void Library::DrawScrollBar(UiRender& ui, float x, float y, float view, float scroll, float content)
+{
+    if (content <= view)
+        return;
+    const Palette& c = Theme::Colors();
+    const float barH = std::max(40.f, view * view / content);
+    ui.Rect(x, y, 4, view, c.Line, 2);
+    ui.Rect(x, y + (view - barH) * (scroll / (content - view)), 4, barH, c.Faint, 2);
+}
+
+void Library::DrawAchievements(UiRender& ui)
+{
+    const Palette& c = Theme::Colors();
+    const Shape g = Layout();
+    const float left = g.Rows.X + 28;
+    float right = g.W - 28;
+    const float x = left + Font.Draw(ui, left, g.TitleY, T("Achievements"), 24, c.Ink, FontWeight::Medium) + 14;
+    if (AchUsable())
     {
-        const float barH = std::max(40.f, view * view / content);
-        const float barY = rows.Y + (view - barH) * (Scroll[li] / (content - view));
-        ui.Rect(rows.X + rows.W - 8, rows.Y, 4, view, c.Line, 2);
-        ui.Rect(rows.X + rows.W - 8, barY, 4, barH, c.Faint, 2);
+        const std::string summary = AchList.Summary();
+        if (g.Tall)
+            Font.Draw(ui, left, g.TitleY + 36, summary.c_str(), 16, c.Dim, FontWeight::Regular, right - left);
+        else
+        {
+            right -= Font.Measure(summary.c_str(), 16);
+            Font.Draw(ui, right, g.TitleY + 6, summary.c_str(), 16, c.Dim);
+            right -= 24;
+        }
     }
+    Font.Draw(ui, x, g.TitleY + 6, AchTitle.c_str(), 16, c.Dim, FontWeight::Regular, std::max(0.f, right - x));
+
+    const Box area = AchArea();
+    if (!AchUsable())
+    {
+        const std::string block = AchBlock();
+        Font.DrawWrapped(ui, left, area.Y + 16, std::min(760.f, g.W - 28 - left),
+                         (block.empty() ? AchList.Note() : block).c_str(), 18, c.Dim);
+        return;
+    }
+    AchList.Render(ui, area.X, area.Y, FocusOn == Focus::Content && !Prompt.Open);
+    DrawScrollBar(ui, area.X + area.W + 6, area.Y, area.H, AchList.Scroll, AchList.ContentHeight());
 }
 
 void Library::DrawButton(UiRender& ui, Box& box, float x, float y, const char* key, const char* label, u32 fill, u32 ink)
@@ -1712,6 +2116,13 @@ void Library::DrawAbout(UiRender& ui)
     line("Text", T("Noto Sans (SIL Open Font License 1.1) and the console's fonts"));
     line("System fonts", SystemFonts.empty() ? T("Not checked") : SystemFonts);
     line("Data folder", kDataDir);
+    DrawButton(ui, PageButton, x, g.Tall ? g.ButtonsY : y + 20, "A", "Check for updates", c.Accent, c.AccentInk);
+    if (NewVersion)
+    {
+        const float nx = PageButton.X + PageButton.W + 20;
+        Font.Draw(ui, nx, PageButton.Y + 13, TF("Version %s is available", NewVersion->Version.c_str()).c_str(), 17, c.New,
+                  FontWeight::Medium, g.W - nx - 28);
+    }
 }
 
 void Library::DrawFooter(UiRender& ui)
@@ -1724,7 +2135,13 @@ void Library::DrawFooter(UiRender& ui)
     // What the buttons do here.
     Hints.clear();
     auto add = [&](const char* key, const char* label, u64 button) { Hints.push_back({key, T(label), button, 0, 0, 0, 0}); };
-    if (Prompt.Open && Prompt.IsNotice())
+    const Updater::View update = Installer.Look();
+    if (update.Now != Updater::Step::None)
+    {
+        if (update.Busy())
+            add("B", "Cancel", HidNpadButton_B);
+    }
+    else if (Prompt.Open && Prompt.IsNotice())
         add("A", "OK", HidNpadButton_A);
     else if (Prompt.Open)
     {
@@ -1738,7 +2155,7 @@ void Library::DrawFooter(UiRender& ui)
             if (CanBootFirmware())
                 add("A", "Boot", HidNpadButton_A);
         }
-        else if (CurrentPage != Page::About)
+        else
             add("A", "Open", HidNpadButton_A);
         if (!(g.Tall && CurrentPage == Page::Settings))
             add("X", "Settings", HidNpadButton_X);
@@ -1750,6 +2167,12 @@ void Library::DrawFooter(UiRender& ui)
         add("B", "Back", HidNpadButton_B);
         add("+", "Exit", HidNpadButton_Plus);
     }
+    else if (AtAchievements())
+    {
+        add("B", "Back", HidNpadButton_B);
+        add("X", "Game settings", HidNpadButton_X);
+        add("+", "Exit", HidNpadButton_Plus);
+    }
     else if (IsListPage())
     {
         std::vector<Item>& items = ListItems();
@@ -1758,23 +2181,32 @@ void Library::DrawFooter(UiRender& ui)
             add("A", rom ? "Start" : "Open", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
         add("X", rom ? "Game settings" : "Settings", HidNpadButton_X);
+        if (rom && HaveAccount)
+            add("Y", "Achievements", HidNpadButton_Y);
         add("\xE2\x88\x92", Cfg.Get(SettingId::FileNames) ? "Titles" : "File names", HidNpadButton_Minus);
         add("+", "Exit", HidNpadButton_Plus);
     }
     else
     {
+        // The release notes.
+        if (Notes.Failed())
+            add("A", "Try again", HidNpadButton_A);
+        else if (CanInstall())
+            add("A", "Install", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
+        add("+", "Exit", HidNpadButton_Plus);
     }
 
     // In portrait the pages are below the list: that sideways leads to them
     // from any row, at the left.
-    const bool toPages = g.Tall && !Prompt.Open && FocusOn == Focus::Content && HasContent();
+    const bool toPages = g.Tall && !Prompt.Open && update.Now == Updater::Step::None && FocusOn == Focus::Content && HasContent();
     if (toPages)
         Hints.insert(Hints.begin(), {kSideways, T("Menu"), HidNpadButton_Left, 0, 0, 0, 0});
 
     // Laid out from the right. In portrait the long names of some languages
     // leave less than the usual space between them, or too little: X is then
-    // left out, which is also on the panel's button and the Settings page.
+    // left out, which is also on the panel's button and the Settings page,
+    // and after it the minus button, which only changes the names.
     auto chipW = [&](const Hint& h) { return std::max(26.f, Font.Measure(h.Key, 14, FontWeight::Medium) + 14); };
     float gap = 24;
     if (g.Tall && Hints.size() > 1)
@@ -1786,9 +2218,12 @@ void Library::DrawFooter(UiRender& ui)
                 all += chipW(h) + 8 + Font.Measure(h.Label, 16);
             return (g.W - 2 * 28 - all) / (Hints.size() - 1);
         };
-        if (toPages && room() < 12)
-            Hints.erase(std::remove_if(Hints.begin(), Hints.end(),
-                                       [](const Hint& h) { return h.Button == HidNpadButton_X; }), Hints.end());
+        for (const u64 button : {(u64)HidNpadButton_X, (u64)HidNpadButton_Minus})
+        {
+            if (toPages && room() < 12)
+                Hints.erase(std::remove_if(Hints.begin(), Hints.end(),
+                                           [&](const Hint& h) { return h.Button == button; }), Hints.end());
+        }
         gap = std::min(gap, room());
     }
     float right = g.W - 28;

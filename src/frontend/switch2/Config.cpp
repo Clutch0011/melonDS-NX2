@@ -275,6 +275,28 @@ std::vector<SettingDef> MakeSettings()
                  "A short click each time the cursor moves to another item in the menus, or a button does "
                  "something there. The console's volume applies to it too.",
                  false, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
+    s.push_back({S::CheckUpdates, C::Interface, T::Toggle, "update.check", "Check for updates at start",
+                 "Asks GitHub once at each start whether there is a new version of this app, and tells you. "
+                 "Nothing is installed until you choose it: About > Check for updates.",
+                 false, 1});
+
+    // -------------------------------------------------- RetroAchievements
+    s.push_back({S::Achievements, C::Achievements, T::Toggle, "retroachievements.enabled", "Achievements",
+                 "Adds the achievements you unlock to your account. Only for the ROMs RetroAchievements knows, "
+                 "and not in DSi mode.\n\n"
+                 "It uses the casual mode, in which save states may be used. Your profile page there shows the "
+                 "game you are playing.\n\nA game needs a connection only the first time you start it. What you "
+                 "unlock without one is sent later.",
+                 true, 1});
+    s.push_back({S::AchievementProgress, C::Achievements, T::Toggle, "retroachievements.progress",
+                 "Progress on screen",
+                 "Shows in the lower right corner during a game how far an achievement has come, for a moment each "
+                 "time that changes, and the pictures of the ones you are in the middle of and can still fail.",
+                 true, 1});
+    s.push_back({S::UnlockSound, C::Achievements, T::Choice, "retroachievements.sound", "Unlock sound",
+                 "A short sound when an achievement is unlocked, over the game's sound. The console's volume "
+                 "applies to it too.",
+                 true, 2, {"off", "quiet", "normal", "loud"}, {"Off", "Quiet", "Normal", "Loud"}});
 
     std::sort(s.begin(), s.end(), [](const SettingDef& a, const SettingDef& b) { return a.Id < b.Id; });
     return s;
@@ -444,6 +466,7 @@ const char* CategoryName(SettingCategory category)
     case SettingCategory::Input: return T("Input");
     case SettingCategory::Performance: return T("Performance");
     case SettingCategory::Interface: return T("Interface");
+    case SettingCategory::Achievements: return "RetroAchievements";
     default: return "?";
     }
 }
@@ -458,6 +481,7 @@ const char* CategoryHelp(SettingCategory category)
     case SettingCategory::Input: return T("Buttons, hotkeys, fast-forward");
     case SettingCategory::Performance: return T("CPU and GPU clock, overlay, latency");
     case SettingCategory::Interface: return T("Language, how the game list looks, confirmations");
+    case SettingCategory::Achievements: return T("Account, achievements in your games");
     default: return "";
     }
 }

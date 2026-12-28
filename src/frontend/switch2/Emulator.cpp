@@ -50,6 +50,7 @@
 #include "ARMJIT_Global.h"
 #endif
 
+#include "Achievements.h"
 #include "Archive.h"
 #include "Config.h"
 #include "Lang.h"
@@ -885,6 +886,27 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
         return false;
     }
 
+    // Before ParseROM, which encrypts the secure area of a decrypted dump.
+    std::vector<std::string> hashes;
+    bool encryptedDump = false;
+    if (!options.DSi)
+    {
+        const u64 start = TimeUS();
+        if (std::string hash = Achievements::HashROM(romData.get(), romLength); !hash.empty())
+        {
+            hashes.push_back(std::move(hash));
+            u32 arm9 = 0, first = 0;
+            memcpy(&arm9, &romData[0x20], 4);
+            if (arm9 >= 0x4000 && arm9 < 0x8000 && arm9 + 4 <= romLength)
+            {
+                memcpy(&first, &romData[arm9], 4);
+                encryptedDump = first != 0xE7FFDEFF && first != 0;
+            }
+        }
+        Log(LogLevel::Info, "rom: hash %s%s, in %.1f ms\n", hashes.empty() ? "none" : hashes[0].c_str(),
+            encryptedDump ? " (secure area encrypted)" : "", (TimeUS() - start) / 1000.0);
+    }
+
     NDSCart::NDSCartArgs cartArgs {
         .SDCard = std::nullopt,
         .SRAM = std::move(saveData),
@@ -921,6 +943,12 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
         o.DirectBoot = true;
     if (!CreateConsole(audioSampleRate, o, std::move(cart), err))
         return false;
+    // The sites that list ROMs, and so RetroAchievements, mostly have the
+    // decrypted form of a dump whose secure area is still encrypted.
+    Hashes = std::move(hashes);
+    if (encryptedDump)
+        if (std::string hash = HashDecrypted(); !hash.empty())
+            Hashes.push_back(std::move(hash));
 
     // Without a bootable firmware the console must start the game itself.
     const bool direct = o.DirectBoot || NDS->NeedsDirectBoot();
@@ -943,6 +971,34 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
 
     Log(LogLevel::Info, "Started %s\n", path.c_str());
     return true;
+}
+
+std::string Emulator::HashDecrypted()
+{
+    NDSCart::CartCommon* cart = NDS->NDSCartSlot.GetCart();
+    if (!cart || !NDS->IsLoadedARM7BIOSKnownNative()) // its table is the key
+        return "";
+    const u32 arm9 = cart->GetHeader().ARM9ROMOffset;
+    if (arm9 + 0x800 > cart->GetROMLength())
+        return "";
+    alignas(4) u8 plain[0x800];
+    NDS->NDSCartSlot.DecryptSecureArea(plain);
+    // Filled with this throughout when it did not come out right.
+    static const u8 kFill[4] = {0xFF, 0xDE, 0xFF, 0xE7};
+    bool failed = true;
+    for (size_t i = 8; i < sizeof(plain) && failed; i++)
+        failed = plain[i] == kFill[i % 4];
+    if (failed)
+        return "";
+    // In the cartridge for a moment: nothing runs yet.
+    u8* area = const_cast<u8*>(cart->GetROM()) + arm9;
+    u8 kept[sizeof(plain)];
+    memcpy(kept, area, sizeof(kept));
+    memcpy(area, plain, sizeof(plain));
+    std::string hash = Achievements::HashROM(cart->GetROM(), cart->GetROMLength());
+    memcpy(area, kept, sizeof(kept));
+    Log(LogLevel::Info, "rom: hash %s with the secure area decrypted\n", hash.c_str());
+    return hash;
 }
 
 bool Emulator::BootFirmware(double audioSampleRate, const BootOptions& options, std::string& err)
@@ -971,6 +1027,7 @@ bool Emulator::BootFirmware(double audioSampleRate, const BootOptions& options, 
     }
 
     RomPath.clear();
+    Hashes.clear();
     DirectBooted = false;
     InsertBootGba(o);
     InitHostClock();
@@ -1123,19 +1180,39 @@ void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 wr
                                    writeOffset - eapStart, writeLength);
 }
 
+std::unique_ptr<Savestate> Emulator::MakeState()
+{
+    auto state = std::make_unique<Savestate>();
+    if (state->Error)
+        return nullptr;
+    if (ProgressToKeep)
+        SaveStates::AddProgress(*state, ProgressToKeep());
+    if (!NDS->DoSavestate(state.get()) || state->Error)
+        return nullptr;
+    state->Finish();
+    return state;
+}
+
+void Emulator::ProgressFrom(const void* state, u32 length)
+{
+    u32 size = 0;
+    const u8* progress = SaveStates::FindProgress(state, length, size);
+    if (ProgressKept)
+        ProgressKept(progress, size);
+}
+
 bool Emulator::QuickSave()
 {
     if (!NDS)
         return false;
     LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
-    auto state = std::make_unique<Savestate>();
-    if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
+    auto state = MakeState();
+    if (!state)
     {
         Log(LogLevel::Error, "quick save failed\n");
         return false;
     }
-    state->Finish();
     QuickState = std::move(state);
     Log(LogLevel::Info, "quick save: %u KB in %.1f ms\n", QuickState->Length() / 1024, (TimeUS() - start) / 1000.0);
     return true;
@@ -1154,13 +1231,12 @@ bool Emulator::LoadStateBuffer(void* data, u32 length, const char* what)
     const u64 start = TimeUS();
 
     // The state to go back to (Undo load, or a state that does not load).
-    auto backup = std::make_unique<Savestate>();
-    if (backup->Error || !NDS->DoSavestate(backup.get()) || backup->Error)
+    auto backup = MakeState();
+    if (!backup)
     {
         Log(LogLevel::Error, "%s: cannot keep the current state; not loaded\n", what);
         return false;
     }
-    backup->Finish();
     const u64 backedUp = TimeUS();
 
     Savestate state(data, length, false);
@@ -1173,6 +1249,7 @@ bool Emulator::LoadStateBuffer(void* data, u32 length, const char* what)
             restored ? "the game is back where it was" : "and the game could not be put back");
         return false;
     }
+    ProgressFrom(data, length);
     UndoState = std::move(backup);
     Log(LogLevel::Info, "%s: %.1f ms (keeping the earlier state %.1f ms)\n", what,
         (TimeUS() - start) / 1000.0, (backedUp - start) / 1000.0);
@@ -1191,6 +1268,7 @@ bool Emulator::UndoLoad()
         Log(LogLevel::Error, "undo load failed\n");
         return false;
     }
+    ProgressFrom(UndoState->Buffer(), UndoState->Length());
     UndoState.reset();
     Log(LogLevel::Info, "undo load: %.1f ms\n", (TimeUS() - start) / 1000.0);
     return true;
@@ -1202,13 +1280,12 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
         return false;
     LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
-    auto state = std::make_unique<Savestate>();
-    if (state->Error || !NDS->DoSavestate(state.get()) || state->Error)
+    const auto state = MakeState();
+    if (!state)
     {
         err = T("The state could not be made");
         return false;
     }
-    state->Finish();
     const u64 made = TimeUS();
 
     // A whole new file, then in place of the old one (the SD card's file

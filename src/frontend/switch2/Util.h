@@ -77,6 +77,9 @@ u64 UTCNow();
 // earlier year); empty for 0.
 std::string FormatWhen(u64 utc);
 
+// Its day with the year, as "Nov 18 2025"; empty for 0.
+std::string FormatDay(u64 utc);
+
 // A CPU core for a new worker thread, in turn among the cores this process
 // may use other than the main thread's. -2 (the default core) if there is none.
 int NextWorkerCore();

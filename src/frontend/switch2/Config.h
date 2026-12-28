@@ -85,10 +85,15 @@ enum class SettingId
     FileNames,
     ConfirmActions,
     MenuSounds,
+    CheckUpdates,
+    // RetroAchievements (the account is not a setting: Achievements)
+    Achievements,
+    AchievementProgress,
+    UnlockSound,
     Count,
 };
 
-enum class SettingCategory { Emulation, Display, Audio, Input, Performance, Interface, Count };
+enum class SettingCategory { Emulation, Display, Audio, Input, Performance, Interface, Achievements, Count };
 const char* CategoryName(SettingCategory category);
 const char* CategoryHelp(SettingCategory category);
 

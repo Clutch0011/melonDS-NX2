@@ -32,6 +32,12 @@ and play at full speed. DSi mode is experimental.
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
   Banners are read in the background and cached
+- **Updates** (About > Check for updates): whether there is a newer version, and what changed in the latest one, from
+  its release on GitHub. The app also asks GitHub once at each start (Settings > Interface > Check for updates at start
+  turns that off) and tells you with a short message and a dot on About. Nothing is installed until you press Install on
+  that page: the file is downloaded, checked against GitHub's SHA-256 and put in place, and the app starts again. The
+  version before stays next to it as `melonDS-NX2.old.nro` until the new one has shown its menu; should the new one not
+  start, start the old one from the homebrew menu and it puts itself back
 - **ROMs in .zip files** (stored or deflated): a zip with one ROM is listed as that game, a zip with several opens like
   a folder. The ROM is unzipped into memory when it starts; the zip itself is never written
 - **Internet connection** for Nintendo WFC replacement servers, as on PC melonDS: the DS's Wi-Fi traffic through the
@@ -105,6 +111,8 @@ PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives i
 | `usrcheat.dat` | Optional cheat database to import codes from (also found next to the ROM or in `sdmc:/`) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
 | `recent.txt`, `lastdir.txt`, `romcache.bin`, `rtc.bin` | Recent games, the last opened folder, the banner cache, the DS clock state |
+| `releases.cache` | The release notes as last loaded from GitHub |
+| `update.txt` | Only while an update of the app is under way: which files belong to it |
 | `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run; those of the run before are kept as `melonDS.prev.log`, `stderr.prev.log`, `stdout.prev.log`. If the app crashed or froze, `melonDS.log` says so near its top ("previous run: did NOT end normally", with the last line of the previous log): send both logs with a bug report |
 
 Booting the DS menu without a game ("Boot firmware") needs real BIOS files and a bootable DS/DS Lite firmware dump.
@@ -167,12 +175,19 @@ turns on (see `NetProbe.h`).
   based on Azahar and Citra, for the right stick's touch pointer: how it moves and its styles
 - Icon `res/switch2/icon.jpg` from [melonDS-switch](https://github.com/eadmaster/melonDS-switch) (made by daedra000)
 - [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans) (SIL Open Font License), bundled in `res/switch2/fonts/`
-- [stb_truetype](https://github.com/nothings/stb) by Sean Barrett, for font rasterization
+- [stb_truetype and stb_image](https://github.com/nothings/stb) by Sean Barrett, for font rasterization and the
+  pictures of achievements
 - [miniz](https://github.com/richgel999/miniz) by Rich Geldreich and contributors (MIT), for reading zip files
+- [curl](https://curl.se) by Daniel Stenberg and contributors (curl license), for HTTPS, in devkitPro's build for the
+  Switch
+- [rcheevos](https://github.com/RetroAchievements/rcheevos) by the RetroAchievements team (MIT), for achievements
 - [ENet](http://enet.bespin.org) by Lee Salzman (MIT), for local multiplayer over the LAN (as in upstream melonDS)
 - The OSD font of the melonDS Qt frontend, used for the performance overlay
 - [Kenney](https://kenney.nl) for the menu click (`click_003` of Interface Sounds, CC0) and the button symbols in
   Settings > Input (Input Prompts, CC0)
+- [RetroArch's assets](https://github.com/libretro/retroarch-assets) by the libretro team
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) for the sound of an unlocked achievement (`unlock.ogg`,
+  added by meleu; made mono here)
 - From upstream melonDS: Martin for GBAtek, Cydrak for the extra 3D GPU research, limittox for the icon
 
 ### References
@@ -204,4 +219,5 @@ option) any later version.
 - Images used in the Qt Input Config Dialog: see `src/frontend/qt_sdl/InputConfig/resources/LICENSE.md`
 - Noto Sans: SIL Open Font License, see `res/switch2/fonts/`
 - miniz: MIT License, see `src/frontend/switch2/third_party/miniz/LICENSE`
+- rcheevos: MIT License, see `src/frontend/switch2/third_party/rcheevos/LICENSE`
 - ENet: MIT License, see `src/frontend/switch2/third_party/enet/LICENSE`

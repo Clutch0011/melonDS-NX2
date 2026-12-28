@@ -20,16 +20,20 @@
 #define SWITCH2_LIBRARY_H
 
 #include <array>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <switch/types.h>
 
+#include "AchievementList.h"
 #include "Emulator.h"
 #include "Question.h"
+#include "ReleaseNotes.h"
 #include "RomInfo.h"
 #include "TouchScroll.h"
 #include "UiRender.h"
+#include "Updater.h"
 
 namespace Switch2
 {
@@ -42,14 +46,17 @@ class UiFont;
 // the selected game's details. Controller and touch. The settings screen
 // itself is SettingsScreen. With the Switch held in portrait the details are
 // below the list, and the pages side by side below them; its Settings page is
-// then the settings' category list itself. The plus button exits, after a
-// question.
+// then the settings' category list itself. About leads to the release notes,
+// which take its place; a newer version of the app is marked there and can be
+// installed from them. Y at a game shows its achievements in place of the list
+// and the details. The plus button exits, after a question.
 class Library
 {
 public:
-    enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit };
+    enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit, Restart };
 
-    Library(RomInfoCache& roms, UiFont& font, Config& config, const std::string& startDir);
+    Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
+            const std::string& startDir);
     ~Library();
     Library(const Library&) = delete;
     Library& operator=(const Library&) = delete;
@@ -85,11 +92,23 @@ public:
     void SetMessage(const std::string& message) { Message = message; }
     // A window over the library, until OK.
     void ShowNotice(const std::string& title, const std::string& text);
+    // A message over the list for some seconds, with a second line.
+    void ShowToast(const std::string& text, const std::string& below = "");
+    // Asks GitHub for a newer version of the app, unless Settings says not
+    // to, and tells about one with a message. Once, when the app starts.
+    void CheckForUpdates();
     void SetJITAvailable(bool available) { JITAvailable = available; }
     // The BIOS files, for the firmware page (read again when it opens).
     void SetBios(const BiosStatus& bios) { Bios = bios; }
     // The shared font check (UiFont::SharedFontSummary), for About.
     void SetSystemFonts(const std::string& summary) { SystemFonts = summary; }
+    // The game whose achievements are on the screen, for Achievements::LookAt:
+    // its ROM. Empty without one, and when its settings have none.
+    std::string AchievementsOf() const { return AchBlock().empty() ? AchRom : std::string(); }
+    void SetAchievements(Achievements::List list);
+    // An account is logged in: the footer then names the button for them,
+    // which works without one too and tells how to log in.
+    void SetHaveAccount(bool have) { HaveAccount = have; }
     // A game started: it goes to the top of Recent.
     void NoteLaunched(const std::string& path);
     // A game ended: the selected ROM's save details are read again.
@@ -157,9 +176,33 @@ private:
     };
     Shape Layout() const;
 
-    // The cursor can go into the page: a list, in portrait the settings'
-    // categories too.
-    bool HasContent() const { return IsListPage() || (CurrentPage == Page::Settings && Layout().Tall); }
+    // The cursor can go into the page: a list, the release notes, in
+    // portrait the settings' categories too.
+    bool HasContent() const
+    {
+        return IsListPage() || CurrentPage == Page::About || (CurrentPage == Page::Settings && Layout().Tall);
+    }
+    void EnterContent();
+    // On About with the cursor in the page.
+    bool AtNotes() const { return CurrentPage == Page::About && FocusOn == Focus::Content; }
+    ReleaseNotes::Area NotesArea() const;
+    // The selected game's achievements, over the page's list and panel; the
+    // cursor is in them while they are open.
+    bool AtAchievements() const { return !AchRom.empty(); }
+    void OpenAchievements();
+    void CloseAchievements();
+    // Why this game's settings show none; "" when they do.
+    std::string AchBlock() const;
+    bool AchUsable() const { return AchList.Usable() && AchBlock().empty(); }
+    Box AchArea() const;
+    void FitAchievements(float scale = 0);
+    // Sets NewVersion from the latest release as it is known now.
+    void LookForNewVersion();
+    // On the release notes, with one to install.
+    bool CanInstall() { return AtNotes() && NewVersion && !Notes.Asking() && !Notes.Failed(); }
+    void AskInstall();
+    // While the update runs, and when it has ended.
+    Action UpdateInstall(const Updater::View& update, u64 down);
     bool AtLastRow() const;
     // Recent and Games each keep their own list and position.
     bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
@@ -168,7 +211,7 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 9> MenuState() const;
+    std::array<int, 11> MenuState() const;
     std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
 
     // Lists a folder; false (and a message) if it cannot be opened, and
@@ -220,12 +263,17 @@ private:
     void DrawStatus(UiRender& ui, float x, float y, bool toLeft);
     void DrawList(UiRender& ui);
     void DrawDetail(UiRender& ui);
+    void DrawAchievements(UiRender& ui);
+    // Beside a list: how far it is, when it is longer than its space.
+    void DrawScrollBar(UiRender& ui, float x, float y, float view, float scroll, float content);
     // The panel of a page without a list: a title and a text.
     void DrawNote(UiRender& ui, const char* title, const char* text);
     void DrawSettings(UiRender& ui);
     void DrawCategories(UiRender& ui); // DrawSettings in portrait
     void DrawFirmware(UiRender& ui);
     void DrawAbout(UiRender& ui);
+    void DrawInstall(UiRender& ui, const Updater::View& update);
+    void DrawToast(UiRender& ui);
     void DrawFooter(UiRender& ui);
     // A message, or else the folder or what the page is.
     void DrawWhere(UiRender& ui, float w);
@@ -248,7 +296,21 @@ private:
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
 
-    Question Prompt;       // the plus button's, or ShowNotice's
+    ReleaseFeed& Feed;
+    Updater& Installer;
+    ReleaseNotes Notes;
+    // The version that can be installed over this one; null without one.
+    // Latest when it is newer than this app, else null.
+    const Release* NewVersion = nullptr;
+    std::shared_ptr<const Release> Latest;
+    bool TellNew = false;        // when GitHub has answered (CheckForUpdates)
+    bool InstalledShown = false; // the picture that stays while the app starts again
+
+    std::string ToastText, ToastBelow;
+    u64 ToastStartMS = 0; // 0: not drawn yet
+
+    Question Prompt;       // the plus button's, AskInstall's, or ShowNotice's
+    bool PromptInstalls = false; // it is AskInstall's
     int CategoryIndex = 0; // AtSettings
     // Where ShowSettings was called from, until the player picks a page.
     bool HaveBackPage = false;
@@ -259,6 +321,10 @@ private:
     std::string SelectedFile;
     bool SelectedHasSave = false;
     u64 SelectedSaveSize = 0, SelectedSaveTime = 0;
+
+    std::string AchRom, AchKey, AchTitle; // AtAchievements: the ROM, its Config::GameKey, its title
+    AchievementList AchList;
+    bool HaveAccount = false;
 
     std::string Message;
     std::string Launched;
@@ -274,7 +340,7 @@ private:
     TouchScroll Touch;
 
     std::vector<Hint> Hints;
-    Box StartButton, SettingsButton, PageButton;
+    Box StartButton, SettingsButton, PageButton, InstallButton, CancelButton, ToastBox;
     Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
     std::vector<Box> CategoryBoxes;
 

@@ -51,6 +51,7 @@ const Palette kDark = {
     .IconTile  = 0xFF332B2D,
     .Path      = 0xFF7CC4F5,
     .New       = 0xFF7ED389,
+    .Done      = 0xFF4DA8F0,
 };
 
 const Palette kLight = {
@@ -72,6 +73,7 @@ const Palette kLight = {
     .IconTile  = 0xFFE0D6D7,
     .Path      = 0xFF0B5C9E,
     .New       = 0xFF1C6E30,
+    .Done      = 0xFF1467B3,
 };
 
 bool IsDark = true;

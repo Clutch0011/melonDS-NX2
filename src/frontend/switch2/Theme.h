@@ -45,6 +45,7 @@ struct Palette
     u32 IconTile;  // behind ROM icons
     u32 Path;      // where a setting is, within a text ("Settings > Display")
     u32 New;       // what is new, within a text
+    u32 Done;      // an achievement that is unlocked
 };
 
 // Follows the system's theme (System Settings > Themes: Basic White or

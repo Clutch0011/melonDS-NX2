@@ -24,6 +24,8 @@
 
 #include <switch/types.h>
 
+namespace melonDS { class Savestate; }
+
 namespace Switch2
 {
 
@@ -63,6 +65,15 @@ bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture);
 
 // Deletes the state, its thumbnail and what a cut-off save left.
 bool DeleteSlot(const std::string& romPath, int slot);
+
+// How far the game's achievements are (Achievements::SaveProgress), in a
+// section of its own of the state: "RCHV", a u32 size and rcheevos's data, as
+// melonDS for Android has it. A melonDS that does not know the section skips
+// it. Before the console's own part, which ends the state.
+void AddProgress(melonDS::Savestate& state, const std::vector<u8>& progress);
+// The data in a whole state, or null if it has none (made by another version,
+// or while no achievements were there).
+const u8* FindProgress(const void* state, u32 length, u32& size);
 
 }
 

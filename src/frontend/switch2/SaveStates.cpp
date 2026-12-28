@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 
 #include "Log.h"
+#include "Savestate.h"
 #include "Util.h"
 
 namespace Switch2
@@ -46,6 +47,11 @@ constexpr char kMagic[4] = {'N', 'X', '2', 'T'};
 constexpr u32 kVersion = 1;
 constexpr size_t kHeaderSize = 32;
 constexpr size_t kPictureSize = (size_t)kThumbWidth * kThumbHeight * 4;
+
+constexpr char kProgressMagic[] = "RCHV";
+// Of a state and of each of its sections (Savestate.cpp): the magic, then the
+// length at 4, which includes the header.
+constexpr u32 kStateHeader = 16, kSectionHeader = 16;
 
 bool Stat(const std::string& path, u64& size, u64& mtime)
 {
@@ -177,5 +183,43 @@ bool DeleteSlot(const std::string& romPath, int slot)
     return remove(path.c_str()) == 0 || !FileExists(path);
 }
 
+void AddProgress(melonDS::Savestate& state, const std::vector<u8>& progress)
+{
+    if (progress.empty())
+        return;
+    u32 size = (u32)progress.size();
+    state.Section(kProgressMagic);
+    state.Var32(&size);
+    state.VarArray(const_cast<u8*>(progress.data()), size); // only read: the state is being made
 }
+
+// Not with Savestate::Section, for which a state without it is a broken one.
+const u8* FindProgress(const void* state, u32 length, u32& size)
+{
+    const u8* data = static_cast<const u8*>(state);
+    size = 0;
+    for (u32 at = kStateHeader; at < length && length - at >= kSectionHeader;)
+    {
+        u32 section;
+        memcpy(&section, data + at + 4, sizeof(section));
+        if (section < kSectionHeader || section > length - at)
+            break;
+        if (memcmp(data + at, kProgressMagic, 4) == 0)
+        {
+            const u32 room = section - kSectionHeader;
+            u32 bytes = 0;
+            if (room >= sizeof(bytes))
+                memcpy(&bytes, data + at + kSectionHeader, sizeof(bytes));
+            if (bytes == 0 || bytes > room - sizeof(bytes))
+                break;
+            size = bytes;
+            return data + at + kSectionHeader + sizeof(bytes);
+        }
+        at += section;
+    }
+    return nullptr;
+}
+
+}
+
 }

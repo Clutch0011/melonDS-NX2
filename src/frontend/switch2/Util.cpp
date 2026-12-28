@@ -200,7 +200,7 @@ u64 UTCNow()
     return utc;
 }
 
-std::string FormatWhen(u64 utc)
+static std::string FormatMoment(u64 utc, bool dayOnly)
 {
     if (utc == 0)
         return "";
@@ -253,9 +253,9 @@ std::string FormatWhen(u64 utc)
 
     char out[64];
     const bool sameYear = when.year == now.year;
-    if (sameYear && whenInfo.yday == nowInfo.yday)
+    if (!dayOnly && sameYear && whenInfo.yday == nowInfo.yday)
         snprintf(out, sizeof(out), "%s %02d:%02d", st.Today, when.hour, when.minute);
-    else if (sameYear && whenInfo.yday + 1 == nowInfo.yday)
+    else if (!dayOnly && sameYear && whenInfo.yday + 1 == nowInfo.yday)
         snprintf(out, sizeof(out), "%s %02d:%02d", st.Yesterday, when.hour, when.minute);
     else
     {
@@ -270,7 +270,7 @@ std::string FormatWhen(u64 utc)
             snprintf(date, sizeof(date), "%d%s%d%s", when.month, st.MonthMark, when.day, st.DayMark);
             break;
         }
-        if (sameYear)
+        if (!dayOnly && sameYear)
             snprintf(out, sizeof(out), "%s %02d:%02d", date, when.hour, when.minute);
         else if (st.Order == DateStyle::Cjk)
             snprintf(out, sizeof(out), "%d%s%s", when.year, st.YearMark, date);
@@ -278,6 +278,16 @@ std::string FormatWhen(u64 utc)
             snprintf(out, sizeof(out), "%s %d", date, when.year);
     }
     return out;
+}
+
+std::string FormatWhen(u64 utc)
+{
+    return FormatMoment(utc, false);
+}
+
+std::string FormatDay(u64 utc)
+{
+    return FormatMoment(utc, true);
 }
 
 u64 TimeMS()
