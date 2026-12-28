@@ -652,6 +652,7 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
                             : std::string("FreeBIOS")) +
                (nand ? std::string(", NAND ") + st.DSiNandFile : std::string(", no NAND"));
         PrepareFirmware(args.Firmware, !dsiExternal, options);
+        SetUser(args.Firmware, options.User, !dsiExternal);
         FirmwarePath = DataPath(dsiExternal ? st.DSiFirmwareFile : kWifiSettings);
         FirmwareGenerated = !dsiExternal;
         DSiArgs dsiArgs {
@@ -668,6 +669,7 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
     {
         what = dsExternal ? "DS, BIOS and firmware from files" : "DS, FreeBIOS and a generated firmware";
         PrepareFirmware(args.Firmware, !dsExternal, options);
+        SetUser(args.Firmware, options.User, !dsExternal);
         FirmwarePath = DataPath(dsExternal ? kFirmware : kWifiSettings);
         FirmwareGenerated = !dsExternal;
         NDS = std::make_unique<melonDS::NDS>(std::move(args), this);
@@ -693,7 +695,21 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
         NDS->SetNDSCart(std::move(cart));
         NDS->Reset();
     }
+    if (FileUserData)
+        FileUserData->Given(NDS->SPI.GetFirmware());
     return true;
+}
+
+void Emulator::SetUser(Firmware& firmware, const UserInfo& user, bool generated)
+{
+    FileUserData.reset();
+    auto own = std::make_unique<OwnUserData>(firmware);
+    if (!ApplyUserInfo(firmware, user, generated))
+        return;
+    if (!generated)
+        FileUserData = std::move(own);
+    Log(LogLevel::Info, "firmware: user data from the settings, language %d\n",
+        firmware.GetEffectiveUserData().Settings & 7);
 }
 
 void Emulator::CreateRenderer(const BootOptions& options)
@@ -1084,6 +1100,7 @@ void Emulator::Unload()
     MotionRead = false;
     FirmwareSave.reset();
     FirmwarePath.clear();
+    FileUserData.reset();
 }
 
 u64 Emulator::TakeRender2DTicks()
@@ -1165,8 +1182,13 @@ void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 wr
 
     if (!FirmwareGenerated)
     {
-        // A dump: all of it back to its file (as on PC).
-        FirmwareSave->RequestFlush(firmware.Buffer(), firmware.Length(), writeOffset, writeLength);
+        // A dump: all of it back to its file (as on PC), but for what the
+        // settings put in.
+        if (FileUserData)
+            FirmwareSave->RequestFlush(FileUserData->ForFile(firmware).data(), firmware.Length(), writeOffset,
+                                       writeLength);
+        else
+            FirmwareSave->RequestFlush(firmware.Buffer(), firmware.Length(), writeOffset, writeLength);
         return;
     }
 

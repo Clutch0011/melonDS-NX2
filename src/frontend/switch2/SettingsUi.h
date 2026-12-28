@@ -66,7 +66,9 @@ public:
     // PickGbaRom: A on the GBA game row; the caller shows the list of GBA
     // ROMs (GbaPicker) and gives the choice to SetGbaRom.
     // LogIn, LogOut: of RetroAchievements, on the account's row.
-    enum class Action { None, Changed, Close, PickGbaRom, LogIn, LogOut };
+    // TypeText: A on a row that is a text; the caller opens the keyboard with
+    // AskedText and gives what was typed to SetText.
+    enum class Action { None, Changed, Close, PickGbaRom, LogIn, LogOut, TypeText };
 
     SettingsScreen(UiFont& font, Config& config) : Font(font), Cfg(config) {}
 
@@ -98,6 +100,16 @@ public:
     // The RetroAchievements account as it is now; each frame.
     void SetAccount(const Achievements::Account& account);
 
+    // For the keyboard (AskText), after TypeText, and what it gave.
+    struct TextQuestion
+    {
+        const char* Header;
+        std::string Initial;
+        int MaxLength;
+    };
+    TextQuestion AskedText() const;
+    void SetText(const std::string& text);
+
     // This game's GBA ROM (Config::GbaRom), where the list opens.
     std::string GbaRom() const { return Cfg.GbaRom(GameKeyName); }
     // The ROM chosen after PickGbaRom, for this game.
@@ -107,7 +119,7 @@ private:
     // The category list, one category's settings, or (from Input) the
     // Joy-Cons with what every button does.
     enum class Level { Home, Category, Map };
-    enum class Popup { None, Choice, Number };
+    enum class Popup { None, Choice, Number, Date, Palette };
 
     struct Box
     {
@@ -125,6 +137,10 @@ private:
         // The GBA game's ROM, under GBA slot when that is a GBA game: A
         // asks the caller for the list (Action::PickGbaRom).
         bool IsGbaRom = false;
+        // A text of the DS user information (Config::UserText): A opens the
+        // keyboard (Action::TypeText).
+        bool IsText = false;
+        Config::UserTextId TextId = Config::UserTextId::Name;
         // The RetroAchievements account: A logs in or out.
         bool IsAccount = false;
         // Opens Level::Map.
@@ -201,11 +217,13 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 8> MenuState() const;
+    std::array<int, 9> MenuState() const;
     Action UpdateHome(u64 down, u64 nav);
     Action UpdateCategory(u64 down, u64 nav);
     Action UpdatePopup(u64 down, u64 nav);
     void ClosePopup(bool apply, Action& action);
+    void AddUserText(Config::UserTextId id);
+    void StepDate(int direction); // the month or the day in Popup::Date
     void HandleTouch(bool touching, float x, float y, Action& action);
     void Tap(float x, float y, Action& action);
     void TapPopup(float x, float y, Action& action);
@@ -260,10 +278,11 @@ private:
     Box BackBox; // the header: back to the list, or close
 
     Popup PopupKind = Popup::None;
-    int PopupValue = 0;    // the highlighted choice, or the number being set
+    int PopupValue = 0;    // the highlighted choice, or the number or day being set
+    int PopupField = 0;    // Popup::Date: 0 the month, 1 the day
     Box PopupBox;          // as last drawn, for touch
     float PopupItemsTop = 0;
-    Box MinusBox, PlusBox, NumberBox;
+    Box MinusBox[2], PlusBox[2], NumberBox[2]; // Popup::Date has two lines of them
 
     enum class CapturePhase { None, WaitRelease, Listen, Hold };
     CapturePhase Capture = CapturePhase::None;

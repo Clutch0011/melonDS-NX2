@@ -78,6 +78,8 @@ and play at full speed. DSi mode is experimental.
 - **Resume:** closing a game, or the app during a game, keeps your place, and the next start asks whether to go on from
   there or to start over (Settings > Emulation > Resume: off, ask or always, for all games or per game). When the game's
   save file has changed since, the game starts over, so that no save is lost
+- **DS user information:** the language (also per game), user name, message, birthday and favorite color that games read
+  from the DS (Settings > Emulation). A firmware file keeps its own
 - **Low-latency presentation:** one-frame GPU queue and automatic frame delay
 - **Audio** paced to vsync with a small (±0.5%) output-rate correction instead of waiting on the audio clock
 - **Optional maximum CPU/GPU clock** while a game is running, restored afterwards. The GPU maximum applies only while

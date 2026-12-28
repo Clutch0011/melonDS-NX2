@@ -30,6 +30,7 @@
 #include "Config.h"
 #include "Platform.h"
 #include "Microphone.h"
+#include "UserInfo.h"
 
 namespace melonDS { class NDS; class Savestate; class ARCodeFile; class Firmware; namespace NDSCart { class CartCommon; } }
 
@@ -87,6 +88,8 @@ struct BootOptions
     // (config wifi.mac_override = on); otherwise a dump keeps its own.
     std::array<u8, 6> Mac = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33};
     bool MacOverride = false;
+    // The DS's user: a firmware file keeps its own for what is left open.
+    UserInfo User;
     // The GBA slot (a DS only: the DSi has none).
     GbaSlotOptions Gba;
 };
@@ -416,6 +419,9 @@ private:
     // The hash of the cartridge's ROM with its secure area decrypted.
     std::string HashDecrypted();
 
+    // The user of the DS (BootOptions::User), into the firmware the console
+    // is made with.
+    void SetUser(melonDS::Firmware& firmware, const UserInfo& user, bool generated);
     // Makes the console (and puts the cartridge in, when there is one).
     bool CreateConsole(double audioSampleRate, const BootOptions& options,
                        std::unique_ptr<melonDS::NDSCart::CartCommon> cart, std::string& err);
@@ -469,6 +475,7 @@ private:
     std::unique_ptr<SaveManager> FirmwareSave;
     std::string FirmwarePath; // where the console's firmware is kept
     bool FirmwareGenerated = false;
+    std::unique_ptr<OwnUserData> FileUserData; // of a firmware file, while options.User is in the console's
 
     bool Stopped = false;
     std::string RomPath;

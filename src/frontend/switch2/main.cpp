@@ -175,6 +175,26 @@ BootOptions WithWifi(BootOptions o, const Config& config)
     return o;
 }
 
+// The DS's user in BootOptions, for a game (empty key: all games).
+BootOptions WithUser(BootOptions o, const Config& config, const std::string& game)
+{
+    const int language = config.Get(SettingId::UserLanguage, game);
+    const int birthday = config.Get(SettingId::UserBirthday);
+    o.User.Language = language - 1; // Auto is before Firmware::Language's
+    // Those of the menus', in the order of Switch2::Language. For Chinese and
+    // Korean English: few games know the two, and the firmware would be
+    // another console's with them (which the core's Wifi also looks at).
+    static const int kOfMenus[] = {1, 0, 2, 3, 4, 5, 1, 1};
+    static_assert(std::size(kOfMenus) == (size_t)Language::Count, "a DS language for each of the menus'");
+    o.User.BuiltInLanguage = kOfMenus[(int)UiLanguage()];
+    o.User.Color = config.Get(SettingId::UserColor) - 1;
+    o.User.Month = birthday / 100;
+    o.User.Day = birthday % 100;
+    o.User.Name = config.UserText(Config::UserTextId::Name);
+    o.User.Message = config.UserText(Config::UserTextId::Message);
+    return o;
+}
+
 // The built-in firmware's MAC address: made once per console and kept in
 // config.ini (wifi.mac), so that two consoles never share one.
 void EnsureWifiMac(Config& config)
@@ -872,7 +892,7 @@ int main(int argc, char* argv[])
         config.Save();
         const std::string key = Config::GameKeyForROM(path);
         std::string err;
-        BootOptions options = WithWifi(BootFrom(config.Effective(key)), config);
+        BootOptions options = WithUser(WithWifi(BootFrom(config.Effective(key)), config), config, key);
         options.Gba = GbaFor(config, key);
         // A ROM in a zip is unzipped first: a box with its progress, at most
         // every 150 ms, then the renderer's.
@@ -958,7 +978,7 @@ int main(int argc, char* argv[])
     {
         config.Save();
         std::string err;
-        BootOptions options = WithWifi(BootFrom(config.Effective("")), config);
+        BootOptions options = WithUser(WithWifi(BootFrom(config.Effective("")), config), config, "");
         options.Gba = GbaFor(config, "");
         noteRendererStart(options);
         if (!emu.BootFirmware(audio.SampleRate(), options, err))
@@ -1151,6 +1171,12 @@ int main(int argc, char* argv[])
             return;
         achievements.LogIn(name, password);
         std::fill(password.begin(), password.end(), '\0');
+    };
+    auto typeText = [&]()
+    {
+        const SettingsScreen::TextQuestion ask = settings.AskedText();
+        if (std::string text; AskText(ask.Header, ask.Header, ask.Initial, ask.MaxLength, TextKind::Any, text))
+            settings.SetText(text);
     };
     auto closeMenu = [&]()
     {
@@ -1456,6 +1482,8 @@ int main(int argc, char* argv[])
                     openGbaPicker(settings.GbaRom(), library->CurrentDir());
                 if (action == SettingsScreen::Action::LogIn)
                     logIn();
+                if (action == SettingsScreen::Action::TypeText)
+                    typeText();
                 if (action == SettingsScreen::Action::LogOut)
                     achievements.LogOut();
                 if (action == SettingsScreen::Action::Close)
@@ -1572,6 +1600,8 @@ int main(int argc, char* argv[])
                     openGbaPicker(settings.GbaRom(), emu.ROMPath().empty() ? std::string() : FolderOfROM(emu.ROMPath()));
                 if (action == SettingsScreen::Action::LogIn)
                     logIn();
+                if (action == SettingsScreen::Action::TypeText)
+                    typeText();
                 if (action == SettingsScreen::Action::LogOut)
                     achievements.LogOut();
                 if (action == SettingsScreen::Action::Close)
