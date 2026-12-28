@@ -421,6 +421,7 @@ const Entry kChinese[] = {
     {"Go on where you left off?", "要从上次的位置继续吗？"},
     {"Closed: %s", "关闭时间：%s"},
     {"Start over", "从头开始"},
+    {"Do not ask again", "不再询问"},
     {"The ROM is another one now", "ROM已不是原来的文件"},
     {"Started over: %s", "已从头开始：%s"},
     {"Resumed", "已从上次的位置继续"},

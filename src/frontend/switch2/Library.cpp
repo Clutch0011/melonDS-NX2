@@ -175,8 +175,8 @@ bool StatFile(const std::string& path, u64& size, u64& mtime)
 
 Library::Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
                  const std::string& startDir)
-    : Roms(roms), Font(font), Cfg(config), Feed(releases), Installer(updater), Notes(font, releases),
-      AchList(font), Marked(DataPath("favorites.txt"))
+    : Roms(roms), Font(font), Cfg(config), Marked(DataPath("favorites.txt")), Feed(releases), Installer(updater),
+      Notes(font, releases), AchList(font)
 {
     PsmReady = R_SUCCEEDED(psmInitialize());
     Marked.Load();
@@ -1080,6 +1080,8 @@ void Library::AskResume(const std::string& path, const Resume::Place& place)
     Prompt.Confirm = T("Resume");
     Prompt.Warns = false;
     Prompt.Choice = 1;
+    Prompt.Check = T("Do not ask again");
+    KeptNote.clear();
     UiRender::DeleteTexture(PlacePicture);
     if (!place.Picture.empty())
     {
@@ -1087,6 +1089,19 @@ void Library::AskResume(const std::string& path, const Resume::Place& place)
         Prompt.Picture = &PlacePicture;
     }
     Touch.Interrupt();
+}
+
+void Library::KeepAnswer(bool resume)
+{
+    const std::string game = Config::GameKeyForROM(Launched);
+    const bool own = Cfg.Overrides(SettingId::Resume, game);
+    const int choice = resume ? kResumeAlways : kResumeOff;
+    if (own)
+        Cfg.SetGame(SettingId::Resume, game, choice);
+    else
+        Cfg.Set(SettingId::Resume, choice);
+    KeptNote = std::string(T("Resume")) + ": " + T(resume ? "Always" : "Off") + " (" +
+               (own ? std::string(T("Game settings")) : std::string(T("Settings")) + " > " + T("Emulation")) + ")";
 }
 
 void Library::ShowNotice(const std::string& title, const std::string& text)
@@ -1137,7 +1152,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     // button does something (an action, or a change on screen); a tapped
     // hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 13> before = MenuState();
+    const std::array<int, 14> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     // Something else comes over the list now. A finger that is down is lifted
     // unseen there, or belongs to that when it is back here.
@@ -1157,12 +1172,12 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     return action;
 }
 
-std::array<int, 13> Library::MenuState() const
+std::array<int, 14> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
             Cfg.Get(SettingId::FileNames), CategoryIndex, (int)Prompt.Open, Prompt.Choice,
             (int)AtAchievements(), AchList.Selected(), (int)std::hash<std::string>()(Query),
-            (int)Marked.All().size()};
+            (int)Marked.All().size(), (int)Prompt.Checked};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -1185,6 +1200,8 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         if (PromptIs == PromptKind::Resume && !Prompt.Open)
         {
             UiRender::DeleteTexture(PlacePicture);
+            if (Prompt.Checked && answer != Question::Answer::Back)
+                KeepAnswer(answer == Question::Answer::Yes);
             return answer == Question::Answer::Yes  ? Action::Resume
                    : answer == Question::Answer::No ? Action::StartOver
                                                     : action;
@@ -1401,6 +1418,8 @@ void Library::Tap(float x, float y, Action& action)
     {
         if (Prompt.Tap(x, y))
             PendingDown |= HidNpadButton_A;
+        else if (Prompt.OnCheck(x, y))
+            PendingDown |= HidNpadButton_Y;
         return;
     }
     if (ToastBox.Contains(x, y))

@@ -1560,7 +1560,12 @@ int main(int argc, char* argv[])
                 launchGame(library->SelectedPath());
             }
             if (action == Library::Action::Resume || action == Library::Action::StartOver)
+            {
                 startGame(library->SelectedPath(), action == Library::Action::Resume);
+                // Why it did not go on is more to tell.
+                if (inGame && !library->AnswerKept().empty() && resumed == (action == Library::Action::Resume))
+                    showToast(library->AnswerKept(), kPlaceToastMS);
+            }
 
             if (!inGame)
             {

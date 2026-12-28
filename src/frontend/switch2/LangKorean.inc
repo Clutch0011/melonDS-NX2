@@ -421,6 +421,7 @@ const Entry kKorean[] = {
     {"Go on where you left off?", "이어서 할까요?"},
     {"Closed: %s", "종료한 때: %s"},
     {"Start over", "처음부터"},
+    {"Do not ask again", "다음부터 묻지 않기"},
     {"The ROM is another one now", "롬 파일이 바뀌었습니다"},
     {"Started over: %s", "처음부터 시작함: %s"},
     {"Resumed", "이어서 시작함"},

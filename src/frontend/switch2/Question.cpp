@@ -25,6 +25,7 @@
 #include "Lang.h"
 #include "Theme.h"
 #include "UiFont.h"
+#include "UiIcons.h"
 
 namespace Switch2
 {
@@ -35,6 +36,8 @@ Question::Answer Question::Update(u64 down, u64 nav)
         Choice = 0;
     else if (nav & (HidNpadButton_Right | HidNpadButton_StickLRight))
         Choice = Buttons() - 1;
+    if (!Check.empty() && down & HidNpadButton_Y)
+        Checked = !Checked;
     if (!(down & (HidNpadButton_A | HidNpadButton_B)))
         return Answer::None;
     Open = false;
@@ -54,6 +57,11 @@ bool Question::Tap(float x, float y)
     return false;
 }
 
+bool Question::OnCheck(float x, float y) const
+{
+    return !Check.empty() && x >= CheckX && x < CheckX + CheckW && y >= CheckY && y < CheckY + CheckH;
+}
+
 void Question::Render(UiRender& ui, UiFont& font)
 {
     const Palette& c = Theme::Colors();
@@ -63,13 +71,36 @@ void Question::Render(UiRender& ui, UiFont& font)
     const float w = 580;
     const float pictureW = Picture ? 192 : 0, pictureH = pictureW * 3 / 4, beside = Picture ? pictureW + 20 : 0;
     const float textH = std::max(font.WrappedHeight(w - 64 - beside, Text.c_str(), 16), pictureH);
-    const float h = std::max(236.f, 70 + textH + 16 + 46 + 28), x = (ui.Width() - w) / 2,
+    const float checkH = Check.empty() ? 0 : 44;
+    const float h = std::max(236.f, 70 + textH + 16 + 46 + 28) + checkH, x = (ui.Width() - w) / 2,
                 y = (ui.Height() - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
     font.Draw(ui, x + 32, y + 28, Title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
     if (Picture)
         ui.Image(*Picture, x + 32, y + 70, pictureW, pictureH);
     font.DrawWrapped(ui, x + 32 + beside, y + 70, w - 64 - beside, Text.c_str(), 16, c.Dim);
+
+    if (!Check.empty())
+    {
+        const float middle = y + h - 28 - 46 - 28, chip = 26, box = 22;
+        float at = x + 32;
+        ui.Rect(at, middle - chip / 2, chip, chip, c.Chip, chip / 2);
+        font.DrawCentered(ui, at + chip / 2, middle, 'Y', 15, c.ChipInk, FontWeight::Medium);
+        at += chip + 12;
+        if (Checked)
+        {
+            ui.Rect(at, middle - box / 2, box, box, c.Accent, 5);
+            font.DrawCentered(ui, at + box / 2, middle, UiIcons::Tick, 18, c.AccentInk);
+        }
+        else
+            ui.Outline(at, middle - box / 2, box, box, c.Dim, 5, 2);
+        at += box + 10;
+        at += font.Draw(ui, at, middle - 11, Check.c_str(), 16, c.Ink, FontWeight::Regular, x + w - 32 - at);
+        CheckX = x + 20;
+        CheckW = at + 12 - CheckX;
+        CheckY = middle - 21;
+        CheckH = 42;
+    }
 
     const char* labels[2] = {Cancel.empty() ? T("Cancel") : Cancel.c_str(), Confirm.c_str()};
     // As wide as the longer label needs (translations run longer).

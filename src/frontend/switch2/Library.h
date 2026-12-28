@@ -118,8 +118,11 @@ public:
     // A line shown in the footer, such as a load error.
     void SetMessage(const std::string& message) { Message = message; }
     // Asks whether to go on where this game was closed; Update then returns
-    // Resume or StartOver, or nothing when the player goes back.
+    // Resume or StartOver, or nothing when the player goes back. With the box
+    // ticked not to be asked again, the answer is the setting from then on.
     void AskResume(const std::string& path, const Resume::Place& place);
+    // After such an answer: a message with the setting and where it is; "" else.
+    const std::string& AnswerKept() const { return KeptNote; }
     // A window over the library, until OK.
     void ShowNotice(const std::string& title, const std::string& text);
     // A message over the list for some seconds, with a second line.
@@ -252,6 +255,9 @@ private:
     // While the update runs, and when it has ended.
     Action UpdateInstall(const Updater::View& update, u64 down);
     bool AtLastRow() const;
+    // The answer to AskResume from now on, for the game if it has the setting
+    // of its own, or for all.
+    void KeepAnswer(bool resume);
     // Recent, Games and Favorites (0, 1, 2) each keep their own list and
     // position.
     static constexpr int kLists = 3;
@@ -264,7 +270,7 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 13> MenuState() const;
+    std::array<int, 14> MenuState() const;
     std::vector<Item>& Items(int list) { return list == 0 ? RecentItems : list == 1 ? GameItems : FavoriteItems; }
     const std::vector<Item>& Items(int list) const { return const_cast<Library*>(this)->Items(list); }
     std::vector<Item>& ListItems() { return Items(ListIndex()); }
@@ -414,6 +420,7 @@ private:
     enum class PromptKind { Exit, Install, Resume };
     Question Prompt;
     PromptKind PromptIs = PromptKind::Exit;
+    std::string KeptNote; // AnswerKept
     UiTexture PlacePicture; // AskResume's
     int CategoryIndex = 0; // AtSettings
     // Where ShowSettings was called from, until the player picks a page.

@@ -421,6 +421,7 @@ const Entry kFrench[] = {
     {"Go on where you left off?", "Reprendre où vous étiez ?"},
     {"Closed: %s", "Fermé : %s"},
     {"Start over", "Du début"},
+    {"Do not ask again", "Ne plus demander"},
     {"The ROM is another one now", "La ROM n’est plus la même"},
     {"Started over: %s", "Lancé du début : %s"},
     {"Resumed", "Jeu repris"},

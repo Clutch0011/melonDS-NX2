@@ -421,6 +421,7 @@ const Entry kJapanese[] = {
     {"Go on where you left off?", "続きから始めますか？"},
     {"Closed: %s", "終了：%s"},
     {"Start over", "最初から"},
+    {"Do not ask again", "今後は確認しない"},
     {"The ROM is another one now", "ROMが別のものに変わっています"},
     {"Started over: %s", "最初から始めました：%s"},
     {"Resumed", "続きから始めました"},

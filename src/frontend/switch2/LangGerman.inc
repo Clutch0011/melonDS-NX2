@@ -421,6 +421,7 @@ const Entry kGerman[] = {
     {"Go on where you left off?", "Dort weitermachen, wo du aufgehört hast?"},
     {"Closed: %s", "Beendet: %s"},
     {"Start over", "Von vorn"},
+    {"Do not ask again", "Nicht mehr fragen"},
     {"The ROM is another one now", "Die ROM ist jetzt eine andere"},
     {"Started over: %s", "Von vorn begonnen: %s"},
     {"Resumed", "Fortgesetzt"},

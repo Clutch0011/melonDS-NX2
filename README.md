@@ -76,8 +76,8 @@ and play at full speed. DSi mode is experimental.
   frontend; codes can be imported from a `usrcheat.dat` database), close lid, reset, display layout, settings
 - **Save states** use the same file names and format as the Qt frontend (`.ml1`–`.ml8`), so they can be shared with PC
 - **Resume:** closing a game, or the app during a game, keeps your place, and the next start asks whether to go on from
-  there or to start over (Settings > Emulation > Resume: off, ask or always, for all games or per game). When the game's
-  save file has changed since, the game starts over, so that no save is lost
+  there or to start over; it can also be told not to ask again (Settings > Emulation > Resume: off, ask or always, for
+  all games or per game). When the game's save file has changed since, the game starts over, so that no save is lost
 - **Favorites:** ZL marks a game with a star, and the marked ones are together on a page of their own, whatever folder
   they are in (`favorites.txt`)
 - **Play time:** how long you have played each game, in its details and in the in-game menu (`playtime.txt`)
