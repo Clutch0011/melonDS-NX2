@@ -8,6 +8,7 @@
 
 set(SOURCES_SWITCH2
     main.cpp
+    AchievementList.cpp
     Achievements.cpp
     Badges.cpp
     ProgressTags.cpp
@@ -62,6 +63,7 @@ set(SOURCES_SWITCH2
     Network.cpp
     OnlineProbe.cpp
     Perf.cpp
+    RomHash.cpp
     Rumble.cpp
     SafeFile.cpp
     SaveManager.cpp

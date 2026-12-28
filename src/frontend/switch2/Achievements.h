@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -165,6 +166,11 @@ public:
         u32 Points = 0;
         bool Unlocked = false;
         u64 UnlockedAt = 0;   // UTC, 0 when not known
+        bool operator==(const Item& o) const
+        {
+            return Title == o.Title && Description == o.Description && Progress == o.Progress && Points == o.Points &&
+                   Unlocked == o.Unlocked && UnlockedAt == o.UnlockedAt;
+        }
     };
     // Some of them together, in this order: under way, just unlocked, almost
     // there, unlocked, locked.
@@ -174,6 +180,7 @@ public:
         int Order = 0;
         std::string Set;       // a game may have more than one set: this one's name
         std::vector<Item> Items;
+        bool operator==(const Section& o) const { return Order == o.Order && Set == o.Set && Items == o.Items; }
     };
     struct List
     {
@@ -181,8 +188,21 @@ public:
         std::string Game;
         u32 Count = 0, Unlocked = 0, Points = 0, PointsUnlocked = 0;
         std::vector<Section> Sections;
+        bool operator==(const List& o) const
+        {
+            return State == o.State && Game == o.Game && Count == o.Count && Sections == o.Sections;
+        }
     };
     List GetList();
+
+    // The same of a game that does not run, for the game list: rom is its file
+    // (also in a zip), bios7 as for HashesOfRom. Empty: none any more. What is
+    // on the card comes first, then what the server says; without an answer it
+    // is asked again after a while. This only looks: to the server the game is
+    // not being played.
+    void LookAt(const std::string& rom, const std::string& bios7 = "");
+    // How far that is, each time there is something new.
+    bool TakeLook(List& list);
     // "5 points".
     static std::string PointsText(u32 points);
 
@@ -212,6 +232,7 @@ private:
         std::string Hash;       // of the ROM it is about
         std::vector<std::string> Hashes; // of the running game
         std::string CardText;   // Login: the answer; Session: unlocks the server does not know yet
+        Http::Canceller* End = nullptr; // of a look: ends it as well
         int Status = 0;      // HTTP, or one of rcheevos's own
         std::string Body;    // or why there is none
         double MS = 0;
@@ -230,6 +251,21 @@ private:
         u64 At = 0;          // UTC, 0: not known
         bool Live = false;
         u64 NotBeforeMS = 0; // the server's answer was of no use: not again until then
+    };
+    // LookAt's work, done on the thread. It has copies of all it needs, so
+    // that it can still be at it when nobody waits for it any more.
+    struct Look
+    {
+        ~Look(); // wipes the token
+        std::string Rom, Bios7, User, Token;
+        int Login = 0;           // LoginCount then
+        Account::State Then = Account::State::LoggedOut; // User.Now then
+        std::map<u32, u64> Kept; // unlocked, not sent yet: the achievement and when
+        std::atomic<bool> Over{false};
+        Http::Canceller Cancel;
+        // Behind Lock:
+        List Now;
+        bool News = false, Refused = false; // Refused: the login
     };
     // What the server says to an unlock.
     enum class Verdict
@@ -291,6 +327,17 @@ private:
     void Write(const std::string& path, std::string text); // on the thread; empty: removes it
     static void WriteCard(const std::string& path, const std::string& text);
 
+    // Looks: DoLook and what it calls are on the thread.
+    void StartLook();
+    void EndLook();
+    void TickLook();
+    void DoLook(Http::Client& client, Look& look);
+    bool AskFor(Http::Client& client, Look& look, rc_api_request_t& request, const char* name, Call& call);
+    void Show(Look& look, List list);
+    // When each was unlocked, from the lines of a file such as SessionText.
+    static void ReadUnlocks(const std::string& text, const std::function<void(u32 id, u64 at, bool hardcore)>& each);
+    static void Arrange(List& list);
+
     void LogFrameTimes();
 
     // The thread that talks to the server, started by the first request.
@@ -323,6 +370,11 @@ private:
     int AnswerStatus = 0;           // of what it takes in
     bool SentAgain = false;       // one of rcheevos's got through after a while without a connection
 
+    std::string LookRom, LookBios7; // LookAt's
+    std::shared_ptr<Look> Looking;  // for them
+    u64 LookAgainMS = 0; // 0: not waiting
+    int LookRetries = 0;
+
     melonDS::NDS* Console = nullptr;
     std::vector<std::string> Hashes;
     size_t HashIndex = 0;
@@ -352,6 +404,7 @@ private:
     CondVar Wake;
     bool Quit = false;
     std::deque<std::unique_ptr<Call>> Queue, Done;
+    std::shared_ptr<Look> LookDue, LookNow; // for the thread, and what it is at
     std::string UnsentText; // the file's new contents, written by the thread
     bool UnsentDue = false;
     std::map<std::string, std::string> Writes; // other files, by their path; after that one

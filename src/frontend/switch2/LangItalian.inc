@@ -622,4 +622,5 @@ const Entry kItalian[] = {
     {"Kept achievements sent: %u", "Obiettivi conservati inviati: %u"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "Non ancora inviati: %u. Gli obiettivi sbloccati sono conservati sulla scheda SD e inviati quando c’è una connessione."},
     {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "Gli obiettivi sono disattivati per questo gioco. Attivali in questo menu, in Impostazioni > RetroAchievements."},
+    {"Achievements are off for this game. Switch them on in its settings (X) under RetroAchievements.", "Gli obiettivi sono disattivati per questo gioco. Attivali nelle sue impostazioni (X), in RetroAchievements."},
 };

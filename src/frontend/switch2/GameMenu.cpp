@@ -30,7 +30,6 @@
 #include "RomInfo.h"
 #include "Theme.h"
 #include "UiFont.h"
-#include "UiIcons.h"
 #include "UiSound.h"
 #include "Util.h"
 
@@ -57,10 +56,6 @@ constexpr float kRowH = 56, kRowStep = 62;
 constexpr float kDisplayRowH = 48, kDisplayStep = 51; // its rows, lower and closer together: they are many
 constexpr float kThumbH = 146, kGridRowStep = 210, kUndoH = 48;
 constexpr float kCheatRowH = 52, kCheatRowStep = 58, kCheatHeaderH = 40;
-// An achievement: the mark, then the title and the description, then its
-// points; the row's height goes with the text.
-constexpr float kAchHeaderH = 40, kAchGap = 6, kAchPad = 10, kAchMark = 26, kAchTextX = 54;
-constexpr float kAchTitle = 17, kAchText = 14;
 
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
@@ -140,8 +135,7 @@ void GameMenu::Close()
         s = SlotView();
     }
     CheatRows.clear();
-    AchRows.clear();
-    Ach = {};
+    AchList.Set({});
 }
 
 void GameMenu::SetSlot(int slot, const SaveStates::SlotInfo& info)
@@ -191,8 +185,8 @@ void GameMenu::SetTurn(int turn)
     // achievements another width.
     KeepCheatVisible();
     CheatScroll = CheatScrollTarget;
-    BuildAchRows();
-    AchScroll = AchScrollTarget;
+    FitAchievements();
+    AchList.Scroll = AchList.ScrollTarget;
 }
 
 GameMenu::Shape GameMenu::Layout(Entry page) const
@@ -226,7 +220,7 @@ GameMenu::Shape GameMenu::Layout(Entry page) const
         {
         case Entry::SaveStates: h = kPageTop + 3 * kGridRowStep + 8; break;
         case Entry::Cheats: h = std::clamp(kPageTop + CheatContentHeight() + 8 + cheatAboutH, 400.f, 1000.f); break;
-        case Entry::Achievements: h = std::clamp(kPageTop + AchContentHeight() + 16, 200.f, 1000.f); break;
+        case Entry::Achievements: h = std::clamp(kPageTop + AchList.ContentHeight() + 16, 200.f, 1000.f); break;
         case Entry::Display: h = kPageTop + kDisplayCount * kDisplayStep + 120; break;
         case Entry::GbaSlot: h = 620; break;
         default: break;
@@ -260,7 +254,7 @@ bool GameMenu::PageFocusable(Entry entry) const
     {
     case Entry::SaveStates: return Game.HasROM;
     case Entry::Cheats: return Game.HasROM;
-    case Entry::Achievements: return AchUsable();
+    case Entry::Achievements: return AchList.Usable();
     case Entry::Display: return true;
     case Entry::GbaSlot: return GbaUsable();
     default: return false;
@@ -512,109 +506,30 @@ GameMenu::Action GameMenu::ToggleCheat(int row)
 
 void GameMenu::SetAchievements(Achievements::List list)
 {
-    AchRows.clear(); // they point into the old list
-    Ach = std::move(list);
-    AchSel = 0;
-    AchScroll = AchScrollTarget = 0;
-    BuildAchRows();
-    SelectAch(0);
-    if (Selected == Entry::Achievements && !AchUsable())
+    Touch.Stop();
+    AchList.Set(std::move(list));
+    FitAchievements();
+    if (Selected == Entry::Achievements && !AchList.Usable())
         FocusOn = Focus::Entries;
 }
 
 std::string GameMenu::AchNote() const
 {
     using State = Achievements::GameState;
-    switch (Ach.State)
-    {
-    case State::LoggedOut:
-        return T("Achievements need an account at RetroAchievements: log in under Settings > RetroAchievements in the "
-                 "main menu.");
-    case State::Off:
-        if (Cfg.Overrides(SettingId::Achievements, Game.GameKey))
-            return T("Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.");
-        return T("Achievements are off. Switch them on under Settings > RetroAchievements in the main menu.");
-    case State::Loading:
-        return T("Loading this game's achievements\xE2\x80\xA6");
-    case State::Waiting:
-        return T("No connection to RetroAchievements; trying again");
-    case State::Ready:
-        return TF("%s has no achievements yet", Ach.Game.c_str());
-    default:
-        if (!Game.HasROM)
-            return T("Achievements need a game.");
-        if (!Gba.Available)
-            return T("There are no achievements in DSi mode.");
-        return T("RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a "
-                 "patched ROM or another version of the game may be unknown.");
-    }
+    if (AchievementsState() == State::Off && Cfg.Overrides(SettingId::Achievements, Game.GameKey))
+        return T("Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.");
+    if (AchievementsState() == State::None && !Game.HasROM)
+        return T("Achievements need a game.");
+    if (AchievementsState() == State::None && !Gba.Available)
+        return T("There are no achievements in DSi mode.");
+    return AchList.Note();
 }
 
-void GameMenu::BuildAchRows()
+void GameMenu::FitAchievements(float scale)
 {
-    AchRows.clear();
-    if (!AchUsable())
-        return;
-    const float rowW = Layout(Entry::Achievements).Card.W - 32;
-    float y = 0;
-    for (const Achievements::Section& section : Ach.Sections)
-    {
-        AchRow header;
-        header.Header = &section;
-        header.Y = AchRows.empty() ? 0 : y + 6;
-        header.H = kAchHeaderH;
-        y = header.Y + header.H;
-        AchRows.push_back(std::move(header));
-        for (const Achievements::Item& item : section.Items)
-        {
-            AchRow row;
-            row.Item = &item;
-            row.Points = Achievements::PointsText(item.Points);
-            row.Side = item.Unlocked ? FormatWhen(item.UnlockedAt) : item.Progress;
-            const float side = std::max(Font.Measure(row.Points.c_str(), kAchText),
-                                        Font.Measure(row.Side.c_str(), kAchText, FontWeight::Medium));
-            row.TextW = rowW - kAchTextX - 20 - side - 16;
-            float h = Font.WrappedHeight(row.TextW, item.Title.c_str(), kAchTitle, FontWeight::Medium);
-            if (!item.Description.empty())
-                h += 2 + Font.WrappedHeight(row.TextW, item.Description.c_str(), kAchText);
-            row.Y = y;
-            row.H = 2 * kAchPad + h;
-            y += row.H + kAchGap;
-            AchRows.push_back(std::move(row));
-        }
-    }
-    KeepAchVisible();
-}
-
-float GameMenu::AchViewHeight() const
-{
+    AchList.Fit(Layout(Entry::Achievements).Card.W - 32, scale);
     const Shape s = Layout(Entry::Achievements);
-    return s.ListBottom - s.ListTop;
-}
-
-float GameMenu::AchMaxScroll() const
-{
-    return std::max(0.f, AchContentHeight() - AchViewHeight());
-}
-
-// The row, or the one below a heading.
-void GameMenu::SelectAch(int row)
-{
-    if (AchRows.empty())
-        return;
-    row = std::clamp(row, 0, (int)AchRows.size() - 1);
-    AchSel = AchRows[row].Header ? row + 1 : row; // a heading has at least one
-    KeepAchVisible();
-}
-
-void GameMenu::KeepAchVisible()
-{
-    if (AchSel < 0 || AchSel >= (int)AchRows.size())
-        return;
-    // With the heading above its first one.
-    const bool first = AchSel > 0 && AchRows[AchSel - 1].Header;
-    KeepVisible(AchRows[first ? AchSel - 1 : AchSel].Y, AchRows[AchSel].Y + AchRows[AchSel].H, AchScrollTarget,
-                AchViewHeight(), AchMaxScroll());
+    AchList.SetView(s.ListBottom - s.ListTop);
 }
 
 // ---------------------------------------------------------------- display
@@ -712,7 +627,7 @@ GameMenu::Action GameMenu::Activate(Entry entry)
             FocusOn = Focus::Page;
         return Action::None;
     case Entry::Achievements:
-        if (AchUsable()) // otherwise the note beside or above the list tells why
+        if (AchList.Usable()) // otherwise the note beside or above the list tells why
             FocusOn = Focus::Page;
         return Action::None;
     case Entry::Lid:
@@ -772,7 +687,7 @@ GameMenu::Action GameMenu::Update(u64 down, u64 held, bool touching, float touch
 
 std::array<int, 9> GameMenu::MenuState() const
 {
-    return {(int)Prompt.Open, Prompt.Choice, (int)FocusOn, (int)Selected, SlotSel, CheatSel, AchSel, DisplaySel, GbaSel};
+    return {(int)Prompt.Open, Prompt.Choice, (int)FocusOn, (int)Selected, SlotSel, CheatSel, AchList.Selected(), DisplaySel, GbaSel};
 }
 
 GameMenu::Action GameMenu::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -956,25 +871,12 @@ GameMenu::Action GameMenu::UpdateAchievements(u64 down, u64 nav)
         FocusOn = Focus::Entries;
         return Action::None;
     }
-    const int rows = (int)AchRows.size();
-    if (nav & kUp)
-    {
-        // The top of the list shows its heading.
-        if (AchSel > 1)
-            SelectAch(AchRows[AchSel - 1].Header ? AchSel - 2 : AchSel - 1);
-    }
-    else if (nav & kDown)
-        SelectAch(AchSel + 1);
+    if (nav & (kUp | kDown | kPageUp | kPageDown))
+        Touch.Stop();
+    if (nav & (kUp | kDown))
+        AchList.Move(nav & kUp ? -1 : 1);
     else if (nav & (kPageUp | kPageDown))
-    {
-        // As far as the list shows, and at least one row.
-        const int step = (nav & kPageUp) ? -1 : 1;
-        const float from = AchRows[AchSel].Y, view = AchViewHeight();
-        int row = AchSel + step;
-        while (row + step >= 0 && row + step < rows && fabsf(AchRows[row + step].Y - from) < view - AchRows[row + step].H)
-            row += step;
-        SelectAch(row);
-    }
+        AchList.MovePage(nav & kPageUp ? -1 : 1);
     return Action::None;
 }
 
@@ -1049,13 +951,13 @@ void GameMenu::HandleTouch(bool touching, float x, float y, Action& action)
     // The lists of codes and of achievements scroll by dragging.
     const bool ach = Selected == Entry::Achievements;
     TouchScroll::Area list = {};
-    if ((ach ? AchUsable() : Selected == Entry::Cheats) && PageShown() && !Prompt.Open)
+    if ((ach ? AchList.Usable() : Selected == Entry::Cheats) && PageShown() && !Prompt.Open)
     {
         const Shape s = Layout();
         list = {s.Card.X, s.ListTop, s.Card.W, s.ListBottom - s.ListTop};
     }
-    if (Touch.Update(touching, x, y, list, ach ? &AchScroll : &CheatScroll, ach ? &AchScrollTarget : &CheatScrollTarget,
-                     ach ? AchMaxScroll() : CheatMaxScroll()))
+    if (Touch.Update(touching, x, y, list, ach ? &AchList.Scroll : &CheatScroll,
+                     ach ? &AchList.ScrollTarget : &CheatScrollTarget, ach ? AchList.MaxScroll() : CheatMaxScroll()))
         Tap(Touch.StartX, Touch.StartY, action);
 }
 
@@ -1143,21 +1045,12 @@ void GameMenu::Tap(float x, float y, Action& action)
         return;
     }
     case Entry::Achievements:
-    {
-        if (y < s.ListTop || y >= s.ListBottom)
-            return;
-        const float offset = y - s.ListTop + AchScroll;
-        for (int i = 0; i < (int)AchRows.size(); i++)
+        if (AchList.SelectAt(y - s.ListTop))
         {
-            if (AchRows[i].Item && offset >= AchRows[i].Y && offset < AchRows[i].Y + AchRows[i].H)
-            {
-                FocusOn = Focus::Page;
-                SelectAch(i);
-                return;
-            }
+            Touch.Stop();
+            FocusOn = Focus::Page;
         }
         return;
-    }
     case Entry::Display:
     {
         const float top = s.Card.Y + kPageTop;
@@ -1206,14 +1099,9 @@ void GameMenu::Tap(float x, float y, Action& action)
 void GameMenu::Render(UiRender& ui)
 {
     Font.SetScale(ui.Scale());
-    if (AchScale != ui.Scale())
-    {
-        // Another number of pixels: the text may break elsewhere.
-        AchScale = ui.Scale();
-        BuildAchRows();
-    }
+    FitAchievements(ui.Scale()); // with another number of pixels the text may break elsewhere
     if (Selected == Entry::Achievements)
-        Touch.Step(AchScroll, AchScrollTarget, AchMaxScroll());
+        Touch.Step(AchList.Scroll, AchList.ScrollTarget, AchList.MaxScroll());
     else
         Touch.Step(CheatScroll, CheatScrollTarget, CheatMaxScroll());
     if (!Message.empty() && TimeMS() >= MessageUntilMS)
@@ -1235,7 +1123,7 @@ void GameMenu::Render(UiRender& ui)
             DrawCheats(ui, FocusOn == Focus::Page);
         break;
     case Entry::Achievements:
-        if (!AchUsable())
+        if (!AchList.Usable())
             DrawNote(ui, T("Achievements"), AchNote());
         else if (page)
             DrawAchievements(ui, FocusOn == Focus::Page);
@@ -1330,9 +1218,9 @@ void GameMenu::DrawEntries(UiRender& ui)
                 value = T(!Game.Cheats ? "No file" : (CheatsOn() ? "On" : "Off"));
             break;
         case Entry::Achievements:
-            if (AchUsable())
-                value = std::to_string(Ach.Unlocked) + " / " + std::to_string(Ach.Count);
-            else if (Ach.State == Achievements::GameState::Off)
+            if (AchList.Usable())
+                value = std::to_string(AchList.Get().Unlocked) + " / " + std::to_string(AchList.Get().Count);
+            else if (AchievementsState() == Achievements::GameState::Off)
                 value = T("Off");
             break;
         case Entry::Display:
@@ -1367,7 +1255,7 @@ void GameMenu::DrawEntries(UiRender& ui)
             right -= 12;
         }
         const bool dim = (((Entry)i == Entry::SaveStates || (Entry)i == Entry::Cheats) && !Game.HasROM) ||
-                         ((Entry)i == Entry::Achievements && !AchUsable()) ||
+                         ((Entry)i == Entry::Achievements && !AchList.Usable()) ||
                          ((Entry)i == Entry::GbaSlot && !GbaUsable());
         const u32 ink = (Entry)i == Entry::CloseGame ? c.Warn : (dim ? c.Faint : c.Ink);
         Font.Draw(ui, x + 22, y + 12, EntryName(i, LidClosed), 18, current ? c.Accent : ink,
@@ -1592,53 +1480,9 @@ void GameMenu::DrawAchievements(UiRender& ui, bool focused)
     const Palette& c = Theme::Colors();
     const Shape g = Layout();
     DrawCard(ui, g, T("Achievements"));
-    const std::string sum = TF("%u of %u unlocked \xC2\xB7 %u of %u points", Ach.Unlocked, Ach.Count,
-                               Ach.PointsUnlocked, Ach.Points);
-    Font.Draw(ui, g.Card.X + 28, g.Card.Y + 56, sum.c_str(), 14, c.Dim, FontWeight::Regular, g.Card.W - 56);
-
-    const float rowX = g.Card.X + 16, rowW = g.Card.W - 32, right = rowX + rowW - 20;
-    ui.PushClip(g.Card.X, g.ListTop - 6, g.Card.W, g.ListBottom - g.ListTop + 12);
-    for (int i = 0; i < (int)AchRows.size(); i++)
-    {
-        const AchRow& r = AchRows[i];
-        const float y = g.ListTop + r.Y - AchScroll;
-        if (y + r.H < g.ListTop - 6)
-            continue;
-        if (y > g.ListBottom + 6)
-            break;
-        if (r.Header)
-        {
-            std::string name = T(r.Header->Name);
-            if (!r.Header->Set.empty())
-                name = r.Header->Set + " \xC2\xB7 " + name;
-            name += " (" + std::to_string(r.Header->Items.size()) + ")";
-            Font.Draw(ui, rowX + 8, y + 12, name.c_str(), 15, c.Dim, FontWeight::Medium, rowW - 16);
-            continue;
-        }
-        if (focused && i == AchSel && !Prompt.Open)
-        {
-            ui.Rect(rowX, y, rowW, r.H, c.Selection, 12);
-            ui.Outline(rowX - 3, y - 3, rowW + 6, r.H + 6, c.Accent, 15, 3);
-        }
-        const float mx = rowX + 14, my = y + (r.H - kAchMark) / 2;
-        if (r.Item->Unlocked)
-        {
-            ui.Rect(mx, my, kAchMark, kAchMark, c.Done, kAchMark / 2);
-            Font.DrawCentered(ui, mx + kAchMark / 2, my + kAchMark / 2, UiIcons::Tick, 20, c.AccentInk);
-        }
-        else
-            ui.Outline(mx, my, kAchMark, kAchMark, c.Faint, kAchMark / 2, 2);
-        const float ty = Font.DrawWrapped(ui, rowX + kAchTextX, y + kAchPad, r.TextW, r.Item->Title.c_str(), kAchTitle,
-                                          c.Ink, FontWeight::Medium);
-        if (!r.Item->Description.empty())
-            Font.DrawWrapped(ui, rowX + kAchTextX, ty + 2, r.TextW, r.Item->Description.c_str(), kAchText, c.Dim);
-        Font.Draw(ui, right - Font.Measure(r.Points.c_str(), kAchText), y + kAchPad + 3, r.Points.c_str(), kAchText, c.Dim);
-        if (!r.Side.empty())
-            Font.Draw(ui, right - Font.Measure(r.Side.c_str(), kAchText, FontWeight::Medium), ty + 2, r.Side.c_str(), kAchText,
-                      r.Item->Unlocked ? c.Dim : c.Accent, FontWeight::Medium);
-    }
-    ui.PopClip();
-    DrawScrollBar(ui, g, AchScroll, AchContentHeight());
+    Font.Draw(ui, g.Card.X + 28, g.Card.Y + 56, AchList.Summary().c_str(), 14, c.Dim, FontWeight::Regular, g.Card.W - 56);
+    AchList.Render(ui, g.Card.X + 16, g.ListTop, focused && !Prompt.Open);
+    DrawScrollBar(ui, g, AchList.Scroll, AchList.ContentHeight());
 }
 
 void GameMenu::DrawDisplay(UiRender& ui, bool focused)

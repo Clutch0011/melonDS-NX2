@@ -22,11 +22,14 @@
 #include "Log.h"
 #include "NDS.h"
 #include "Network.h"
+#include "RomHash.h"
 #include "SafeFile.h"
 #include "Util.h"
 
 #include <algorithm>
 #include <ctype.h>
+#include <iterator>
+#include <set>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -631,20 +634,12 @@ bool Achievements::AnswerFromCard(Call& call)
             text.compare(0, strlen(kSessionHead), kSessionHead) != 0)
             return false;
         text += call.CardText;
-        // Lines of the achievement, the time, and 1 for one of the hardcore mode.
         std::string unlocks[2];
-        for (const char* line = strchr(text.c_str(), '\n'); line; line = strchr(line + 1, '\n'))
-        {
-            char *p, *q, *end;
-            const unsigned long id = strtoul(line + 1, &p, 10);
-            const unsigned long long when = std::min(strtoull(p, &q, 10), 0xFFFFFFFFFFull); // of a damaged file
-            const long hardcore = strtol(q, &end, 10);
-            if (!id || p == q || q == end)
-                continue;
-            std::string& list = unlocks[hardcore != 0];
+        ReadUnlocks(text, [&](u32 id, u64 when, bool hardcore) {
+            std::string& list = unlocks[hardcore];
             list += std::string(list.empty() ? "" : ",") + "{\"ID\":" + std::to_string(id) + ",\"When\":" +
                     std::to_string(when) + "}";
-        }
+        });
         body = "{\"Success\":true,\"Unlocks\":[" + unlocks[0] + "],\"HardcoreUnlocks\":[" + unlocks[1] + "]}";
         break;
     }
@@ -654,6 +649,21 @@ bool Achievements::AnswerFromCard(Call& call)
     call.FromCard = true;
     call.MS = (TimeUS() - start) / 1000.0;
     return true;
+}
+
+// After the first line, each has the achievement, the time, and 1 for one of
+// the hardcore mode.
+void Achievements::ReadUnlocks(const std::string& text, const std::function<void(u32, u64, bool)>& each)
+{
+    for (const char* line = strchr(text.c_str(), '\n'); line; line = strchr(line + 1, '\n'))
+    {
+        char *p, *q, *end;
+        const unsigned long id = strtoul(line + 1, &p, 10);
+        const unsigned long long when = std::min(strtoull(p, &q, 10), 0xFFFFFFFFFFull); // of a damaged file
+        const long hardcore = strtol(q, &end, 10);
+        if (id && p != q && q != end)
+            each((u32)id, when, hardcore != 0);
+    }
 }
 
 void Achievements::KeepSession(const Call& call)
@@ -752,6 +762,7 @@ void Achievements::SetEnabled(bool on)
 
 void Achievements::StartGame(melonDS::NDS* nds, const std::vector<std::string>& hashes)
 {
+    LookAt("");
     StopGame();
     Console = nds;
     Hashes = hashes;
@@ -1025,6 +1036,7 @@ void Achievements::Tick()
         rc_client_idle(Client); // what rcheevos sends again
     if (Frames && TimeMS() - FramesAt >= kReportMS)
         LogFrameTimes();
+    TickLook();
 }
 
 bool Achievements::TakeMessage(Message& message)
@@ -1150,6 +1162,12 @@ Achievements::List Achievements::GetList()
     }
     rc_client_destroy_achievement_list(list);
 
+    Arrange(out);
+    return out;
+}
+
+void Achievements::Arrange(List& list)
+{
     // rcheevos has the unlocked ones last. Here they come before the locked
     // ones; one set after the other, what all sets share first.
     std::vector<std::string> sets;
@@ -1159,13 +1177,12 @@ Achievements::List Achievements::GetList()
         const auto at = std::find(sets.begin(), sets.end(), section.Set);
         return (size_t)(at - sets.begin()) + 1;
     };
-    for (const Section& section : out.Sections)
+    for (const Section& section : list.Sections)
         if (set(section) > sets.size())
             sets.push_back(section.Set);
-    std::stable_sort(out.Sections.begin(), out.Sections.end(), [&](const Section& a, const Section& b) {
+    std::stable_sort(list.Sections.begin(), list.Sections.end(), [&](const Section& a, const Section& b) {
         return std::make_pair(set(a), a.Order) < std::make_pair(set(b), b.Order);
     });
-    return out;
 }
 
 std::string Achievements::PointsText(u32 points)
@@ -1435,7 +1452,13 @@ void Achievements::StopWorker()
     // Again every 50 ms: a cancel that comes just before the DNS lookup it
     // is for may have no effect.
     do
+    {
         Cancel.Cancel();
+        mutexLock(&Lock);
+        if (LookNow)
+            LookNow->Cancel.Cancel();
+        mutexUnlock(&Lock);
+    }
     while (waitSingleHandle(Worker.handle, 50'000'000) == KERNELRESULT(TimedOut));
     threadWaitForExit(&Worker);
     UnregisterThread(Worker.handle);
@@ -1481,12 +1504,23 @@ void Achievements::Run()
             mutexLock(&Lock);
             continue;
         }
+        if (Queue.empty() && LookDue)
+        {
+            LookNow = std::move(LookDue);
+            mutexUnlock(&Lock);
+            if (!client)
+                client = std::make_unique<Http::Client>();
+            DoLook(*client, *LookNow);
+            mutexLock(&Lock);
+            LookNow.reset();
+            continue;
+        }
         if (Queue.empty())
         {
             if (!client)
                 condvarWait(&Wake, &Lock);
             else if (R_FAILED(condvarWaitTimeout(&Wake, &Lock, kIdleNS)) && Queue.empty() && !UnsentDue &&
-                     Writes.empty())
+                     Writes.empty() && !LookDue)
             {
                 mutexUnlock(&Lock);
                 client.reset();
@@ -1526,7 +1560,7 @@ void Achievements::Perform(Http::Client& client, Call& call)
         request.PostData = std::move(call.Post);
         if (!call.ContentType.empty())
             request.Headers.push_back("Content-Type: " + call.ContentType);
-        request.Cancel = &Cancel;
+        request.Cancel = call.End ? call.End : &Cancel;
         client.Perform(request, response);
         Wipe(request.PostData);
         Wipe(request.Url);
@@ -1553,6 +1587,7 @@ void Achievements::Stop()
 {
     Pictures.Stop();
     Ending = true;
+    LookAt("");
     StopGame();
     const u64 start = TimeMS();
     while (Unlocks > 0 && TimeMS() - start < kExitWaitMS)
@@ -1606,6 +1641,312 @@ void Achievements::Stop()
     if (!Unsent.empty())
         LogPrint("achievements: %zu are kept to be sent another time\n", Unsent.size());
     Ending = Stopping = false;
+}
+
+// ------------------------------------------------- A game that does not run
+
+Achievements::Look::~Look()
+{
+    Wipe(Token);
+}
+
+void Achievements::LookAt(const std::string& rom, const std::string& bios7)
+{
+    if (rom == LookRom)
+        return;
+    EndLook();
+    LookRom = rom;
+    LookBios7 = bios7;
+    LookAgainMS = 0;
+    LookRetries = 0;
+    if (!rom.empty())
+        StartLook();
+}
+
+void Achievements::EndLook()
+{
+    if (Looking)
+    {
+        Looking->Over = true;
+        Looking->Cancel.Cancel();
+        Looking.reset();
+    }
+    mutexLock(&Lock);
+    LookDue.reset();
+    mutexUnlock(&Lock);
+}
+
+void Achievements::StartLook()
+{
+    EndLook();
+    auto look = std::make_shared<Look>();
+    look->Login = LoginCount;
+    look->Then = User.Now;
+    look->Now.State = User.Now == Account::State::LoggedOut ? GameState::LoggedOut
+                      : LookRetries                         ? GameState::Waiting
+                                                            : GameState::Loading;
+    look->News = !LookRetries;
+    Looking = look;
+    if (User.Now != Account::State::LoggedIn || Token.empty() || Ending)
+        return;
+    look->Rom = LookRom;
+    look->Bios7 = LookBios7;
+    look->User = UserName;
+    look->Token = Token;
+    for (const Kept& kept : Unsent)
+        if (SameUser(kept.User, UserName))
+            look->Kept[kept.ID] = kept.At;
+    if (!StartWorker())
+        return;
+    mutexLock(&Lock);
+    LookDue = look;
+    condvarWakeOne(&Wake);
+    mutexUnlock(&Lock);
+}
+
+void Achievements::TickLook()
+{
+    mutexLock(&Lock);
+    // Again each time: a cancel just before a DNS lookup may have no effect.
+    if (LookNow && LookNow->Over)
+        LookNow->Cancel.Cancel();
+    const bool refused = Looking && Looking->Refused;
+    const bool waiting = Looking && Looking->Now.State == GameState::Waiting && LookNow != Looking && LookDue != Looking;
+    if (refused)
+        Looking->Refused = false;
+    mutexUnlock(&Lock);
+    if (refused && Looking->Login == LoginCount && User.Now == Account::State::LoggedIn)
+        EndLogin();
+    if (Looking && (Looking->Login != LoginCount || Looking->Then != User.Now))
+    {
+        LookAgainMS = 0;
+        LookRetries = 0;
+        StartLook(); // logged in or out since then
+        return;
+    }
+    if (!waiting)
+        return;
+    if (!LookAgainMS)
+        LookAgainMS = TimeMS() + kRetryMS[std::min<size_t>(LookRetries, std::size(kRetryMS) - 1)];
+    else if (TimeMS() >= LookAgainMS)
+    {
+        LookAgainMS = 0;
+        LookRetries++;
+        StartLook();
+    }
+}
+
+bool Achievements::TakeLook(List& list)
+{
+    if (!Looking)
+        return false;
+    mutexLock(&Lock);
+    const bool news = Looking->News;
+    if (news)
+        list = Looking->Now;
+    Looking->News = false;
+    mutexUnlock(&Lock);
+    return news;
+}
+
+void Achievements::Show(Look& look, List list)
+{
+    mutexLock(&Lock);
+    if (!(look.Now == list))
+    {
+        look.Now = std::move(list);
+        look.News = true;
+    }
+    mutexUnlock(&Lock);
+}
+
+// False when that is the end of it: no answer, or none that is of use.
+bool Achievements::AskFor(Http::Client& client, Look& look, rc_api_request_t& request, const char* name, Call& call)
+{
+    call = Call();
+    call.Name = name;
+    call.Url = request.url;
+    if (request.post_data)
+        call.Post = request.post_data;
+    if (request.content_type)
+        call.ContentType = request.content_type;
+    call.End = &look.Cancel;
+    rc_api_destroy_request(&request);
+    if (look.Over)
+        return false;
+    Perform(client, call);
+    if (look.Over)
+        return false;
+    if (call.Status > 0)
+        LogPrint("achievements: a look: %s: HTTP %d, %zu bytes in %.0f ms\n", name, call.Status, call.Body.size(), call.MS);
+    else
+        LogPrint("achievements: a look: %s: no answer: %s (after %.0f ms)\n", name, call.Body.c_str(), call.MS);
+    if (call.Status == 401)
+    {
+        mutexLock(&Lock);
+        look.Refused = true;
+        mutexUnlock(&Lock);
+    }
+    return call.Status == 200 || call.Status == 404;
+}
+
+void Achievements::DoLook(Http::Client& client, Look& look)
+{
+    // The unlocked ones of a set, and when.
+    using Unlocks = std::map<u32, u64>;
+    // The list, as GetList has it for a game that runs; false when the text
+    // is not a set of achievements.
+    struct Sets
+    {
+        rc_api_fetch_game_sets_response_t R = {};
+        bool Good = false, Unknown = false;
+        Sets(const std::string& body, int status)
+        {
+            rc_api_server_response_t response = {};
+            response.body = body.c_str();
+            response.body_length = body.size();
+            response.http_status_code = status;
+            const int result = rc_api_process_fetch_game_sets_server_response(&R, &response);
+            Good = result == RC_OK && R.response.succeeded && R.id != 0;
+            Unknown = result == RC_NOT_FOUND || (result == RC_OK && R.response.succeeded && R.id == 0);
+        }
+        ~Sets() { rc_api_destroy_fetch_game_sets_response(&R); }
+        Sets(const Sets&) = delete;
+        Sets& operator=(const Sets&) = delete;
+    };
+    auto listOf = [&](const Sets& sets, const Unlocks& unlocked) {
+        List list;
+        list.State = GameState::Ready;
+        list.Game = sets.R.title ? sets.R.title : "";
+        for (u32 s = 0; s < sets.R.num_sets; s++)
+        {
+            const rc_api_achievement_set_definition_t& set = sets.R.sets[s];
+            Section sections[] = {{"Not sent yet", 3}, {"Unlocked", 4}, {"Locked", 5}};
+            for (u32 i = 0; i < set.num_achievements; i++)
+            {
+                const rc_api_achievement_definition_t& a = set.achievements[i];
+                if (a.category != RC_ACHIEVEMENT_CATEGORY_CORE || a.id >= kServerNoteID)
+                    continue;
+                Item item;
+                item.Title = a.title ? a.title : "";
+                item.Description = a.description ? a.description : "";
+                item.Points = a.points;
+                const auto kept = look.Kept.find(a.id);
+                const auto known = unlocked.find(a.id);
+                item.Unlocked = kept != look.Kept.end() || known != unlocked.end();
+                list.Count++;
+                list.Points += a.points;
+                if (item.Unlocked)
+                {
+                    item.UnlockedAt = kept != look.Kept.end() ? kept->second : known->second;
+                    list.Unlocked++;
+                    list.PointsUnlocked += a.points;
+                }
+                sections[kept != look.Kept.end() ? 0 : item.Unlocked ? 1 : 2].Items.push_back(std::move(item));
+            }
+            for (Section& section : sections)
+            {
+                if (section.Items.empty())
+                    continue;
+                if (sets.R.num_sets > 1 && set.title && section.Order != 3)
+                    section.Set = set.title;
+                list.Sections.push_back(std::move(section));
+            }
+        }
+        Arrange(list);
+        return list;
+    };
+
+    const std::vector<std::string> hashes = HashesOfRom(look.Rom, look.Bios7);
+    if (look.Over)
+        return;
+    List note;
+    if (hashes.empty())
+    {
+        note.State = GameState::Unknown;
+        Show(look, note);
+        return;
+    }
+
+    // What an earlier start of the game left on the card.
+    bool shown = false;
+    std::map<std::string, Unlocks> dates; // by the hash; the server does not tell them here
+    for (const std::string& hash : hashes)
+    {
+        const std::string setPath = SetPath(hash), sessionPath = SessionPath(hash, look.User);
+        RecoverFile(setPath);
+        RecoverFile(sessionPath);
+        std::string set, session;
+        if (!ReadWhole(setPath, set) || !ReadWhole(sessionPath, session) ||
+            session.compare(0, strlen(kSessionHead), kSessionHead) != 0)
+            continue;
+        ReadUnlocks(session, [&](u32 id, u64 at, bool) { dates[hash].emplace(id, at); });
+        const Sets sets(set, 200);
+        if (!sets.Good || shown)
+            continue;
+        Show(look, listOf(sets, dates[hash]));
+        shown = true;
+    }
+
+    Call call;
+    size_t unknown = 0;
+    for (const std::string& hash : hashes)
+    {
+        rc_api_fetch_game_sets_request_t ask = {};
+        ask.username = look.User.c_str();
+        ask.api_token = look.Token.c_str();
+        ask.game_hash = hash.c_str();
+        rc_api_request_t request;
+        if (rc_api_init_fetch_game_sets_request(&request, &ask) != RC_OK ||
+            !AskFor(client, look, request, "achievementsets", call))
+            break;
+        const Sets sets(call.Body, call.Status);
+        if (sets.Unknown)
+        {
+            unknown++;
+            continue;
+        }
+        if (!sets.Good)
+            break;
+
+        Unlocks unlocked;
+        std::set<u32> asked; // most games have one set
+        bool all = true;
+        for (u32 s = 0; s < sets.R.num_sets && all; s++)
+        {
+            const u32 game = sets.R.sets[s].game_id ? sets.R.sets[s].game_id : sets.R.id;
+            if (!sets.R.sets[s].num_achievements || !asked.insert(game).second)
+                continue;
+            rc_api_fetch_user_unlocks_request_t which = {};
+            which.username = look.User.c_str();
+            which.api_token = look.Token.c_str();
+            which.game_id = game;
+            rc_api_fetch_user_unlocks_response_t have = {};
+            all = rc_api_init_fetch_user_unlocks_request(&request, &which) == RC_OK &&
+                  AskFor(client, look, request, "unlocks", call);
+            if (!all)
+                break;
+            rc_api_server_response_t response = {};
+            response.body = call.Body.c_str();
+            response.body_length = call.Body.size();
+            response.http_status_code = call.Status;
+            all = rc_api_process_fetch_user_unlocks_server_response(&have, &response) == RC_OK && have.response.succeeded;
+            for (u32 i = 0; all && i < have.num_achievement_ids; i++)
+            {
+                const auto date = dates[hash].find(have.achievement_ids[i]);
+                unlocked[have.achievement_ids[i]] = date == dates[hash].end() ? 0 : date->second;
+            }
+            rc_api_destroy_fetch_user_unlocks_response(&have);
+        }
+        if (!all)
+            break;
+        Show(look, listOf(sets, unlocked));
+        return;
+    }
+    if (look.Over || shown)
+        return;
+    note.State = unknown == hashes.size() ? GameState::Unknown : GameState::Waiting;
+    Show(look, note);
 }
 
 // --------------------------------------------------------------------- Hash

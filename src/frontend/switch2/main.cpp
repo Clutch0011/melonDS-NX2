@@ -1048,6 +1048,14 @@ int main(int argc, char* argv[])
         LogPrint("notice: the rotation settings have moved, %zu shown\n", rows.size());
         notice.Open(rows);
     };
+    // Those of the game whose achievements the library shows.
+    auto lookAtAchievements = [&]()
+    {
+        achievements.LookAt(inGame ? "" : library->AchievementsOf(), DataPath("bios7.bin"));
+        if (Achievements::List list; achievements.TakeLook(list))
+            library->SetAchievements(std::move(list));
+    };
+
     // The RetroAchievements account's row in the settings.
     auto logIn = [&]()
     {
@@ -1173,6 +1181,8 @@ int main(int argc, char* argv[])
         settings.SetAccount(achievements.GetAccount());
         if (inMenu && menu.AchievementsState() != achievements.GetGameState())
             menu.SetAchievements(achievements.GetList());
+        library->SetHaveAccount(achievements.GetAccount().Now == Achievements::Account::State::LoggedIn);
+        lookAtAchievements();
         // One after the other, and not over the menu.
         if (Achievements::Message message;
             inGame && !inMenu && TimeMS() >= toastUntilMS && achievements.TakeMessage(message))
@@ -1402,6 +1412,7 @@ int main(int argc, char* argv[])
 
             if (!inGame)
             {
+                lookAtAchievements(); // before the first picture of them
                 present();
                 // The question to GitHub after the first picture, so that it
                 // does not hold up the start.

@@ -622,4 +622,5 @@ const Entry kKorean[] = {
     {"Kept achievements sent: %u", "보관해 둔 도전 과제 %u개를 보냈습니다"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "아직 보내지 않은 도전 과제: %u개. 달성한 도전 과제는 SD 카드에 보관했다가 연결되면 보냅니다."},
     {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "이 게임은 도전 과제가 꺼져 있습니다. 이 메뉴의 설정 > RetroAchievements에서 켤 수 있습니다."},
+    {"Achievements are off for this game. Switch them on in its settings (X) under RetroAchievements.", "이 게임은 도전 과제가 꺼져 있습니다. 게임별 설정(X)의 RetroAchievements에서 켤 수 있습니다."},
 };

@@ -622,4 +622,5 @@ const Entry kFrench[] = {
     {"Kept achievements sent: %u", "Succès conservés envoyés : %u"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "Pas encore envoyés : %u. Les succès débloqués sont conservés sur la carte SD et envoyés dès qu’il y a une connexion."},
     {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "Les succès sont désactivés pour ce jeu. Activez-les dans ce menu, sous Paramètres > RetroAchievements."},
+    {"Achievements are off for this game. Switch them on in its settings (X) under RetroAchievements.", "Les succès sont désactivés pour ce jeu. Activez-les dans ses paramètres (X), sous RetroAchievements."},
 };

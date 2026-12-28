@@ -26,7 +26,7 @@
 
 #include <switch/types.h>
 
-#include "Achievements.h"
+#include "AchievementList.h"
 #include "Config.h"
 #include "Question.h"
 #include "SaveStates.h"
@@ -96,7 +96,7 @@ public:
         std::string CheatName;    // "<ROM name>.mch"
     };
 
-    GameMenu(UiFont& font, Config& config) : Font(font), Cfg(config) {}
+    GameMenu(UiFont& font, Config& config) : Font(font), Cfg(config), AchList(font) {}
     ~GameMenu();
     GameMenu(const GameMenu&) = delete;
     GameMenu& operator=(const GameMenu&) = delete;
@@ -123,7 +123,7 @@ public:
     // The game's achievements, or why there are none: at Open, and again when
     // their state is another one.
     void SetAchievements(Achievements::List list);
-    Achievements::GameState AchievementsState() const { return Ach.State; }
+    Achievements::GameState AchievementsState() const { return AchList.Get().State; }
     // The light chosen after SolarChanged.
     int SolarLevel() const { return Gba.Solar; }
 
@@ -156,16 +156,6 @@ private:
         melonDS::ARCode* CodePtr = nullptr;
         melonDS::ARCodeCat* Cat = nullptr; // the code's category, null at the top level
         float Y = 0, H = 0;                // within the list
-    };
-
-    // A heading, or an achievement: as high as its text needs (Layout).
-    struct AchRow
-    {
-        const Achievements::Section* Header = nullptr;
-        const Achievements::Item* Item = nullptr;
-        std::string Points, Side; // on the right; Side: how far it is, or when it was unlocked
-        float TextW = 0;          // for the title and the description
-        float Y = 0, H = 0;       // within the list
     };
 
     struct Dialog : Question
@@ -263,15 +253,9 @@ private:
     // Moves the list's target so that the rows from top to bottom show.
     void KeepVisible(float top, float bottom, float& target, float view, float max);
     void DrawScrollBar(UiRender& ui, const Shape& g, float scroll, float content);
-    bool AchUsable() const { return Ach.State == Achievements::GameState::Ready && Ach.Count; }
     // Why there is no list.
     std::string AchNote() const;
-    void BuildAchRows();
-    void SelectAch(int row);
-    void KeepAchVisible();
-    float AchViewHeight() const;
-    float AchContentHeight() const { return AchRows.empty() ? 0 : AchRows.back().Y + AchRows.back().H; }
-    float AchMaxScroll() const;
+    void FitAchievements(float scale = 0);
     void HandleTouch(bool touching, float x, float y, Action& action);
     void Tap(float x, float y, Action& action);
 
@@ -311,11 +295,7 @@ private:
     std::vector<CheatRow> CheatRows;
     float CheatScroll = 0, CheatScrollTarget = 0;
 
-    Achievements::List Ach;
-    std::vector<AchRow> AchRows; // point into Ach
-    int AchSel = 0;
-    float AchScroll = 0, AchScrollTarget = 0;
-    float AchScale = 0; // of the font, when the rows were made
+    AchievementList AchList;
 
     Dialog Prompt;
     std::string Busy;

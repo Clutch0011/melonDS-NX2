@@ -622,4 +622,5 @@ const Entry kJapanese[] = {
     {"Kept achievements sent: %u", "保管していた実績を%u件送りました"},
     {"Not sent yet: %u. What you unlocked is kept on the SD card and is sent when there is a connection.", "未送信: %u件。解除した実績はSDカードに保管され、接続できるようになると送られます。"},
     {"Achievements are off for this game. Switch them on in this menu under Settings > RetroAchievements.", "このゲームの実績はオフになっています。このメニューの「設定 > RetroAchievements」でオンにできます。"},
+    {"Achievements are off for this game. Switch them on in its settings (X) under RetroAchievements.", "このゲームの実績はオフになっています。ゲーム別設定(X)の「RetroAchievements」でオンにできます。"},
 };
