@@ -31,7 +31,9 @@
 #include "Question.h"
 #include "ReleaseNotes.h"
 #include "Resume.h"
+#include "RomFinder.h"
 #include "RomInfo.h"
+#include "TitleText.h"
 #include "TouchScroll.h"
 #include "UiRender.h"
 #include "Updater.h"
@@ -50,7 +52,10 @@ class UiFont;
 // then the settings' category list itself. About leads to the release notes,
 // which take its place; a newer version of the app is marked there and can be
 // installed from them. Y at a game shows its achievements in place of the list
-// and the details. The plus button exits, after a question.
+// and the details. The folder's games are in the order of the names they are
+// shown with; ZR looks for games in it and in the folders below it, and the
+// list then has what was found, until B. The plus button exits, after a
+// question.
 class Library
 {
 public:
@@ -63,6 +68,7 @@ public:
         OpenSettings,
         OpenSettingsCategory,
         OpenGameSettings,
+        AskSearch,
         BootFirmware,
         Quit,
         Restart,
@@ -100,6 +106,11 @@ public:
     int SettingsCategory() const { return CategoryIndex; }
     void ShowSettings(int category);
     void LeaveSettings();
+
+    // After AskSearch: what to start typing from (the search on the screen,
+    // or ""), and what was typed.
+    const std::string& SearchText() const { return Query; }
+    void Search(const std::string& text);
 
     // A line shown in the footer, such as a load error.
     void SetMessage(const std::string& message) { Message = message; }
@@ -153,6 +164,21 @@ private:
         u32 InfoGen = ~0u;
         RomInfo Info;
         UiTexture Icon;
+        // The name it is shown with, for the order. A ROM's title may still
+        // have to be read: until then its file name.
+        std::u32string Key;
+        bool KeyKnown = false;
+    };
+
+    // A ROM or zip that the search goes through.
+    struct Candidate
+    {
+        std::string Path;
+        std::vector<std::u32string> Texts; // TitleText::Letters
+        std::u32string Code;
+        bool Known = false;  // its details are read: Texts has all of them
+        bool NoGame = false; // an empty zip, or one with more ROMs (they are candidates themselves)
+        bool Shown = false;
     };
 
     struct RecentEntry
@@ -227,7 +253,7 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 11> MenuState() const;
+    std::array<int, 12> MenuState() const;
     std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
 
     // Lists a folder; false (and a message) if it cannot be opened, and
@@ -239,6 +265,20 @@ private:
     bool OpenZip(const std::string& zip);
     // The new list of the Games page, for the folder or zip dir.
     void SetGameItems(std::vector<Item> items, const std::string& dir);
+    // Selects the item of this path on the Games page, if it is there.
+    bool SelectPath(const std::string& path);
+    // Item::Key for those that need it. False while a title is unknown.
+    bool MakeKeys();
+    // Puts the Games page in order; the cursor stays on its item, or with
+    // stayOnTop on the first row if it is there.
+    void SortGames(bool stayOnTop);
+    // Again when the titles have been read, or the names shown are others.
+    void KeepInOrder();
+    bool Searching() const { return !Query.empty(); }
+    bool StillSearching() const { return Finder.Busy() || UnknownCandidates > 0; }
+    void StepSearch();
+    void Learn(size_t candidate);
+    void LeaveSearch();
     // A at a zip: starts its one ROM, opens it, or says why not.
     void ActivateZip(const Item& item, Action& action);
     // A game to start (a ROM, or a zip with one), and the ROM's path.
@@ -269,7 +309,7 @@ private:
     void UpdateStatus();
     std::string DisplayTitle(const Item& item, std::string* rest = nullptr) const;
     // The title in the banner alone, whatever the list shows; "" without one.
-    std::string BannerTitle(const Item& item, std::string* rest = nullptr) const;
+    std::string BannerTitle(const RomInfo& info, std::string* rest = nullptr) const;
 
     void DrawSidebar(UiRender& ui);
     void DrawTabs(UiRender& ui); // the sidebar in portrait
@@ -305,12 +345,27 @@ private:
     Focus FocusOn = Focus::Content;
 
     std::string Dir;
-    std::vector<Item> GameItems;
+    std::vector<Item> GameItems; // of Dir, or what the search has found
     std::vector<Item> RecentItems;
     std::vector<RecentEntry> Recent;
     int Selected[2] = {0, 0};
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};
+
+    bool KeysMissing = false; // MakeKeys
+    u32 KeysGen = 0;          // the details it knew (RomInfoCache::Generation)
+    int NamesShown = -1;      // file names or titles, and their language
+
+    std::string Query; // Searching
+    TitleText::Words QueryWords;
+    std::u32string QueryLetters;
+    std::string BeforeSearch; // the selected item's path
+    RomFinder Finder;
+    std::vector<Candidate> Candidates;
+    size_t UnknownCandidates = 0;
+    u32 SearchGen = 0;
+    bool FoundNew = false; // since the list was made
+    u64 FoundMS = 0;       // when it was made
 
     ReleaseFeed& Feed;
     Updater& Installer;
@@ -359,7 +414,7 @@ private:
     TouchScroll Touch;
 
     std::vector<Hint> Hints;
-    Box StartButton, SettingsButton, PageButton, InstallButton, CancelButton, ToastBox;
+    Box StartButton, SettingsButton, PageButton, SearchButton, InstallButton, CancelButton, ToastBox;
     Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
     std::vector<Box> CategoryBoxes;
 

@@ -1144,8 +1144,10 @@ int main(int argc, char* argv[])
     auto logIn = [&]()
     {
         std::string name, password;
-        if (!AskText(T("RetroAchievements user name"), T("User name"), achievements.GetAccount().Name, 32, false, name) ||
-            !AskText(TF("Password of %s", name.c_str()).c_str(), T("Password"), "", 128, true, password))
+        if (!AskText(T("RetroAchievements user name"), T("User name"), achievements.GetAccount().Name, 32,
+                     TextKind::Latin, name) ||
+            !AskText(TF("Password of %s", name.c_str()).c_str(), T("Password"), "", 128, TextKind::Password,
+                     password))
             return;
         achievements.LogIn(name, password);
         std::fill(password.begin(), password.end(), '\0');
@@ -1486,6 +1488,12 @@ int main(int argc, char* argv[])
             {
                 openSettings("", "");
                 settings.EnterCategory(library->SettingsCategory());
+            }
+            if (action == Library::Action::AskSearch)
+            {
+                if (std::string text; AskText(T("Search games"), T("Title or file name"), library->SearchText(), 40,
+                                              TextKind::Any, text))
+                    library->Search(text);
             }
             if (action == Library::Action::BootFirmware)
                 startFirmware();

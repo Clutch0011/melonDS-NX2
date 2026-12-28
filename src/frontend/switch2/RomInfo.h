@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -104,6 +105,10 @@ public:
     // Copies the file's details and returns true when they are known;
     // otherwise moves the file to the front of the queue and returns false.
     bool Get(const std::string& path, RomInfo& out);
+
+    // Shows a file's details to look (which must not call back in here), if
+    // they are known; unlike Get it copies and queues nothing.
+    bool Look(const std::string& path, const std::function<void(const RomInfo&)>& look);
 
     // A ROM with this game code among those known, or "" (a game's settings
     // are kept by its code, Config::GameKey).

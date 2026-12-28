@@ -64,10 +64,12 @@ set(SOURCES_SWITCH2
     Network.cpp
     OnlineProbe.cpp
     Perf.cpp
+    RomFinder.cpp
     RomHash.cpp
     Rumble.cpp
     SafeFile.cpp
     SaveManager.cpp
+    TitleText.cpp
     Util.cpp
 
     ../ScreenLayout.cpp

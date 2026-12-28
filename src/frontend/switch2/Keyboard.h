@@ -27,8 +27,14 @@ namespace Switch2
 // The console's own keyboard, over the whole screen, until the player is
 // done; the app waits. header is above the field, guide in it while it is
 // empty. initial: the text to start from. False when nothing was entered.
-// A password shows as dots, and nothing of the text is ever logged.
-bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, bool password,
+// Nothing of the text is ever logged.
+enum class TextKind
+{
+    Latin,    // Latin letters only
+    Any,      // the keyboards of all languages, as for a user's nickname
+    Password, // Latin letters, shown as dots
+};
+bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, TextKind kind,
              std::string& text);
 
 }
