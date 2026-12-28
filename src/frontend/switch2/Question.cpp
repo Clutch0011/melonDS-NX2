@@ -71,7 +71,9 @@ void Question::Render(UiRender& ui, UiFont& font)
     const float w = 580;
     const float pictureW = Picture ? 192 : 0, pictureH = pictureW * 3 / 4, beside = Picture ? pictureW + 20 : 0;
     const float textH = std::max(font.WrappedHeight(w - 64 - beside, Text.c_str(), 16), pictureH);
-    const float checkH = Check.empty() ? 0 : 44;
+    // The note has its room from the start: the window keeps its size.
+    const float noteH = CheckNote[0].empty() && CheckNote[1].empty() ? 0 : 20;
+    const float checkH = Check.empty() ? 0 : 44 + noteH;
     const float h = std::max(236.f, 70 + textH + 16 + 46 + 28) + checkH, x = (ui.Width() - w) / 2,
                 y = (ui.Height() - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
@@ -82,7 +84,7 @@ void Question::Render(UiRender& ui, UiFont& font)
 
     if (!Check.empty())
     {
-        const float middle = y + h - 28 - 46 - 28, chip = 26, box = 22;
+        const float middle = y + h - 28 - 46 - 28 - noteH, chip = 26, box = 22;
         float at = x + 32;
         ui.Rect(at, middle - chip / 2, chip, chip, c.Chip, chip / 2);
         font.DrawCentered(ui, at + chip / 2, middle, 'Y', 15, c.ChipInk, FontWeight::Medium);
@@ -100,6 +102,9 @@ void Question::Render(UiRender& ui, UiFont& font)
         CheckW = at + 12 - CheckX;
         CheckY = middle - 21;
         CheckH = 42;
+        if (Checked && !CheckNote[Choice].empty())
+            font.Draw(ui, x + 32 + chip + 12 + box + 10, middle + 15, CheckNote[Choice].c_str(), 14, c.Dim,
+                      FontWeight::Regular, w - 64 - chip - 12 - box - 10);
     }
 
     const char* labels[2] = {Cancel.empty() ? T("Cancel") : Cancel.c_str(), Confirm.c_str()};

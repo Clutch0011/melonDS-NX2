@@ -45,6 +45,7 @@ struct Question
     bool Warns = true;  // Confirm loses something: in the warning color
     const UiTexture* Picture = nullptr; // 4:3, beside the text; the caller's, while it is open
     std::string Check;  // what the box is for; empty: none
+    std::string CheckNote[2]; // below it while it is ticked: what each button then does as well
     bool Checked = false;
     int Choice = 0;     // 0: Cancel (the default), 1: Confirm
     float ButtonX[2] = {}, ButtonY = 0, ButtonW = 0, ButtonH = 0; // set when drawn, for taps

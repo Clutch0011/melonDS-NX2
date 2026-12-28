@@ -422,6 +422,8 @@ const Entry kJapanese[] = {
     {"Closed: %s", "終了：%s"},
     {"Start over", "最初から"},
     {"Do not ask again", "今後は確認しない"},
+    {"Sets Resume to \"%s\" for all games.", "すべてのゲームの「続きから」を「%s」にします。"},
+    {"Sets Resume to \"%s\" for this game.", "このゲームの「続きから」を「%s」にします。"},
     {"The ROM is another one now", "ROMが別のものに変わっています"},
     {"Started over: %s", "最初から始めました：%s"},
     {"Resumed", "続きから始めました"},

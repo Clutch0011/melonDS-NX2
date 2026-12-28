@@ -422,6 +422,8 @@ const Entry kGerman[] = {
     {"Closed: %s", "Beendet: %s"},
     {"Start over", "Von vorn"},
     {"Do not ask again", "Nicht mehr fragen"},
+    {"Sets Resume to \"%s\" for all games.", "Stellt „Fortsetzen“ für alle Spiele auf „%s“."},
+    {"Sets Resume to \"%s\" for this game.", "Stellt „Fortsetzen“ für dieses Spiel auf „%s“."},
     {"The ROM is another one now", "Die ROM ist jetzt eine andere"},
     {"Started over: %s", "Von vorn begonnen: %s"},
     {"Resumed", "Fortgesetzt"},

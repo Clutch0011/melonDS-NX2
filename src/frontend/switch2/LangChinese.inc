@@ -422,6 +422,8 @@ const Entry kChinese[] = {
     {"Closed: %s", "关闭时间：%s"},
     {"Start over", "从头开始"},
     {"Do not ask again", "不再询问"},
+    {"Sets Resume to \"%s\" for all games.", "将所有游戏的“继续上次进度”设为“%s”。"},
+    {"Sets Resume to \"%s\" for this game.", "将此游戏的“继续上次进度”设为“%s”。"},
     {"The ROM is another one now", "ROM已不是原来的文件"},
     {"Started over: %s", "已从头开始：%s"},
     {"Resumed", "已从上次的位置继续"},

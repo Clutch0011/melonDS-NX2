@@ -1081,6 +1081,13 @@ void Library::AskResume(const std::string& path, const Resume::Place& place)
     Prompt.Warns = false;
     Prompt.Choice = 1;
     Prompt.Check = T("Do not ask again");
+    const bool own = Cfg.Overrides(SettingId::Resume, Config::GameKeyForROM(path)); // as KeepAnswer
+    for (int i = 0; i < 2; i++)
+    {
+        const char* value = T(i ? "Always" : "Off");
+        Prompt.CheckNote[i] = own ? TF("Sets Resume to \"%s\" for this game.", value)
+                                  : TF("Sets Resume to \"%s\" for all games.", value);
+    }
     KeptNote.clear();
     UiRender::DeleteTexture(PlacePicture);
     if (!place.Picture.empty())
