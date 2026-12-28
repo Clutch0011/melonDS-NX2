@@ -658,4 +658,8 @@ const Entry kJapanese[] = {
     {"The message of the DS's user, up to 26 characters. Few games show it. Changes from the next game you start.", "DSのユーザーのメッセージで、26文字まで使えます。表示するゲームは多くありません。次に起動するゲームから反映されます。"},
     {"Month", "月"},
     {"Day", "日"},
+    {"Play time", "プレイ時間"},
+    {"%d h %d min", "%d時間%d分"},
+    {"%d min", "%d分"},
+    {"Less than a minute", "1分未満"},
 };

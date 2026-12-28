@@ -28,6 +28,7 @@
 
 #include "AchievementList.h"
 #include "Emulator.h"
+#include "PlayTime.h"
 #include "Question.h"
 #include "ReleaseNotes.h"
 #include "Resume.h"
@@ -136,6 +137,8 @@ public:
     // An account is logged in: the footer then names the button for them,
     // which works without one too and tells how to log in.
     void SetHaveAccount(bool have) { HaveAccount = have; }
+    // For the details of a game; they stay with the caller.
+    void SetPlayTimes(const PlayTimes& times) { Played = &times; }
     // A game started: it goes to the top of Recent.
     void NoteLaunched(const std::string& path);
     // A game ended: the selected ROM's save details are read again.
@@ -348,6 +351,7 @@ private:
     std::vector<Item> GameItems; // of Dir, or what the search has found
     std::vector<Item> RecentItems;
     std::vector<RecentEntry> Recent;
+    const PlayTimes* Played = nullptr;
     int Selected[2] = {0, 0};
     float Scroll[2] = {0, 0};
     float ScrollTarget[2] = {0, 0};

@@ -658,4 +658,8 @@ const Entry kChinese[] = {
     {"The message of the DS's user, up to 26 characters. Few games show it. Changes from the next game you start.", "DS用户的留言，最多26个字符。会显示它的游戏不多。从下次启动的游戏开始生效。"},
     {"Month", "月"},
     {"Day", "日"},
+    {"Play time", "游戏时间"},
+    {"%d h %d min", "%d小时%d分钟"},
+    {"%d min", "%d分钟"},
+    {"Less than a minute", "不到1分钟"},
 };

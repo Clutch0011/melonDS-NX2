@@ -58,6 +58,7 @@
 #include "OnlineProbe.h"
 #include "Network.h"
 #include "Perf.h"
+#include "PlayTime.h"
 #include "ProgressTags.h"
 #include "Power.h"
 #include "ReleaseFeed.h"
@@ -101,6 +102,9 @@ constexpr u64 kSpeedStepUS = 250000;
 // A game that started over and is closed within this many of its frames (half a
 // minute) leaves the place that was kept before: it has only just begun.
 constexpr u64 kPlaceFrames = 30 * 60;
+// The play time is also written when the in-game menu opens after this many
+// seconds of play.
+constexpr u64 kPlayTimeSaveS = 5 * 60;
 // The game list has been up for this many frames: the version that was just
 // installed works (Updater::MenuReached).
 constexpr int kMenuWorksFrames = 120;
@@ -471,6 +475,9 @@ int main(int argc, char* argv[])
                          [&](const u8* data, u32 size) { achievements.OnStateLoaded(data, size); });
     // Holds GL textures: goes before the GL context (see the end of main).
     auto library = std::make_unique<Library>(roms, font, config, releases, updater, StartDirectory());
+    PlayTimes playTimes(DataPath("playtime.txt"));
+    playTimes.Load();
+    library->SetPlayTimes(playTimes);
     library->SetJITAvailable(Emulator::JITAvailable());
     library->SetSystemFonts(systemFonts);
     Emulator::RecoverFirmwareFiles();
@@ -931,6 +938,7 @@ int main(int argc, char* argv[])
         if (config.HasGame(key))
             LogPrint("settings: %s has settings of its own\n", key.c_str());
         library->NoteLaunched(path);
+        playTimes.Start(key);
         currentGame = key;
         beginSession(path);
 
@@ -1046,6 +1054,9 @@ int main(int argc, char* argv[])
             Resume::Forget(rom);
         if (keeps && !state)
             placeError = T("The state could not be made");
+        playTimes.Stop();
+        if (!rom.empty())
+            playTimes.Save();
         state.reset();
         place = Resume::Place();
         library->RefreshSave(); // the save is on the card now
@@ -1084,6 +1095,7 @@ int main(int argc, char* argv[])
         audio.Attach(nullptr);
         emu.SetMicBlow(false);
         rumble.Stop();
+        playTimes.Pause();
 
         GameMenu::GameInfo info;
         info.GameKey = currentGame;
@@ -1096,7 +1108,13 @@ int main(int argc, char* argv[])
             info.Title = library->GameTitle(path, &rom);
             info.Icon = rom.HasIcon ? rom.Icon : nullptr;
             info.Animation = rom.Animation;
-            info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
+            // From a minute on the play time in the place of "Paused", which
+            // the footer says too: there is no room for both.
+            info.Detail = (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
+            if (const u64 played = playTimes.Of(currentGame).Seconds; played >= 60)
+                info.Detail += " \xC2\xB7 " + FormatPlayTime(played);
+            else
+                info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + info.Detail;
             info.StateName = FileNameOf(SaveStates::StatePath(path, 1));
             info.Cheats = emu.Cheats();
             info.CheatName = FileNameOf(emu.CheatPath());
@@ -1118,6 +1136,14 @@ int main(int argc, char* argv[])
         menu.SetAchievements(achievements.GetList());
         LogPrint("menu: opened (slots read in %.1f ms, achievements in %.1f ms)\n", (t1 - t0) / 1000.0,
                  (TimeUS() - t1) / 1000.0);
+        // Otherwise only when the game ends, which a crash or an empty
+        // battery would cut off.
+        if (playTimes.Unsaved() >= kPlayTimeSaveS)
+        {
+            const u64 start = TimeUS();
+            playTimes.Save();
+            LogPrint("play time: written in %.1f ms\n", (TimeUS() - start) / 1000.0);
+        }
         menuOpenedUS = TimeUS();
         menuFrames = 0;
         inMenu = true;
@@ -1944,6 +1970,7 @@ int main(int argc, char* argv[])
         lastFrameEnd = t4;
         lastSwapUS = timing.Swap;
         gameFrames += framesRun;
+        playTimes.Frame(t4);
         perf.AddFrame(timing);
 
         if (perf.ReportDue())

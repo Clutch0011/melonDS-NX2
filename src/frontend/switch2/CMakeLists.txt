@@ -53,6 +53,7 @@ set(SOURCES_SWITCH2
     ReleaseNotes.cpp
     Resume.cpp
     UserInfo.cpp
+    PlayTime.cpp
     SaveStates.cpp
     Lang.cpp
     Clock.cpp

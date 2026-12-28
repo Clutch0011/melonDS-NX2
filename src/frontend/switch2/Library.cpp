@@ -2123,8 +2123,8 @@ void Library::DrawDetail(UiRender& ui)
     const float margin = g.Tall ? 28 : 32;
     const float x = g.Panel.X + margin, w = g.Panel.W - 2 * margin;
     float column = Font.ColumnAfter(
-        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Settings"), T("GBA slot"),
-         T("Games")},
+        {T("Type"), T("Game code"), T("Size"), T("Save file"), T("Last played"), T("Play time"), T("Settings"),
+         T("GBA slot"), T("Games")},
         16, 124);
 
     // The file; for a ROM in a zip, "pack.zip › Game.nds".
@@ -2132,6 +2132,12 @@ void Library::DrawDetail(UiRender& ui)
     std::string file = item.Name, zipPath, inner;
     if (IsGame(item) && Archive::Split(romPath, zipPath, inner))
         file = FileNameOf(zipPath) + " \xE2\x80\xBA " + inner;
+
+    // Its row is there once the game was played.
+    PlayTimes::Entry time;
+    if (Played && item.HaveInfo && item.Info.Valid)
+        time = Played->Of(Config::GameKey(item.Info.GameCode, romPath));
+    const bool hasTime = time.Seconds || time.LastAt;
 
     // A game's rows move closer together under a long title, to end above
     // the buttons.
@@ -2168,7 +2174,7 @@ void Library::DrawDetail(UiRender& ui)
         float more = 0; // second lines
         for (const Name& name : names)
             more += name.Second.empty() ? 0 : kLine;
-        step = std::min(30.f, (g.ButtonsY - 8 - y - more) / 9);
+        step = std::min(30.f, (g.ButtonsY - 8 - y - more) / (hasTime ? 10 : 9));
         for (const Name& name : names)
         {
             Font.Draw(ui, x, y, name.Label, 16, c.Dim, FontWeight::Regular, column - 12);
@@ -2193,7 +2199,7 @@ void Library::DrawDetail(UiRender& ui)
         }
         Font.Draw(ui, x, y, file.c_str(), 15, c.Dim, FontWeight::Regular, w);
         y += 46;
-        step = std::min(32.f, (g.ButtonsY - 8 - y) / 7);
+        step = std::min(32.f, (g.ButtonsY - 8 - y) / (hasTime ? 8 : 7));
     }
     auto row = [&](const char* label, const std::string& value, u32 ink = 0) {
         Font.Draw(ui, x, y, T(label), 16, c.Dim, FontWeight::Regular, column - 12);
@@ -2259,7 +2265,11 @@ void Library::DrawDetail(UiRender& ui)
         for (const RecentEntry& r : Recent)
             if (r.Path == romPath)
                 played = r.PlayedAt;
+    if (!played)
+        played = time.LastAt; // Recent has only the last kMaxRecent
     row("Last played", played ? FormatWhen(played) : T("Never"));
+    if (hasTime)
+        row("Play time", FormatPlayTime(time.Seconds));
     if (item.HaveInfo && item.Info.Valid)
     {
         const std::string key = Config::GameKey(item.Info.GameCode, romPath);

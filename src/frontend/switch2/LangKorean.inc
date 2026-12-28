@@ -658,4 +658,8 @@ const Entry kKorean[] = {
     {"The message of the DS's user, up to 26 characters. Few games show it. Changes from the next game you start.", "DS 사용자의 메시지로, 26자까지 쓸 수 있습니다. 보여 주는 게임은 많지 않습니다. 다음에 시작하는 게임부터 적용됩니다."},
     {"Month", "월"},
     {"Day", "일"},
+    {"Play time", "플레이 시간"},
+    {"%d h %d min", "%d시간 %d분"},
+    {"%d min", "%d분"},
+    {"Less than a minute", "1분 미만"},
 };

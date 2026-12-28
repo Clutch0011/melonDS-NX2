@@ -658,4 +658,8 @@ const Entry kItalian[] = {
     {"The message of the DS's user, up to 26 characters. Few games show it. Changes from the next game you start.", "Il messaggio dell'utente del DS, al massimo 26 caratteri. Pochi giochi lo mostrano. Vale dal prossimo gioco che avvii."},
     {"Month", "Mese"},
     {"Day", "Giorno"},
+    {"Play time", "Tempo di gioco"},
+    {"%d h %d min", "%d h %d min"},
+    {"%d min", "%d min"},
+    {"Less than a minute", "Meno di un minuto"},
 };
