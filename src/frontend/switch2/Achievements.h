@@ -163,14 +163,15 @@ public:
     struct Item
     {
         std::string Title, Description;
+        std::string Url;      // of its picture, in its colors
         std::string Progress; // "3/10" or "30%", empty without any
         u32 Points = 0;
         bool Unlocked = false;
         u64 UnlockedAt = 0;   // UTC, 0 when not known
         bool operator==(const Item& o) const
         {
-            return Title == o.Title && Description == o.Description && Progress == o.Progress && Points == o.Points &&
-                   Unlocked == o.Unlocked && UnlockedAt == o.UnlockedAt;
+            return Title == o.Title && Description == o.Description && Url == o.Url && Progress == o.Progress &&
+                   Points == o.Points && Unlocked == o.Unlocked && UnlockedAt == o.UnlockedAt;
         }
     };
     // Some of them together, in this order: under way, just unlocked, almost
@@ -187,6 +188,7 @@ public:
     {
         GameState State = GameState::None; // there is nothing else unless Ready
         std::string Game;
+        std::string Hash; // the ROM's, of a look
         u32 Count = 0, Unlocked = 0, Points = 0, PointsUnlocked = 0;
         std::vector<Section> Sections;
         bool operator==(const List& o) const
@@ -204,6 +206,9 @@ public:
     void LookAt(const std::string& rom, const std::string& bios7 = "");
     // How far that is, each time there is something new.
     bool TakeLook(List& list);
+    // The picture at an Item's Url, of the list that was last given out: from
+    // the card, or on its way from the server (Badges::Get).
+    std::shared_ptr<const Badges::Picture> PictureAt(const std::string& url) { return Pictures.Get(url); }
     // "5 points".
     static std::string PointsText(u32 points);
 
@@ -321,6 +326,7 @@ private:
     // unlocked since.
     static std::string SetPath(const std::string& hash);
     static std::string SessionPath(const std::string& hash, const std::string& user);
+    static std::string PicturesPath(const std::string& hash); // Badges::Open
     void PrepareCard(Call& call, const char* post);
     static bool AnswerFromCard(Call& call);        // on the thread
     void KeepSession(const Call& call);            // the server's answer to "startsession"
@@ -382,6 +388,7 @@ private:
     bool TryNextHash = false;
     bool NotKnown = false; // none of the hashes
     bool GameReady = false;
+    bool PicturesDue = false; // it has just become ready: its pictures, from the main thread
     std::vector<u8> Waiting; // OnStateLoaded's, while the game is not ready
     u32 WaitedFrames = 0;    // since
     bool CardOnly = false;    // the game is being loaded, or was, from the card

@@ -571,6 +571,11 @@ std::string Achievements::SessionPath(const std::string& hash, const std::string
     return DataPath(kCardFolder) + "/" + hash + name;
 }
 
+std::string Achievements::PicturesPath(const std::string& hash)
+{
+    return DataPath(kCardFolder) + "/" + hash + ".badges";
+}
+
 // The three requests a game starts with. What the thread needs to answer them
 // from the card goes along: it does not look at anything else of this class.
 void Achievements::PrepareCard(Call& call, const char* post)
@@ -782,7 +787,7 @@ void Achievements::StopGame()
     LogFrameTimes();
     Console = nullptr;
     Hashes.clear();
-    GameReady = TryNextHash = NotKnown = BeginAfterKept = NoAnswerYet = false;
+    GameReady = PicturesDue = TryNextHash = NotKnown = BeginAfterKept = NoAnswerYet = false;
     SetText.clear();
     SessionText.clear();
     Waiting.clear();
@@ -915,7 +920,7 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
         a.Write(SetPath(a.Hashes[a.HashIndex]), std::move(a.SetText));
     a.SetText.clear();
 
-    a.GameReady = true;
+    a.GameReady = a.PicturesDue = true;
     a.Retries = 0;
     a.Frames = 0;
     a.Reads = 0;
@@ -1046,6 +1051,20 @@ void Achievements::Tick()
         Deliver(*call);
     }
 
+    if (PicturesDue)
+    {
+        PicturesDue = false;
+        Pictures.Open(PicturesPath(Hashes[HashIndex]));
+        // All of them, for a start without a connection.
+        if (!CardOnly)
+        {
+            std::vector<std::string> urls;
+            for (const Section& section : GetList().Sections)
+                for (const Item& item : section.Items)
+                    urls.push_back(item.Url);
+            Pictures.Fetch(std::move(urls));
+        }
+    }
     if (TryNextHash && Console)
     {
         TryNextHash = false;
@@ -1107,6 +1126,16 @@ const Achievements::Indicators& Achievements::GetIndicators()
     return Corner;
 }
 
+// The picture of an achievement in its colors (a locked one is gray).
+static std::string PictureUrl(const rc_client_achievement_t& achievement)
+{
+    char url[256];
+    if (rc_client_achievement_get_image_url(&achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof(url)) !=
+        RC_OK)
+        return "";
+    return url;
+}
+
 Achievements::List Achievements::GetList()
 {
     List out;
@@ -1150,6 +1179,7 @@ Achievements::List Achievements::GetList()
             Item item;
             item.Title = a.title ? a.title : "";
             item.Description = a.description ? a.description : "";
+            item.Url = PictureUrl(a);
             item.Points = a.points;
             item.Unlocked = a.unlocked != RC_CLIENT_ACHIEVEMENT_UNLOCKED_NONE;
             if (item.Unlocked)
@@ -1252,16 +1282,6 @@ u32 Achievements::ReadMemory(u32 address, u8* buffer, u32 count, rc_client_t* cl
 void Achievements::OnLogMessage(const char* message, const rc_client_t*)
 {
     LogPrint("achievements: %s\n", message);
-}
-
-// The picture of an achievement in its colors (a locked one is gray).
-static std::string PictureUrl(const rc_client_achievement_t& achievement)
-{
-    char url[256];
-    if (rc_client_achievement_get_image_url(&achievement, RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED, url, sizeof(url)) !=
-        RC_OK)
-        return "";
-    return url;
 }
 
 void Achievements::OnEvent(const rc_client_event_t* event, rc_client_t* client)
@@ -1770,6 +1790,8 @@ bool Achievements::TakeLook(List& list)
         list = Looking->Now;
     Looking->News = false;
     mutexUnlock(&Lock);
+    if (news && list.State == GameState::Ready)
+        Pictures.Open(PicturesPath(list.Hash));
     return news;
 }
 
@@ -1838,9 +1860,10 @@ void Achievements::DoLook(Http::Client& client, Look& look)
         Sets(const Sets&) = delete;
         Sets& operator=(const Sets&) = delete;
     };
-    auto listOf = [&](const Sets& sets, const Unlocks& unlocked) {
+    auto listOf = [&](const std::string& hash, const Sets& sets, const Unlocks& unlocked) {
         List list;
         list.State = GameState::Ready;
+        list.Hash = hash;
         list.Game = sets.R.title ? sets.R.title : "";
         for (u32 s = 0; s < sets.R.num_sets; s++)
         {
@@ -1854,6 +1877,7 @@ void Achievements::DoLook(Http::Client& client, Look& look)
                 Item item;
                 item.Title = a.title ? a.title : "";
                 item.Description = a.description ? a.description : "";
+                item.Url = a.badge_url ? a.badge_url : "";
                 item.Points = a.points;
                 const auto kept = look.Kept.find(a.id);
                 const auto known = unlocked.find(a.id);
@@ -1908,7 +1932,7 @@ void Achievements::DoLook(Http::Client& client, Look& look)
         const Sets sets(set, 200);
         if (!sets.Good || shown)
             continue;
-        Show(look, listOf(sets, dates[hash]));
+        Show(look, listOf(hash, sets, dates[hash]));
         shown = true;
     }
 
@@ -1964,7 +1988,7 @@ void Achievements::DoLook(Http::Client& client, Look& look)
         }
         if (!all)
             break;
-        Show(look, listOf(sets, unlocked));
+        Show(look, listOf(hash, sets, unlocked));
         return;
     }
     if (look.Over || shown)

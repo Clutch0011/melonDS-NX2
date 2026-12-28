@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,7 @@
 #include <switch/types.h>
 
 typedef void CURL;
+typedef void CURLM;
 
 namespace Switch2
 {
@@ -121,9 +123,38 @@ public:
     bool Perform(const Request& request, Response& response); // Response::Ok()
 
 private:
-    static int OnLookup(void* resolver, void* reserved, void* user);
-
     CURL* Handle = nullptr;
+    bool Started = false;
+};
+
+// Several requests at the same time, on one thread: for many small files from
+// one server, where nearly all the time goes into waiting for its answers.
+// As many connections as there are requests under way; they are used again.
+class Group
+{
+public:
+    Group();
+    ~Group(); // lets go of what is under way
+    Group(const Group&) = delete;
+    Group& operator=(const Group&) = delete;
+
+    void Start(Request request); // goes on in Step
+    size_t Running() const { return Under.size(); }
+    void Clear(); // lets go of what is under way, without an answer
+
+    struct Done
+    {
+        std::string Url; // the request's
+        Response Answer;
+    };
+    // Goes on with them, for at most ms, until some are done: these. Only a
+    // DNS lookup may hold it longer.
+    std::vector<Done> Step(int ms);
+
+private:
+    struct One;
+    std::vector<std::unique_ptr<One>> Under;
+    CURLM* Handle = nullptr;
     bool Started = false;
 };
 

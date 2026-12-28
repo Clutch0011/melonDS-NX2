@@ -486,6 +486,9 @@ int main(int argc, char* argv[])
     bool inSettings = false;
     // The in-game menu (holds GL textures too: closed before the GL context).
     GameMenu menu(font, config);
+    const auto pictureAt = [&](const std::string& url) { return achievements.PictureAt(url); };
+    menu.SetPictures(pictureAt);
+    library->SetPictures(pictureAt);
     bool inMenu = false;
     // The GBA slot's ROM list, over the menu; the controller's vibration
     // for the Rumble Pak (Settings > Input > Rumble Pak vibration).

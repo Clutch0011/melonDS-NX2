@@ -134,6 +134,7 @@ public:
     // its ROM. Empty without one, and when its settings have none.
     std::string AchievementsOf() const { return AchBlock().empty() ? AchRom : std::string(); }
     void SetAchievements(Achievements::List list);
+    void SetPictures(AchievementList::Pictures from) { AchList.SetPictures(std::move(from)); }
     // An account is logged in: the footer then names the button for them,
     // which works without one too and tells how to log in.
     void SetHaveAccount(bool have) { HaveAccount = have; }
