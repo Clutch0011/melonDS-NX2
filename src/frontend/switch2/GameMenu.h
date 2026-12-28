@@ -124,6 +124,7 @@ public:
     // their state is another one.
     void SetAchievements(Achievements::List list);
     Achievements::GameState AchievementsState() const { return AchList.Get().State; }
+    void SetPictures(AchievementList::Pictures from) { AchList.SetPictures(std::move(from)); }
     // The light chosen after SolarChanged.
     int SolarLevel() const { return Gba.Solar; }
 
@@ -242,6 +243,8 @@ private:
     std::string DisplayLabel(SettingId id) const;
     int DisplayValue(SettingId id) const;
     bool CheatsOn() const;
+    // Closing the game keeps the place (Resume.h).
+    bool KeepsPlace() const;
     bool PageFocusable(Entry entry) const;
     int SavedCount() const;
     void BuildCheatRows();

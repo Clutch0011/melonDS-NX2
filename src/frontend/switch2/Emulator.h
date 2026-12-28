@@ -30,6 +30,7 @@
 #include "Config.h"
 #include "Platform.h"
 #include "Microphone.h"
+#include "UserInfo.h"
 
 namespace melonDS { class NDS; class Savestate; class ARCodeFile; class Firmware; namespace NDSCart { class CartCommon; } }
 
@@ -87,6 +88,8 @@ struct BootOptions
     // (config wifi.mac_override = on); otherwise a dump keeps its own.
     std::array<u8, 6> Mac = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33};
     bool MacOverride = false;
+    // The DS's user: a firmware file keeps its own for what is left open.
+    UserInfo User;
     // The GBA slot (a DS only: the DSi has none).
     GbaSlotOptions Gba;
 };
@@ -268,6 +271,15 @@ public:
     // set err.
     bool SaveStateFile(const std::string& path, std::string& err);
     bool LoadStateFile(const std::string& path, std::string& err);
+    // The console as it is now, with the achievements' progress. Null if it
+    // could not be made.
+    std::unique_ptr<melonDS::Savestate> MakeState();
+    // Goes on where a game was closed (Resume.h), before its first frame. As
+    // LoadStateFile, but there is nothing to undo, and the save file, which
+    // must be the one the state was made with, is not written again.
+    bool LoadPlace(const std::string& path, std::string& err);
+    // Tells whether two ROMs are the same to a state (0 without a cartridge).
+    u32 CartChecksum() const;
     // Loading a state (from a file or the quick slot) first keeps the
     // console's state in memory, to go back to with UndoLoad.
     bool CanUndoLoad() const { return UndoState != nullptr; }
@@ -402,13 +414,14 @@ private:
     // Puts a state into the console, keeping the current one for UndoLoad;
     // goes back to the current one if the state does not load.
     bool LoadStateBuffer(void* data, u32 length, const char* what);
-    // The console as it is now, and its progress. Null if it could not be made.
-    std::unique_ptr<melonDS::Savestate> MakeState();
     void ProgressFrom(const void* state, u32 length);
     void LoadCheatFile();
     // The hash of the cartridge's ROM with its secure area decrypted.
     std::string HashDecrypted();
 
+    // The user of the DS (BootOptions::User), into the firmware the console
+    // is made with.
+    void SetUser(melonDS::Firmware& firmware, const UserInfo& user, bool generated);
     // Makes the console (and puts the cartridge in, when there is one).
     bool CreateConsole(double audioSampleRate, const BootOptions& options,
                        std::unique_ptr<melonDS::NDSCart::CartCommon> cart, std::string& err);
@@ -462,6 +475,7 @@ private:
     std::unique_ptr<SaveManager> FirmwareSave;
     std::string FirmwarePath; // where the console's firmware is kept
     bool FirmwareGenerated = false;
+    std::unique_ptr<OwnUserData> FileUserData; // of a firmware file, while options.User is in the console's
 
     bool Stopped = false;
     std::string RomPath;

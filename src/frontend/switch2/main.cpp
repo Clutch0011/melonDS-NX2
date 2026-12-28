@@ -58,9 +58,11 @@
 #include "OnlineProbe.h"
 #include "Network.h"
 #include "Perf.h"
+#include "PlayTime.h"
 #include "ProgressTags.h"
 #include "Power.h"
 #include "ReleaseFeed.h"
+#include "Resume.h"
 #include "RomInfo.h"
 #include "Rumble.h"
 #include "SaveStates.h"
@@ -92,10 +94,17 @@ constexpr u64 kToastMS = 1800;
 constexpr u64 kAchievementToastMS = 4000;
 constexpr u64 kUnlockToastMS = 6000; // its picture may take a second or two to come
 constexpr u64 kSaveToastMS = 4000; // a save that could not be written
+constexpr u64 kPlaceToastMS = 4000; // where the game goes on, or why it does not
 constexpr u64 kToastFadeMS = 300;
 // The speed shown during fast-forward: measured over the last two of these
 // steps, so that the number follows the game but can still be read.
 constexpr u64 kSpeedStepUS = 250000;
+// A game that started over and is closed within this many of its frames (half a
+// minute) leaves the place that was kept before: it has only just begun.
+constexpr u64 kPlaceFrames = 30 * 60;
+// The play time is also written when the in-game menu opens after this many
+// seconds of play.
+constexpr u64 kPlayTimeSaveS = 5 * 60;
 // The game list has been up for this many frames: the version that was just
 // installed works (Updater::MenuReached).
 constexpr int kMenuWorksFrames = 120;
@@ -167,6 +176,26 @@ BootOptions WithWifi(BootOptions o, const Config& config)
 {
     Network::ParseMac(config.Extra("wifi.mac"), o.Mac);
     o.MacOverride = config.Extra("wifi.mac_override") == "on";
+    return o;
+}
+
+// The DS's user in BootOptions, for a game (empty key: all games).
+BootOptions WithUser(BootOptions o, const Config& config, const std::string& game)
+{
+    const int language = config.Get(SettingId::UserLanguage, game);
+    const int birthday = config.Get(SettingId::UserBirthday);
+    o.User.Language = language - 1; // Auto is before Firmware::Language's
+    // Those of the menus', in the order of Switch2::Language. For Chinese and
+    // Korean English: few games know the two, and the firmware would be
+    // another console's with them (which the core's Wifi also looks at).
+    static const int kOfMenus[] = {1, 0, 2, 3, 4, 5, 1, 1};
+    static_assert(std::size(kOfMenus) == (size_t)Language::Count, "a DS language for each of the menus'");
+    o.User.BuiltInLanguage = kOfMenus[(int)UiLanguage()];
+    o.User.Color = config.Get(SettingId::UserColor) - 1;
+    o.User.Month = birthday / 100;
+    o.User.Day = birthday % 100;
+    o.User.Name = config.UserText(Config::UserTextId::Name);
+    o.User.Message = config.UserText(Config::UserTextId::Message);
     return o;
 }
 
@@ -446,6 +475,9 @@ int main(int argc, char* argv[])
                          [&](const u8* data, u32 size) { achievements.OnStateLoaded(data, size); });
     // Holds GL textures: goes before the GL context (see the end of main).
     auto library = std::make_unique<Library>(roms, font, config, releases, updater, StartDirectory());
+    PlayTimes playTimes(DataPath("playtime.txt"));
+    playTimes.Load();
+    library->SetPlayTimes(playTimes);
     library->SetJITAvailable(Emulator::JITAvailable());
     library->SetSystemFonts(systemFonts);
     Emulator::RecoverFirmwareFiles();
@@ -454,6 +486,9 @@ int main(int argc, char* argv[])
     bool inSettings = false;
     // The in-game menu (holds GL textures too: closed before the GL context).
     GameMenu menu(font, config);
+    const auto pictureAt = [&](const std::string& url) { return achievements.PictureAt(url); };
+    menu.SetPictures(pictureAt);
+    library->SetPictures(pictureAt);
     bool inMenu = false;
     // The GBA slot's ROM list, over the menu; the controller's vibration
     // for the Rumble Pak (Settings > Input > Rumble Pak vibration).
@@ -856,12 +891,18 @@ int main(int argc, char* argv[])
             presentStartBox(T("Starting the renderer"), -1);
     };
 
-    auto startGame = [&](const std::string& path)
+    // Where the game to start was closed the last time.
+    Resume::Place place;
+    u64 gameFrames = 0;   // since it started
+    bool resumed = false; // it went on from there, or from a save state slot
+
+    // resume: goes on at that place.
+    auto startGame = [&](const std::string& path, bool resume)
     {
         config.Save();
         const std::string key = Config::GameKeyForROM(path);
         std::string err;
-        BootOptions options = WithWifi(BootFrom(config.Effective(key)), config);
+        BootOptions options = WithUser(WithWifi(BootFrom(config.Effective(key)), config), config, key);
         options.Gba = GbaFor(config, key);
         // A ROM in a zip is unzipped first: a box with its progress, at most
         // every 150 ms, then the renderer's.
@@ -900,15 +941,55 @@ int main(int argc, char* argv[])
         if (config.HasGame(key))
             LogPrint("settings: %s has settings of its own\n", key.c_str());
         library->NoteLaunched(path);
+        playTimes.Start(key);
         currentGame = key;
         beginSession(path);
+
+        gameFrames = 0;
+        resumed = false;
+        if (!resume)
+            return;
+        // Before the first frame. What does not load leaves the game at its
+        // beginning.
+        if (place.Checksum != emu.CartChecksum())
+            err = T("The ROM is another one now");
+        else
+            resumed = emu.LoadPlace(Resume::PathFor(path), err);
+        if (!resumed)
+        {
+            LogPrint("resume: %s\n", err.c_str());
+            showToast(TF("Started over: %s", err.c_str()), kPlaceToastMS);
+        }
+        else if (config.Get(SettingId::Resume, key) == kResumeAlways) // else the player chose it just now
+        {
+            const std::string when = FormatWhen(place.ClosedAt);
+            showToast(when.empty() ? std::string(T("Resumed")) : TF("Resumed from %s", when.c_str()), kPlaceToastMS);
+        }
+        audio.ResetRate();
+        audio.TakeStats();
+        lastFrameEnd = TimeUS();
+    };
+    // Starts a game from the list, or first asks whether to go on where it
+    // was closed.
+    auto launchGame = [&](const std::string& path)
+    {
+        const int choice = config.Get(SettingId::Resume, Config::GameKeyForROM(path));
+        place = choice == kResumeOff ? Resume::Place() : Resume::Look(path);
+        if (place.Is == Resume::Place::Kind::Ready && choice == kResumeAsk)
+        {
+            library->AskResume(path, place);
+            return;
+        }
+        startGame(path, place.Is == Resume::Place::Kind::Ready);
+        if (inGame && place.Is == Resume::Place::Kind::SaveChanged)
+            showToast(T("Started over: the save file has changed"), kPlaceToastMS);
     };
 
     auto startFirmware = [&]()
     {
         config.Save();
         std::string err;
-        BootOptions options = WithWifi(BootFrom(config.Effective("")), config);
+        BootOptions options = WithUser(WithWifi(BootFrom(config.Effective("")), config), config, "");
         options.Gba = GbaFor(config, "");
         noteRendererStart(options);
         if (!emu.BootFirmware(audio.SampleRate(), options, err))
@@ -921,10 +1002,31 @@ int main(int argc, char* argv[])
         beginSession(emu.IsDSi() ? "DSi firmware" : "DS firmware");
     };
 
-    auto stopGame = [&]()
+    // closed: by the player, who can go on there the next time (Resume.h); not
+    // when the game itself ended.
+    auto stopGame = [&](bool closed)
     {
         if (!inGame)
             return;
+        // While everything is still there; written when the save is on the
+        // card, which counts more.
+        const std::string rom = emu.ROMPath();
+        const bool keeps = closed && !rom.empty() && config.Get(SettingId::Resume, currentGame) != kResumeOff;
+        std::unique_ptr<melonDS::Savestate> state;
+        place = Resume::Place();
+        if (keeps)
+        {
+            const u64 start = TimeUS();
+            place.ClosedAt = UTCNow();
+            place.Checksum = emu.CartChecksum();
+            if (emu.InsertedGba().Kind == kGbaGame)
+                place.GbaRom = emu.InsertedGba().RomPath;
+            place.Picture.resize(SaveStates::kThumbWidth * SaveStates::kThumbHeight * 4);
+            if (!emu.TopScreenRGBA(place.Picture.data()) && !video.ReadTopScreen(*emu.GetNDS(), place.Picture.data()))
+                place.Picture.clear();
+            state = emu.MakeState();
+            LogPrint("resume: state %s in %.1f ms\n", state ? "made" : "could not be made", (TimeUS() - start) / 1000.0);
+        }
         if (inMenu)
         {
             inMenu = false;
@@ -946,6 +1048,20 @@ int main(int argc, char* argv[])
         unlockCard.Clear();
         progressTags.Clear();
         emu.Unload();
+        std::string placeError;
+        if (state && !resumed && gameFrames < kPlaceFrames && Resume::Look(rom).Is == Resume::Place::Kind::Ready)
+            LogPrint("resume: only %llu frames since the start; the earlier place stays\n", (unsigned long long)gameFrames);
+        else if (state)
+            Resume::Keep(rom, *state, place, placeError);
+        else if (!rom.empty())
+            Resume::Forget(rom);
+        if (keeps && !state)
+            placeError = T("The state could not be made");
+        playTimes.Stop();
+        if (!rom.empty())
+            playTimes.Save();
+        state.reset();
+        place = Resume::Place();
         library->RefreshSave(); // the save is on the card now
         // Started by the game's first frame through melonAP (Platform
         // Net_SendPacket): the sockets would stay up for nothing.
@@ -954,6 +1070,8 @@ int main(int argc, char* argv[])
         currentGame.clear();
         gbaError.clear();
         applySettings(); // back to those of all games, the clock to the system's
+        if (!placeError.empty())
+            library->SetMessage(TF("Your place could not be kept: %s", placeError.c_str()));
         if (const std::vector<std::string> lost = emu.TakeLostSaves(); !lost.empty())
         {
             std::string text = T("What the game saved last could not be written to the SD card and is lost. Check the card's free space and condition.");
@@ -980,6 +1098,7 @@ int main(int argc, char* argv[])
         audio.Attach(nullptr);
         emu.SetMicBlow(false);
         rumble.Stop();
+        playTimes.Pause();
 
         GameMenu::GameInfo info;
         info.GameKey = currentGame;
@@ -992,7 +1111,13 @@ int main(int argc, char* argv[])
             info.Title = library->GameTitle(path, &rom);
             info.Icon = rom.HasIcon ? rom.Icon : nullptr;
             info.Animation = rom.Animation;
-            info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
+            // From a minute on the play time in the place of "Paused", which
+            // the footer says too: there is no room for both.
+            info.Detail = (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
+            if (const u64 played = playTimes.Of(currentGame).Seconds; played >= 60)
+                info.Detail += " \xC2\xB7 " + FormatPlayTime(played);
+            else
+                info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + info.Detail;
             info.StateName = FileNameOf(SaveStates::StatePath(path, 1));
             info.Cheats = emu.Cheats();
             info.CheatName = FileNameOf(emu.CheatPath());
@@ -1014,6 +1139,14 @@ int main(int argc, char* argv[])
         menu.SetAchievements(achievements.GetList());
         LogPrint("menu: opened (slots read in %.1f ms, achievements in %.1f ms)\n", (t1 - t0) / 1000.0,
                  (TimeUS() - t1) / 1000.0);
+        // Otherwise only when the game ends, which a crash or an empty
+        // battery would cut off.
+        if (playTimes.Unsaved() >= kPlayTimeSaveS)
+        {
+            const u64 start = TimeUS();
+            playTimes.Save();
+            LogPrint("play time: written in %.1f ms\n", (TimeUS() - start) / 1000.0);
+        }
         menuOpenedUS = TimeUS();
         menuFrames = 0;
         inMenu = true;
@@ -1060,11 +1193,19 @@ int main(int argc, char* argv[])
     auto logIn = [&]()
     {
         std::string name, password;
-        if (!AskText(T("RetroAchievements user name"), T("User name"), achievements.GetAccount().Name, 32, false, name) ||
-            !AskText(TF("Password of %s", name.c_str()).c_str(), T("Password"), "", 128, true, password))
+        if (!AskText(T("RetroAchievements user name"), T("User name"), achievements.GetAccount().Name, 32,
+                     TextKind::Latin, name) ||
+            !AskText(TF("Password of %s", name.c_str()).c_str(), T("Password"), "", 128, TextKind::Password,
+                     password))
             return;
         achievements.LogIn(name, password);
         std::fill(password.begin(), password.end(), '\0');
+    };
+    auto typeText = [&]()
+    {
+        const SettingsScreen::TextQuestion ask = settings.AskedText();
+        if (std::string text; AskText(ask.Header, ask.Header, ask.Initial, ask.MaxLength, TextKind::Any, text))
+            settings.SetText(text);
     };
     auto closeMenu = [&]()
     {
@@ -1093,7 +1234,8 @@ int main(int argc, char* argv[])
     };
     // Saving and loading a state take a moment (a state is about 19 MB): the
     // menu first shows that it is busy for one frame, then does it.
-    enum class MenuWork { None, Save, Load, ImportCheats };
+    // So does closing a game, which keeps a state too (Resume.h).
+    enum class MenuWork { None, Save, Load, ImportCheats, Close };
     MenuWork menuWork = MenuWork::None;
     int menuWorkSlot = 0;
 
@@ -1103,7 +1245,7 @@ int main(int argc, char* argv[])
     {
         std::string zip, inner;
         if (FileExists(Archive::Split(argv[1], zip, inner) ? zip : argv[1]))
-            startGame(argv[1]);
+            launchGame(argv[1]);
     }
 
     // Closing the software from the HOME menu then asks us to exit
@@ -1369,6 +1511,8 @@ int main(int argc, char* argv[])
                     openGbaPicker(settings.GbaRom(), library->CurrentDir());
                 if (action == SettingsScreen::Action::LogIn)
                     logIn();
+                if (action == SettingsScreen::Action::TypeText)
+                    typeText();
                 if (action == SettingsScreen::Action::LogOut)
                     achievements.LogOut();
                 if (action == SettingsScreen::Action::Close)
@@ -1402,13 +1546,21 @@ int main(int argc, char* argv[])
                 openSettings("", "");
                 settings.EnterCategory(library->SettingsCategory());
             }
+            if (action == Library::Action::AskSearch)
+            {
+                if (std::string text; AskText(T("Search games"), T("Title or file name"), library->SearchText(), 40,
+                                              TextKind::Any, text))
+                    library->Search(text);
+            }
             if (action == Library::Action::BootFirmware)
                 startFirmware();
             if (action == Library::Action::Launch)
             {
                 SaveLastDirectory(library->CurrentDir());
-                startGame(library->SelectedPath());
+                launchGame(library->SelectedPath());
             }
+            if (action == Library::Action::Resume || action == Library::Action::StartOver)
+                startGame(library->SelectedPath(), action == Library::Action::Resume);
 
             if (!inGame)
             {
@@ -1477,6 +1629,8 @@ int main(int argc, char* argv[])
                     openGbaPicker(settings.GbaRom(), emu.ROMPath().empty() ? std::string() : FolderOfROM(emu.ROMPath()));
                 if (action == SettingsScreen::Action::LogIn)
                     logIn();
+                if (action == SettingsScreen::Action::TypeText)
+                    typeText();
                 if (action == SettingsScreen::Action::LogOut)
                     achievements.LogOut();
                 if (action == SettingsScreen::Action::Close)
@@ -1501,6 +1655,11 @@ int main(int argc, char* argv[])
                     menu.SetCheats(emu.Cheats());
                     menu.SetMessage(message, !ok);
                     present();
+                    continue;
+                }
+                if (work == MenuWork::Close)
+                {
+                    stopGame(true);
                     continue;
                 }
                 const std::string path = SaveStates::StatePath(emu.ROMPath(), slot);
@@ -1528,6 +1687,7 @@ int main(int argc, char* argv[])
                 }
                 else if (emu.LoadStateFile(path, err))
                 {
+                    resumed = true;
                     closeMenu();
                     showToast(TF("Loaded slot %d", slot));
                     continue;
@@ -1603,8 +1763,9 @@ int main(int argc, char* argv[])
                 showToast(T("Reset"));
                 continue;
             case GameMenu::Action::CloseGame:
-                stopGame();
-                continue;
+                menuWork = MenuWork::Close;
+                menu.SetBusy(T("Closing the game\xE2\x80\xA6"));
+                break;
             case GameMenu::Action::OpenSettings:
             {
                 SettingsContext context;
@@ -1655,7 +1816,7 @@ int main(int argc, char* argv[])
         if (emu.StopRequested())
         {
             const bool gbaMode = emu.StoppedForGbaMode();
-            stopGame();
+            stopGame(false);
             if (gbaMode)
                 library->SetMessage(T("The GBA game cannot start: melonDS runs DS games only"));
             continue;
@@ -1811,6 +1972,8 @@ int main(int argc, char* argv[])
         timing.AudioWaiting = audio.Waiting();
         lastFrameEnd = t4;
         lastSwapUS = timing.Swap;
+        gameFrames += framesRun;
+        playTimes.Frame(t4);
         perf.AddFrame(timing);
 
         if (perf.ReportDue())
@@ -1834,7 +1997,7 @@ int main(int argc, char* argv[])
     LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
     ExitTrace trace;
     trace.Step("stop the game");
-    stopGame();
+    stopGame(true);
     rumble.Stop();
     trace.Step("motion sensors");
     motion.SetActive(false, false);

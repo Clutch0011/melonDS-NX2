@@ -75,6 +75,9 @@ constexpr float kTallRowsX = 12;
 // Pop-ups under a row.
 constexpr float kItemH = 46;
 constexpr float kPopupPad = 6;
+constexpr float kPaletteCell = 56; // four in a row, as in the DS's own settings
+constexpr int kPaletteColumns = 4;
+constexpr float kNumberLineH = 62;  // a line of - value + in Popup::Date
 
 constexpr int kRepeatDelay = 15;
 constexpr int kRepeatRate = 5;
@@ -398,9 +401,22 @@ void SettingsScreen::BuildRows()
         if ((d.Id == SettingId::PointerSpeed || d.Id == SettingId::PointerStyle || d.Id == SettingId::PointerSize) &&
             !Value(SettingId::StickPointer))
             continue;
+        if (d.Id == SettingId::UserLanguage)
+        {
+            Row heading;
+            heading.IsSetting = false;
+            heading.IsHeading = true;
+            heading.Name = T("DS user information");
+            Rows.push_back(heading);
+        }
         Row r;
         r.Id = d.Id;
         Rows.push_back(r);
+        if (d.Id == SettingId::UserLanguage)
+        {
+            AddUserText(Config::UserTextId::Name);
+            AddUserText(Config::UserTextId::Message);
+        }
         // The GBA game's ROM under GBA slot, as on the in-game menu's GBA
         // slot page.
         if (d.Id == SettingId::GbaSlot && Value(SettingId::GbaSlot) == kGbaGame)
@@ -481,6 +497,33 @@ void SettingsScreen::BuildRows()
     PlaceRows();
 }
 
+void SettingsScreen::AddUserText(Config::UserTextId id)
+{
+    Row t;
+    t.IsSetting = false;
+    t.IsText = true;
+    t.TextId = id;
+    const std::string text = Cfg.UserText(id);
+    t.Value = text.empty() ? T("Default") : text;
+    if (id == Config::UserTextId::Name)
+    {
+        t.Name = T("User name");
+        t.Help = T("The name a DS gives to its games, up to 10 characters. Some games greet you with it or show it to "
+                   "other players. Letters a game has no picture of may be missing. Without one it is melonDS, or "
+                   "the one in the firmware file; the file itself is not changed. Changes from the next game you "
+                   "start.");
+    }
+    else
+    {
+        t.Name = T("Message");
+        t.Help = T("The message of the DS's user, up to 26 characters. Few games show it. Changes from the next game "
+                   "you start.");
+    }
+    if (!GameKeyName.empty())
+        t.Disabled = T("This one applies to every game: change it in Settings in the main menu.");
+    Rows.push_back(t);
+}
+
 void SettingsScreen::PlaceRows()
 {
     float y = 0;
@@ -502,6 +545,21 @@ float SettingsScreen::RowsHeight() const
 void SettingsScreen::SetGbaRom(const std::string& path)
 {
     Cfg.SetGbaRom(GameKeyName, path);
+    BuildRows();
+}
+
+SettingsScreen::TextQuestion SettingsScreen::AskedText() const
+{
+    const Row& r = Rows[Selected];
+    return {T(r.TextId == Config::UserTextId::Name ? "User name" : "Message"), Cfg.UserText(r.TextId),
+            r.TextId == Config::UserTextId::Name ? kUserNameLength : kUserMessageLength};
+}
+
+void SettingsScreen::SetText(const std::string& text)
+{
+    if (Rows.empty() || !Rows[Selected].IsText)
+        return;
+    Cfg.SetUserText(Rows[Selected].TextId, text);
     BuildRows();
 }
 
@@ -663,6 +721,8 @@ bool SettingsScreen::Change(int direction, bool wrap)
             nv = d.Min;
         nv = d.Clamp(nv);
         break;
+    case SettingType::Date:
+        break; // in its popup only
     }
     if (nv == v)
         return false;
@@ -695,6 +755,13 @@ bool SettingsScreen::ResetSelected()
         else
             Cfg.ResetBind(b);
         BuildRows();
+        return true;
+    }
+    if (!Rows.empty() && Rows[Selected].IsText)
+    {
+        if (!GameKeyName.empty() || Cfg.UserText(Rows[Selected].TextId).empty())
+            return false;
+        SetText("");
         return true;
     }
     if (Rows.empty() || !Rows[Selected].IsSetting)
@@ -730,6 +797,17 @@ bool SettingsScreen::Activate()
     case SettingType::Choice:
         PopupKind = Popup::Choice;
         PopupValue = Value(d.Id);
+        if (d.Id == SettingId::UserColor)
+        {
+            PopupKind = Popup::Palette;
+            PopupValue = std::max(1, PopupValue);
+        }
+        KeepRowVisible();
+        return false;
+    case SettingType::Date:
+        PopupKind = Popup::Date;
+        PopupValue = Value(d.Id) ? Value(d.Id) : 101;
+        PopupField = 0;
         KeepRowVisible();
         return false;
     case SettingType::Number:
@@ -755,7 +833,19 @@ void SettingsScreen::ClosePopup(bool apply, Action& action)
         }
     }
     PopupKind = Popup::None;
-    PopupBox = MinusBox = PlusBox = NumberBox = Box();
+    PopupBox = Box();
+    for (int i = 0; i < 2; i++)
+        MinusBox[i] = PlusBox[i] = NumberBox[i] = Box();
+}
+
+void SettingsScreen::StepDate(int direction)
+{
+    int month = PopupValue / 100, day = PopupValue % 100;
+    if (PopupField == 0)
+        month = (month + direction + 11) % 12 + 1;
+    else
+        day = (day + direction + DaysOfMonth(month) - 1) % DaysOfMonth(month) + 1;
+    PopupValue = month * 100 + std::min(day, DaysOfMonth(month));
 }
 
 SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -768,7 +858,7 @@ SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching,
     if (Capture != CapturePhase::None)
         return UpdateInput(down, held, touching, touchX, touchY);
     const u64 pressed = down | PendingDown;
-    const std::array<int, 8> before = MenuState();
+    const std::array<int, 9> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     const u64 moves = kUp | kDown | kLeft | kRight | HidNpadButton_L | HidNpadButton_R;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
@@ -779,9 +869,10 @@ SettingsScreen::Action SettingsScreen::Update(u64 down, u64 held, bool touching,
     return action;
 }
 
-std::array<int, 8> SettingsScreen::MenuState() const
+std::array<int, 9> SettingsScreen::MenuState() const
 {
-    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue, (int)Capture, (int)Prompt.Open, Prompt.Choice};
+    return {(int)Shown, Category, Selected, (int)PopupKind, PopupValue, PopupField, (int)Capture, (int)Prompt.Open,
+            Prompt.Choice};
 }
 
 SettingsScreen::Action SettingsScreen::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -940,6 +1031,15 @@ SettingsScreen::Action SettingsScreen::UpdateCategory(u64 down, u64 nav)
         return action;
     }
 
+    if (!Rows.empty() && Rows[Selected].IsText)
+    {
+        if ((down & HidNpadButton_A) && Rows[Selected].Disabled.empty())
+            action = Action::TypeText;
+        else if ((down & HidNpadButton_Y) && ResetSelected())
+            action = Action::Changed;
+        return action;
+    }
+
     // A changes a setting (a toggle at once, a choice or a number in its
     // popup); Left and Right do not step through values (2026-11-27).
     bool changed = false;
@@ -968,6 +1068,21 @@ SettingsScreen::Action SettingsScreen::UpdatePopup(u64 down, u64 nav)
             PopupValue = std::max(0, PopupValue - 1);
         else if (nav & kDown)
             PopupValue = std::min(n - 1, PopupValue + 1);
+    }
+    else if (PopupKind == Popup::Palette)
+    {
+        const int step = (nav & kUp) ? -kPaletteColumns : (nav & kDown) ? kPaletteColumns : (nav & kLeft) ? -1
+                         : (nav & kRight)                               ? 1
+                                                                        : 0;
+        if (PopupValue + step >= 1 && PopupValue + step <= kUserColors)
+            PopupValue += step;
+    }
+    else if (PopupKind == Popup::Date)
+    {
+        if (nav & (kUp | kDown))
+            PopupField = (nav & kUp) ? 0 : 1;
+        else if (nav & (kLeft | kRight))
+            StepDate((nav & kLeft) ? -1 : 1);
     }
     else
     {
@@ -1083,6 +1198,11 @@ void SettingsScreen::Tap(float x, float y, Action& action)
             if (Rows[index].Disabled.empty())
                 action = Action::PickGbaRom;
         }
+        else if (Rows[index].IsText)
+        {
+            if (Rows[index].Disabled.empty())
+                action = Action::TypeText;
+        }
         else if (Activate())
             action = Action::Changed;
     }
@@ -1105,24 +1225,45 @@ void SettingsScreen::TapPopup(float x, float y, Action& action)
         ClosePopup(false, action); // outside: as B
         return;
     }
+    if (PopupKind == Popup::Palette)
+    {
+        if (!PopupBox.Contains(x, y))
+        {
+            ClosePopup(false, action);
+            return;
+        }
+        const int column = (int)floorf((x - PopupBox.X - kPopupPad) / kPaletteCell);
+        const int line = (int)floorf((y - PopupItemsTop) / kPaletteCell);
+        if (column >= 0 && column < kPaletteColumns && line >= 0 && line < kUserColors / kPaletteColumns)
+        {
+            PopupValue = 1 + line * kPaletteColumns + column;
+            ClosePopup(true, action);
+        }
+        return;
+    }
 
     if (Changeable())
     {
         const SettingDef& d = Setting(Rows[Selected].Id);
-        if (MinusBox.Contains(x, y))
+        for (int i = 0; i < 2; i++)
         {
-            PopupValue = d.Clamp(PopupValue - 1);
-            return;
-        }
-        if (PlusBox.Contains(x, y))
-        {
-            PopupValue = d.Clamp(PopupValue + 1);
-            return;
-        }
-        if (NumberBox.Contains(x, y))
-        {
-            ClosePopup(true, action);
-            return;
+            const int step = MinusBox[i].Contains(x, y) ? -1 : PlusBox[i].Contains(x, y) ? 1 : 0;
+            if (step && PopupKind == Popup::Date)
+            {
+                PopupField = i;
+                StepDate(step);
+                return;
+            }
+            if (step)
+            {
+                PopupValue = d.Clamp(PopupValue + step);
+                return;
+            }
+            if (NumberBox[i].Contains(x, y))
+            {
+                ClosePopup(true, action);
+                return;
+            }
         }
         if (PopupBox.Contains(x, y))
             return;
@@ -1424,7 +1565,7 @@ void SettingsScreen::DrawRows(UiRender& ui)
         // games are dimmer.
         if (own)
             ui.Rect(g.RowX + 9, y + kRowH / 2 - 3, 6, 6, c.Accent, 3);
-        const bool choosable = r.IsSetting || r.IsGbaRom; // a value the row changes
+        const bool choosable = r.IsSetting || r.IsGbaRom || r.IsText; // a value the row changes
         const bool inherited = !GameKeyName.empty() && (choosable || r.IsBind) && !own;
         const u32 ink = disabled ? c.Faint : r.IsReset ? c.Warn : c.Ink;
         u32 valueInk = disabled ? c.Faint : (inherited ? c.Dim : c.Accent);
@@ -1452,11 +1593,19 @@ void SettingsScreen::DrawRows(UiRender& ui)
             // At most half the row, so that a long value (a translation)
             // leaves the name room.
             const float maxW = (g.ValueRight - g.RowX) * 0.5f;
-            const float vw = std::min(maxW, Font.Measure(value.c_str(), 17, FontWeight::Medium));
+            // The favorite color itself.
+            const bool swatch = r.IsSetting && r.Id == SettingId::UserColor && raw > 0;
+            const float vw = swatch ? 40 : std::min(maxW, Font.Measure(value.c_str(), 17, FontWeight::Medium));
             float x = g.ValueRight - (caret ? 18 : 0) - vw;
             if (selected && choosable && !disabled)
                 ui.Outline(x - 12, y + 10, g.ValueRight - x + 24, kRowH - 20, c.Accent, 10, 1.5f);
-            Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium, maxW);
+            if (swatch)
+            {
+                ui.Rect(x, y + kRowH / 2 - 12, vw, 24, kUserColor[raw - 1], 7);
+                ui.Outline(x, y + kRowH / 2 - 12, vw, 24, c.Line, 7, 1);
+            }
+            else
+                Font.Draw(ui, x, y + 17, value.c_str(), 17, valueInk, FontWeight::Medium, maxW);
             if (caret)
                 DrawCaret(ui, g.ValueRight - 10, y + kRowH / 2 - 2, valueInk);
             valueLeft = x - (selected ? 12 : 0);
@@ -1493,8 +1642,16 @@ void DrawCategoryContents(UiRender& ui, UiFont& font, SettingCategory category, 
     if (category == SettingCategory::Achievements)
         names.push_back(T("Account"));
     for (int i = 0; i < (int)SettingId::Count; i++)
-        if (Setting((SettingId)i).Category == category)
-            names.push_back(T(Setting((SettingId)i).Name));
+    {
+        if (Setting((SettingId)i).Category != category)
+            continue;
+        names.push_back(T(Setting((SettingId)i).Name));
+        if (i == (int)SettingId::UserLanguage)
+        {
+            names.push_back(T("User name"));
+            names.push_back(T("Message"));
+        }
+    }
     if (category == SettingCategory::Input)
         names.push_back(T("Button mapping"));
     // One column after the other, closer together where they would not fit.
@@ -1577,7 +1734,7 @@ void SettingsScreen::DrawHelp(UiRender& ui)
                                "in the in-game menu under GBA slot."), 16, c.Ink);
     if (!disabled.empty())
         y = Font.DrawWrapped(ui, x, y + 12, w, disabled.c_str(), 16, c.Warn);
-    else if (Context.InGame && (r.IsSetting ? AppliesAtNextStart(r.Id) : r.IsGbaRom))
+    else if (Context.InGame && (r.IsSetting ? AppliesAtNextStart(r.Id) : r.IsGbaRom || r.IsText))
         y = Font.DrawWrapped(ui, x, y + 12, w,
                              T("The game is running: this takes effect the next time it starts."), 16, c.Warn);
     else if (Context.InGame && r.IsReset && SomeApplyAtNextStart((SettingCategory)Category))
@@ -1775,6 +1932,16 @@ void SettingsScreen::DrawPopup(UiRender& ui)
         w = std::min(w, g.RowW - 40);
         h = n * kItemH + 2 * kPopupPad;
     }
+    else if (PopupKind == Popup::Palette)
+    {
+        w = kPaletteColumns * kPaletteCell + 2 * kPopupPad;
+        h = kUserColors / kPaletteColumns * kPaletteCell + 2 * kPopupPad;
+    }
+    else if (PopupKind == Popup::Date)
+    {
+        w = 400;
+        h = 2 * kNumberLineH + 14;
+    }
     else
     {
         w = 300;
@@ -1822,23 +1989,64 @@ void SettingsScreen::DrawPopup(UiRender& ui)
         return;
     }
 
-    // A number: - value +, and its range.
-    const float bw = 56, bh = 48, by = y + 14;
-    MinusBox = {x + 16, by, bw, bh};
-    PlusBox = {x + w - 16 - bw, by, bw, bh};
-    NumberBox = {MinusBox.X + bw + 8, by, PlusBox.X - MinusBox.X - bw - 16, bh};
-    const bool canDown = PopupValue > d.Min, canUp = PopupValue < d.Max;
+    if (PopupKind == Popup::Palette)
+    {
+        PopupItemsTop = y + kPopupPad;
+        const int current = Value(d.Id);
+        for (int i = 0; i < kUserColors; i++)
+        {
+            const float cx = x + kPopupPad + i % kPaletteColumns * kPaletteCell;
+            const float cy = PopupItemsTop + i / kPaletteColumns * kPaletteCell;
+            ui.Rect(cx + 7, cy + 7, kPaletteCell - 14, kPaletteCell - 14, kUserColor[i], 9);
+            ui.Outline(cx + 7, cy + 7, kPaletteCell - 14, kPaletteCell - 14, c.Line, 9, 1);
+            // The value now has a dot, on a ground of its own.
+            if (i + 1 == current)
+            {
+                ui.Rect(cx + kPaletteCell / 2 - 7, cy + kPaletteCell / 2 - 7, 14, 14, c.Panel, 7);
+                ui.Rect(cx + kPaletteCell / 2 - 4, cy + kPaletteCell / 2 - 4, 8, 8, c.Accent, 4);
+            }
+            if (i + 1 == PopupValue)
+                ui.Outline(cx + 2, cy + 2, kPaletteCell - 4, kPaletteCell - 4, c.Accent, 13, 3);
+        }
+        return;
+    }
+
+    // A number: - value +.
+    const float bw = 56, bh = 48;
     auto button = [&](const Box& b, const char* label, bool enabled) {
         ui.Rect(b.X, b.Y, b.W, b.H, enabled ? c.Active : c.Panel, 12);
         ui.Outline(b.X, b.Y, b.W, b.H, enabled ? c.Line : c.Active, 12, 1);
         const float lw = Font.Measure(label, 26, FontWeight::Medium);
         Font.Draw(ui, b.X + (b.W - lw) / 2, b.Y + 6, label, 26, enabled ? c.Ink : c.Faint, FontWeight::Medium);
     };
-    button(MinusBox, "\xE2\x88\x92", canDown); // U+2212
-    button(PlusBox, "+", canUp);
-    const std::string v = std::to_string(PopupValue);
-    const float vw = Font.Measure(v.c_str(), 28, FontWeight::Medium);
-    Font.Draw(ui, NumberBox.X + (NumberBox.W - vw) / 2, by + 6, v.c_str(), 28, c.Accent, FontWeight::Medium);
+    auto line = [&](int i, float left, float by, int value, bool canDown, bool canUp, u32 ink) {
+        MinusBox[i] = {left, by, bw, bh};
+        PlusBox[i] = {x + w - 16 - bw, by, bw, bh};
+        NumberBox[i] = {left + bw + 8, by, PlusBox[i].X - left - bw - 16, bh};
+        button(MinusBox[i], "\xE2\x88\x92", canDown); // U+2212
+        button(PlusBox[i], "+", canUp);
+        const std::string v = std::to_string(value);
+        const float vw = Font.Measure(v.c_str(), 28, FontWeight::Medium);
+        Font.Draw(ui, NumberBox[i].X + (NumberBox[i].W - vw) / 2, by + 6, v.c_str(), 28, ink, FontWeight::Medium);
+    };
+    if (PopupKind == Popup::Date)
+    {
+        // The month and the day, one below the other: the one that Left and
+        // Right change is marked.
+        const char* names[2] = {T("Month"), T("Day")};
+        for (int i = 0; i < 2; i++)
+        {
+            const float ly = y + 7 + i * kNumberLineH;
+            const bool on = i == PopupField;
+            if (on)
+                ui.Rect(x + kPopupPad, ly, w - 2 * kPopupPad, kNumberLineH, c.Selection, 14);
+            Font.Draw(ui, x + 24, ly + 19, names[i], 17, on ? c.Ink : c.Dim, FontWeight::Regular, 150);
+            line(i, x + 180, ly + 7, i ? PopupValue % 100 : PopupValue / 100, true, true, on ? c.Accent : c.Ink);
+        }
+        return;
+    }
+    // And its range.
+    line(0, x + 16, y + 14, PopupValue, PopupValue > d.Min, PopupValue < d.Max, c.Accent);
     char range[32];
     snprintf(range, sizeof(range), "%d \xE2\x80\x93 %d", d.Min, d.Max); // en dash
     const float rw = Font.Measure(range, 14);
@@ -1907,7 +2115,13 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         add("B", "Cancel", HidNpadButton_B);
         left = T("Up / Down: choose");
     }
-    else if (PopupKind == Popup::Number)
+    else if (PopupKind == Popup::Palette)
+    {
+        add("A", "Select", HidNpadButton_A);
+        add("B", "Cancel", HidNpadButton_B);
+        left = T("Favorite color");
+    }
+    else if (PopupKind == Popup::Number || PopupKind == Popup::Date)
     {
         add("A", "OK", HidNpadButton_A);
         add("B", "Cancel", HidNpadButton_B);
@@ -1956,6 +2170,12 @@ void SettingsScreen::DrawFooter(UiRender& ui)
         }
         else if (!Rows.empty() && Rows[Selected].IsGbaRom && Rows[Selected].Disabled.empty())
             add("A", "Choose", HidNpadButton_A);
+        else if (!Rows.empty() && Rows[Selected].IsText && Rows[Selected].Disabled.empty())
+        {
+            add("A", "Change", HidNpadButton_A);
+            if (!Cfg.UserText(Rows[Selected].TextId).empty())
+                add("Y", "Default", HidNpadButton_Y);
+        }
         else if (!Rows.empty() && Rows[Selected].IsMap)
             add("A", "Open", HidNpadButton_A);
         else if (!Rows.empty() && Rows[Selected].IsReset && Rows[Selected].Disabled.empty())

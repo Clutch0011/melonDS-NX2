@@ -652,6 +652,7 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
                             : std::string("FreeBIOS")) +
                (nand ? std::string(", NAND ") + st.DSiNandFile : std::string(", no NAND"));
         PrepareFirmware(args.Firmware, !dsiExternal, options);
+        SetUser(args.Firmware, options.User, !dsiExternal);
         FirmwarePath = DataPath(dsiExternal ? st.DSiFirmwareFile : kWifiSettings);
         FirmwareGenerated = !dsiExternal;
         DSiArgs dsiArgs {
@@ -668,6 +669,7 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
     {
         what = dsExternal ? "DS, BIOS and firmware from files" : "DS, FreeBIOS and a generated firmware";
         PrepareFirmware(args.Firmware, !dsExternal, options);
+        SetUser(args.Firmware, options.User, !dsExternal);
         FirmwarePath = DataPath(dsExternal ? kFirmware : kWifiSettings);
         FirmwareGenerated = !dsExternal;
         NDS = std::make_unique<melonDS::NDS>(std::move(args), this);
@@ -693,7 +695,21 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
         NDS->SetNDSCart(std::move(cart));
         NDS->Reset();
     }
+    if (FileUserData)
+        FileUserData->Given(NDS->SPI.GetFirmware());
     return true;
+}
+
+void Emulator::SetUser(Firmware& firmware, const UserInfo& user, bool generated)
+{
+    FileUserData.reset();
+    auto own = std::make_unique<OwnUserData>(firmware);
+    if (!ApplyUserInfo(firmware, user, generated))
+        return;
+    if (!generated)
+        FileUserData = std::move(own);
+    Log(LogLevel::Info, "firmware: user data from the settings, language %d\n",
+        firmware.GetEffectiveUserData().Settings & 7);
 }
 
 void Emulator::CreateRenderer(const BootOptions& options)
@@ -1084,6 +1100,7 @@ void Emulator::Unload()
     MotionRead = false;
     FirmwareSave.reset();
     FirmwarePath.clear();
+    FileUserData.reset();
 }
 
 u64 Emulator::TakeRender2DTicks()
@@ -1165,8 +1182,13 @@ void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 wr
 
     if (!FirmwareGenerated)
     {
-        // A dump: all of it back to its file (as on PC).
-        FirmwareSave->RequestFlush(firmware.Buffer(), firmware.Length(), writeOffset, writeLength);
+        // A dump: all of it back to its file (as on PC), but for what the
+        // settings put in.
+        if (FileUserData)
+            FirmwareSave->RequestFlush(FileUserData->ForFile(firmware).data(), firmware.Length(), writeOffset,
+                                       writeLength);
+        else
+            FirmwareSave->RequestFlush(firmware.Buffer(), firmware.Length(), writeOffset, writeLength);
         return;
     }
 
@@ -1286,40 +1308,8 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
         err = T("The state could not be made");
         return false;
     }
-    const u64 made = TimeUS();
-
-    // A whole new file, then in place of the old one (the SD card's file
-    // system does not replace on rename). Cut off in between, the new one is
-    // found again by SaveStates::ReadSlot.
-    const std::string temp = SaveStates::TempPath(path);
-    FILE* f = fopen(temp.c_str(), "wb");
-    if (!f)
-    {
-        err = T("Cannot write next to the ROM");
-        Log(LogLevel::Error, "save state: cannot create %s\n", temp.c_str());
-        return false;
-    }
-    const bool written = fwrite(state->Buffer(), state->Length(), 1, f) == 1;
-    const bool closed = fclose(f) == 0;
-    const u64 wrote = TimeUS();
-    if (!written || !closed)
-    {
-        remove(temp.c_str());
-        err = T("The file could not be written (is the SD card full?)");
-        Log(LogLevel::Error, "save state: writing %s failed\n", temp.c_str());
-        return false;
-    }
-    remove(path.c_str());
-    if (rename(temp.c_str(), path.c_str()) != 0)
-    {
-        err = T("The file could not be renamed");
-        Log(LogLevel::Error, "save state: cannot rename %s\n", temp.c_str());
-        return false;
-    }
-    Log(LogLevel::Info, "save state: %s, %u KB, made in %.1f ms, written in %.1f ms (%.1f MB/s), renamed in %.1f ms\n",
-        FileNameOf(path).c_str(), state->Length() / 1024, (made - start) / 1000.0, (wrote - made) / 1000.0,
-        state->Length() / 1048576.0 / std::max(1e-6, (wrote - made) / 1e6), (TimeUS() - wrote) / 1000.0);
-    return true;
+    Log(LogLevel::Info, "save state: made in %.1f ms\n", (TimeUS() - start) / 1000.0);
+    return SaveStates::WriteState(path, *state, err);
 }
 
 bool Emulator::LoadStateFile(const std::string& path, std::string& err)
@@ -1361,6 +1351,26 @@ bool Emulator::LoadStateFile(const std::string& path, std::string& err)
         return false;
     }
     return true;
+}
+
+bool Emulator::LoadPlace(const std::string& path, std::string& err)
+{
+    const bool loaded = LoadStateFile(path, err);
+    // Undo load would lead to the start of a game that has only just begun.
+    UndoState.reset();
+    // Every state that is loaded puts its save into the file, here the one it
+    // came from: nothing the game wrote.
+    if (Save)
+        Save->DropSame();
+    if (GbaSave)
+        GbaSave->DropSame();
+    return loaded;
+}
+
+u32 Emulator::CartChecksum() const
+{
+    const NDSCart::CartCommon* cart = NDS ? NDS->NDSCartSlot.GetCart() : nullptr;
+    return cart ? cart->Checksum() : 0;
 }
 
 bool Emulator::TopScreenRGBA(u8* out) const

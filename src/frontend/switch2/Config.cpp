@@ -29,6 +29,7 @@
 #include "Archive.h"
 #include "Lang.h"
 #include "Log.h"
+#include "UserInfo.h"
 #include "Util.h"
 
 namespace Switch2
@@ -40,6 +41,7 @@ namespace
 constexpr const char* kFileName = "config.ini";
 constexpr const char* kTempName = "config.ini.tmp";
 constexpr const char* kGbaRomKey = "gba.rom"; // Config::GbaRom
+constexpr const char* kUserTextKeys[] = {"user.name", "user.message"}; // Config::UserText
 // Every file up to 2.0 has it, none since: see MoveOldRotation.
 constexpr const char* kOldRotationKey = "screen.rotation";
 
@@ -62,6 +64,13 @@ std::vector<SettingDef> MakeSettings()
                  "Starts the game at once. When off, the DS menu (the firmware) comes first, as on a real "
                  "console; that needs the BIOS and firmware files of the console you emulate.",
                  true, 1});
+    s.push_back({S::Resume, C::Emulation, T::Choice, "resume", "Resume",
+                 "When you close a game, or the app during a game, your place is kept, and the next start goes on "
+                 "from there. Ask shows the place first and can also start over; Always goes on at once. The place "
+                 "is a file of about 19 MB next to the ROM, one for each game. When the game's save file has "
+                 "changed since, the game starts over, so that no save is lost. When off, nothing is kept, and "
+                 "closing a game deletes its earlier place.",
+                 true, kResumeAsk, {"off", "ask", "always"}, {"Off", "Ask", "Always"}});
     s.push_back({S::JIT, C::Emulation, T::Toggle, "jit", "JIT recompiler",
                  "Translates the DS's ARM code to Switch code as it runs, which is much faster than "
                  "interpreting it one instruction at a time. Turn it off to compare, or if a game "
@@ -97,6 +106,26 @@ std::vector<SettingDef> MakeSettings()
                  {"Auto", "Empty", "GBA game", "Rumble Pak", "Memory Expansion Pak", "Solar sensor (Boktai 1)",
                   "Solar sensor (Boktai 2)", "Solar sensor (Boktai 3)", "Guitar Grip", "Motion Pack",
                   "Motion Pak (homebrew)"}});
+    s.push_back({S::UserLanguage, C::Emulation, T::Choice, "user.language", "DS language",
+                 "The language a DS is set to. Games with several languages start in it, those that do not know "
+                 "Chinese or Korean in English then. Auto takes the language of the menus (English for Chinese and "
+                 "Korean), or the one in the firmware file if there is one. A game that goes on from where you "
+                 "closed it, or from a save state, keeps the language it had. Changes from the next game you start.",
+                 true, kUserLanguageAuto, {"auto", "ja", "en", "fr", "de", "it", "es", "zh", "ko"},
+                 // Each language by its own name (not translated: see Label).
+                 {"Auto", "\u65E5\u672C\u8A9E", "English", "Fran\u00E7ais", "Deutsch", "Italiano", "Espa\u00F1ol",
+                  "\u7B80\u4F53\u4E2D\u6587", "\uD55C\uAD6D\uC5B4"}});
+    s.push_back({S::UserBirthday, C::Emulation, T::Date, "user.birthday", "Birthday",
+                 "The birthday of the DS's user. A few games do something special on that day. Without one it is "
+                 "January 1, or the one in the firmware file. Changes from the next game you start.",
+                 false, 0});
+    s.push_back({S::UserColor, C::Emulation, T::Choice, "user.color", "Favorite color",
+                 "The favorite color of the DS's user, one of the sixteen in the DS's own settings. The DS menu and "
+                 "some games use it. Without one it is the first, or the one in the firmware file. Changes from the "
+                 "next game you start.",
+                 false, 0,
+                 {"auto", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"},
+                 {"Default", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"}});
 
     // -------------------------------------------------------------- Display
     s.push_back({S::AutoRotate, C::Display, T::Toggle, "screen.auto_rotate", "Auto-rotate",
@@ -430,6 +459,14 @@ bool ParseValue(const SettingDef& d, const std::string& text, int& out)
             }
         }
         return false;
+    case SettingType::Date:
+    {
+        int month = 0, day = 0;
+        if (strcasecmp(text.c_str(), "auto") != 0 && sscanf(text.c_str(), "%d-%d", &month, &day) != 2)
+            return false;
+        out = d.Clamp(month * 100 + day);
+        return true;
+    }
     case SettingType::Number:
     {
         char* end = nullptr;
@@ -450,11 +487,28 @@ std::string FormatValue(const SettingDef& d, int value)
     case SettingType::Toggle: return value ? "on" : "off";
     case SettingType::Choice: return d.Values[d.Clamp(value)];
     case SettingType::Number: return std::to_string(d.Clamp(value));
+    case SettingType::Date:
+        value = d.Clamp(value);
+        return value ? std::to_string(value / 100) + "-" + std::to_string(value % 100) : "auto";
     }
     return "";
 }
 
 }
+
+static constexpr u32 Rgb(u32 r, u32 g, u32 b)
+{
+    return 0xFF000000 | r << 16 | g << 8 | b;
+}
+
+// The colors of the DS's own settings, as in the Qt frontend (but the last
+// one, whose blue is 246 there: no color a DS can show, 146 is).
+const u32 kUserColor[kUserColors] = {
+    Rgb(97, 130, 154), Rgb(186, 73, 0),   Rgb(251, 0, 24),   Rgb(251, 138, 251),
+    Rgb(251, 146, 0),  Rgb(243, 227, 0),  Rgb(170, 251, 0),  Rgb(0, 251, 0),
+    Rgb(0, 162, 56),   Rgb(73, 219, 138), Rgb(48, 186, 243), Rgb(0, 89, 243),
+    Rgb(0, 0, 146),    Rgb(138, 0, 211),  Rgb(211, 0, 235),  Rgb(251, 0, 146),
+};
 
 const char* CategoryName(SettingCategory category)
 {
@@ -493,6 +547,11 @@ int SettingDef::Clamp(int value) const
     case SettingType::Toggle: return value ? 1 : 0;
     case SettingType::Choice: return std::clamp(value, 0, (int)Values.size() - 1);
     case SettingType::Number: return std::clamp(value, Min, Max);
+    case SettingType::Date:
+    {
+        const int days = DaysOfMonth(value / 100);
+        return value < 0 || !days || value % 100 < 1 ? 0 : value / 100 * 100 + std::min(value % 100, days);
+    }
     }
     return value;
 }
@@ -503,11 +562,15 @@ std::string SettingDef::Label(int value) const
     {
     case SettingType::Toggle: return T(value ? "On" : "Off");
     case SettingType::Choice:
-        // The languages go by their own names; only System is translated.
-        if (Id == SettingId::Language && Clamp(value) != kLanguageSystem)
+        // The languages go by their own names; only System and Auto are
+        // translated.
+        if ((Id == SettingId::Language || Id == SettingId::UserLanguage) && Clamp(value) != 0)
             return Labels[Clamp(value)];
         return T(Labels[Clamp(value)]);
     case SettingType::Number: return std::to_string(Clamp(value));
+    case SettingType::Date:
+        value = Clamp(value);
+        return value ? FormatMonthDay(value / 100, value % 100) : T("Default");
     }
     return "";
 }
@@ -527,6 +590,7 @@ bool AppliesAtNextStart(SettingId id)
     case SettingId::EdgeMarking:
         return true;
     case SettingId::Cheats:
+    case SettingId::Resume:
         return false;
     default:
         return Setting(id).Category == SettingCategory::Emulation;
@@ -957,6 +1021,17 @@ void Config::SetExtra(const std::string& key, const std::string& value)
     Changed = true;
 }
 
+std::string Config::UserText(UserTextId id) const
+{
+    return SectionExtra(GlobalSection, kUserTextKeys[(int)id]);
+}
+
+void Config::SetUserText(UserTextId id, const std::string& text)
+{
+    if (SetSectionExtra(GlobalSection, kUserTextKeys[(int)id], Trim(text)))
+        Changed = true;
+}
+
 std::string Config::GbaRom(const std::string& game) const
 {
     auto it = Games.find(game);
@@ -1117,6 +1192,8 @@ bool Config::CanReset(SettingCategory category, const std::string& game) const
         for (const BindDef& b : kBinds)
             if (game.empty() ? GetBind(b.Id) != b.Default : OverridesBind(b.Id, game))
                 return true;
+    if (category == SettingCategory::Emulation && game.empty())
+        return !UserText(UserTextId::Name).empty() || !UserText(UserTextId::Message).empty();
     return false;
 }
 
@@ -1130,6 +1207,11 @@ void Config::Reset(SettingCategory category, const std::string& game)
             Reset(d.Id);
         else
             ClearGame(d.Id, game);
+    }
+    if (category == SettingCategory::Emulation && game.empty())
+    {
+        SetUserText(UserTextId::Name, "");
+        SetUserText(UserTextId::Message, "");
     }
     if (category != SettingCategory::Input)
         return;

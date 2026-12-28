@@ -37,12 +37,16 @@ enum class SettingId
     // Emulation
     Console,
     DirectBoot,
+    Resume,
     JIT,
     JITBlockSize,
     JITBranch,
     JITLiteral,
     Cheats,
     GbaSlot,
+    UserLanguage, // the DS user information, with Config::UserText
+    UserBirthday,
+    UserColor,
     // Display
     AutoRotate,
     SwitchPosition,
@@ -97,10 +101,10 @@ enum class SettingCategory { Emulation, Display, Audio, Input, Performance, Inte
 const char* CategoryName(SettingCategory category);
 const char* CategoryHelp(SettingCategory category);
 
-enum class SettingType { Toggle, Choice, Number };
+enum class SettingType { Toggle, Choice, Number, Date };
 
 // A setting's value is an int: 0/1 for a toggle, the index of the choice,
-// or the number itself.
+// the number itself, or a day of the year as month * 100 + day (0: none).
 struct SettingDef
 {
     SettingId Id;
@@ -125,8 +129,8 @@ struct SettingDef
 
 const SettingDef& Setting(SettingId id);
 
-// Settings that make the console (the Emulation ones but Cheats, and the
-// renderer's): a change waits for the next game start.
+// Settings that make the console (the Emulation ones but Cheats and Resume, and
+// the renderer's): a change waits for the next game start.
 bool AppliesAtNextStart(SettingId id);
 
 // Values of every setting.
@@ -135,6 +139,12 @@ using SettingValues = std::array<int, (size_t)SettingId::Count>;
 // Choice indices, in the order of their SettingDef::Values.
 enum ConsoleChoice { kConsoleDS, kConsoleDSi };
 enum CpuClockChoice { kClockSystem, kClockMax }; // also GpuClock
+enum ResumeChoice { kResumeOff, kResumeAsk, kResumeAlways };
+// UserLanguage: Auto, then Firmware::Language's. UserColor: Default (the
+// firmware's own), then the sixteen colors of the DS's own settings.
+constexpr int kUserLanguageAuto = 0;
+constexpr int kUserColors = 16;
+extern const u32 kUserColor[kUserColors]; // 0xAARRGGBB, as UiRender's
 enum FrameDelayChoice { kDelayAuto, kDelayOff };
 enum FilterChoice { kFilterNearest, kFilterLinear };
 enum AspectChoice { kAspect4x3, kAspect16x9 };
@@ -354,6 +364,12 @@ public:
     };
     bool FromOldFile() const { return OldFile; }
     const std::vector<MovedRotation>& MovedRotations() const { return Moved; }
+
+    // The rest of the DS user information, for all games, as UTF-8; empty when
+    // not set. In the category Emulation (Reset).
+    enum class UserTextId { Name, Message };
+    std::string UserText(UserTextId id) const;
+    void SetUserText(UserTextId id, const std::string& text);
 
     // A line of [global] that is no setting of the table, kept as text:
     // values such as wifi.mac and the debug.* switches written by hand. ""

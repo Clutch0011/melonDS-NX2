@@ -33,9 +33,13 @@ namespace Switch2
 namespace
 {
 
-// An achievement: the mark, then the title and the description, then its
-// points; the row's height goes with the text.
-constexpr float kHeaderH = 40, kGap = 6, kPad = 10, kMark = 26, kTextX = 54;
+// An achievement: its picture, then the title and the description, then its
+// points; the row's height goes with the text. An unlocked one has the tick
+// at its picture's corner. A locked one's picture is gray, as on the site; it
+// is made from the one in colors, so that the card needs only that. Until the
+// picture is there, and when it does not come, the mark alone in its place.
+constexpr float kHeaderH = 40, kGap = 6, kPad = 10, kMark = 26, kPicture = 48, kTextX = 74, kTick = 20;
+constexpr int kNewPictures = 6; // a frame, at most
 constexpr float kTitle = 17, kText = 14;
 
 }
@@ -49,6 +53,11 @@ void AchievementList::Set(Achievements::List list, bool keep)
         Sel = 0;
         Scroll = ScrollTarget = 0;
     }
+    std::set<std::string> pictures;
+    for (const Achievements::Section& section : Ach.Sections)
+        for (const Achievements::Item& item : section.Items)
+            pictures.insert(PictureKey(item));
+    DropPictures(pictures);
     Build();
     Select(Sel);
     if (keep)
@@ -129,7 +138,7 @@ void AchievementList::Build()
             if (!item.Description.empty())
                 h += 2 + Font.WrappedHeight(row.TextW, item.Description.c_str(), kText);
             row.Y = y;
-            row.H = 2 * kPad + h;
+            row.H = 2 * kPad + std::max(h, kPicture);
             y += row.H + kGap;
             Rows.push_back(std::move(row));
         }
@@ -196,8 +205,48 @@ void AchievementList::KeepVisible()
     ScrollTarget = std::clamp(ScrollTarget, 0.f, MaxScroll());
 }
 
-void AchievementList::Render(UiRender& ui, float x, float y, bool focused) const
+void AchievementList::DropPictures(const std::set<std::string>& keep)
 {
+    for (auto it = Textures.begin(); it != Textures.end();)
+    {
+        if (keep.count(it->first))
+        {
+            ++it;
+            continue;
+        }
+        UiRender::DeleteTexture(it->second);
+        it = Textures.erase(it);
+    }
+}
+
+const UiTexture* AchievementList::PictureOf(const Achievements::Item& item, int& budget)
+{
+    const std::string key = PictureKey(item);
+    if (const auto it = Textures.find(key); it != Textures.end())
+        return &it->second;
+    if (!From || item.Url.empty() || budget <= 0)
+        return nullptr;
+    const std::shared_ptr<const Badges::Picture> picture = From(item.Url);
+    if (!picture || !picture->Ready)
+        return nullptr;
+    budget--;
+    std::vector<u8> gray;
+    if (!item.Unlocked)
+    {
+        gray = picture->Pixels;
+        for (size_t i = 0; i + 3 < gray.size(); i += 4)
+            gray[i] = gray[i + 1] = gray[i + 2] = (u8)((gray[i] * 77 + gray[i + 1] * 150 + gray[i + 2] * 29) >> 8);
+    }
+    const UiTexture texture = UiRender::CreateTexture(
+        picture->Width, picture->Height, item.Unlocked ? picture->Pixels.data() : gray.data(), false);
+    if (!texture.Id)
+        return nullptr;
+    return &(Textures[key] = texture);
+}
+
+void AchievementList::Render(UiRender& ui, float x, float y, bool focused)
+{
+    int budget = kNewPictures;
     const Palette& c = Theme::Colors();
     const float right = x + Width - 20;
     ui.PushClip(x - 16, y - 6, Width + 32, View + 12);
@@ -223,14 +272,21 @@ void AchievementList::Render(UiRender& ui, float x, float y, bool focused) const
             ui.Rect(x, ry, Width, r.H, c.Selection, 12);
             ui.Outline(x - 3, ry - 3, Width + 6, r.H + 6, c.Accent, 15, 3);
         }
-        const float mx = x + 14, my = ry + (r.H - kMark) / 2;
+        const float px = x + 12, py = ry + (r.H - kPicture) / 2;
+        const UiTexture* picture = PictureOf(*r.Item, budget);
+        if (picture)
+            ui.Image(*picture, px, py, kPicture, kPicture, r.Item->Unlocked ? 0xFFFFFFFF : 0xA0FFFFFF);
+        // The mark, or in the picture's lower right corner the tick alone.
+        const float side = picture ? kTick : kMark;
+        const float mx = px + (picture ? kPicture - side + 5 : (kPicture - side) / 2);
+        const float my = py + (picture ? kPicture - side + 5 : (kPicture - side) / 2);
         if (r.Item->Unlocked)
         {
-            ui.Rect(mx, my, kMark, kMark, c.Done, kMark / 2);
-            Font.DrawCentered(ui, mx + kMark / 2, my + kMark / 2, UiIcons::Tick, 20, c.AccentInk);
+            ui.Rect(mx, my, side, side, c.Done, side / 2);
+            Font.DrawCentered(ui, mx + side / 2, my + side / 2, UiIcons::Tick, picture ? 15 : 20, c.AccentInk);
         }
-        else
-            ui.Outline(mx, my, kMark, kMark, c.Faint, kMark / 2, 2);
+        else if (!picture)
+            ui.Outline(mx, my, side, side, c.Faint, side / 2, 2);
         const float ty = Font.DrawWrapped(ui, x + kTextX, ry + kPad, r.TextW, r.Item->Title.c_str(), kTitle, c.Ink,
                                           FontWeight::Medium);
         if (!r.Item->Description.empty())

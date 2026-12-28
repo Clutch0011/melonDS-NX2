@@ -58,13 +58,21 @@ struct SlotInfo
 // the old state was removed and before the new one had its name, the new one
 // gets it now.
 SlotInfo ReadSlot(const std::string& romPath, int slot);
+// The same of any state file; more: what WriteThumb was given with it, empty
+// when the thumbnail is not this state's.
+SlotInfo ReadInfo(const std::string& statePath, std::vector<u8>* more = nullptr);
 
+// Writes a finished state: a whole new file first, which then takes the old
+// one's place. On failure returns false and sets err.
+bool WriteState(const std::string& statePath, const melonDS::Savestate& state, std::string& err);
 // Writes the thumbnail file of a state just saved (picture: RGBA, or null
-// for none). Returns false if it could not.
-bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture);
+// for none), with more bytes after the picture if there are any. Returns
+// false if it could not.
+bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture, const std::vector<u8>& more = {});
 
 // Deletes the state, its thumbnail and what a cut-off save left.
 bool DeleteSlot(const std::string& romPath, int slot);
+bool DeleteState(const std::string& statePath);
 
 // How far the game's achievements are (Achievements::SaveProgress), in a
 // section of its own of the state: "RCHV", a u32 size and rcheevos's data, as

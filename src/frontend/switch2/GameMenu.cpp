@@ -170,6 +170,11 @@ bool GameMenu::CheatsOn() const
     return Cfg.Get(SettingId::Cheats, Game.GameKey) != 0;
 }
 
+bool GameMenu::KeepsPlace() const
+{
+    return Game.HasROM && Cfg.Get(SettingId::Resume, Game.GameKey) != kResumeOff;
+}
+
 int GameMenu::DisplayValue(SettingId id) const
 {
     return Game.GameKey.empty() ? Cfg.Get(id) : Cfg.Get(id, Game.GameKey);
@@ -657,8 +662,10 @@ GameMenu::Action GameMenu::Activate(Entry entry)
     case Entry::CloseGame:
         if (!Cfg.Get(SettingId::ConfirmActions))
             return Action::CloseGame;
-        Ask(T("Close the game?"), T("Back to the list. The game's save file stays; what you did since you last saved "
-            "is lost."), T("Close game"), Action::CloseGame, 0);
+        Ask(T("Close the game?"), T(KeepsPlace() ? "Back to the list. The next time you start the game, you can go on from here."
+            : "Back to the list. The game's save file stays; what you did since you last saved is lost."),
+            T("Close game"), Action::CloseGame, 0);
+        Prompt.Warns = !KeepsPlace();
         return Action::None;
     default:
         return Action::None;
@@ -1155,8 +1162,10 @@ void GameMenu::Render(UiRender& ui)
                    "game shares are in Settings in the main menu."));
         break;
     case Entry::CloseGame:
-        DrawNote(ui, T("Close game"), T("Ends the game and goes back to the list. The game's save file stays; "
-                 "what you did since you last saved is lost."));
+        DrawNote(ui, T("Close game"), T(KeepsPlace()
+                 ? "Ends the game and goes back to the list. The next time you start it, you can go on from here."
+                 : "Ends the game and goes back to the list. The game's save file stays; what you did since you last "
+                   "saved is lost."));
         break;
     default:
         break;

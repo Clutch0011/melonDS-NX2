@@ -19,6 +19,10 @@
 #ifndef SWITCH2_ACHIEVEMENTLIST_H
 #define SWITCH2_ACHIEVEMENTLIST_H
 
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -38,6 +42,12 @@ class AchievementList
 {
 public:
     explicit AchievementList(UiFont& font) : Font(font) {}
+    ~AchievementList() { DropPictures({}); }
+
+    // Where the pictures come from: Achievements::PictureAt. Asked with an
+    // Item's Url each frame that its row is on the screen, until it is there.
+    using Pictures = std::function<std::shared_ptr<const Badges::Picture>(const std::string&)>;
+    void SetPictures(Pictures from) { From = std::move(from); }
 
     // From the top, or with keep where it is, as far as there are rows.
     void Set(Achievements::List list, bool keep = false);
@@ -77,15 +87,23 @@ public:
     float MaxScroll() const;
 
     // With the view's top left corner at x, y. focused: the cursor shows.
-    void Render(UiRender& ui, float x, float y, bool focused) const;
+    void Render(UiRender& ui, float x, float y, bool focused);
 
 private:
     void Build();
     void KeepVisible();
+    // The texture of an item's picture, null while there is none; makes no
+    // more than budget new ones.
+    const UiTexture* PictureOf(const Achievements::Item& item, int& budget);
+    // All but these.
+    void DropPictures(const std::set<std::string>& keep);
+    static std::string PictureKey(const Achievements::Item& item) { return (item.Unlocked ? "+" : "-") + item.Url; }
 
     UiFont& Font;
     Achievements::List Ach;
     std::vector<Row> Rows; // point into Ach
+    Pictures From;
+    std::map<std::string, UiTexture> Textures; // by PictureKey
     int Sel = 0;
     float Width = 0, Scale = 0, View = 0;
     bool Rebuilt = false; // since SetView

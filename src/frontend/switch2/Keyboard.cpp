@@ -28,7 +28,7 @@
 namespace Switch2
 {
 
-bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, bool password,
+bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, TextKind kind,
              std::string& text)
 {
     text.clear();
@@ -39,10 +39,12 @@ bool AskText(const char* header, const char* guide, const std::string& initial, 
         LogPrint("keyboard: does not open (0x%x)\n", rc);
         return false;
     }
-    if (password)
+    if (kind == TextKind::Password)
         swkbdConfigMakePresetPassword(&keyboard);
     else
         swkbdConfigMakePresetDefault(&keyboard);
+    if (kind == TextKind::Any)
+        swkbdConfigSetType(&keyboard, SwkbdType_Normal); // the preset has Latin letters only
     swkbdConfigSetHeaderText(&keyboard, header);
     swkbdConfigSetGuideText(&keyboard, guide);
     if (!initial.empty())

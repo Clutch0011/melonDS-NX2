@@ -29,9 +29,10 @@ and play at full speed. DSi mode is experimental.
   both handheld and docked mode. OpenGL can draw the outlines some games ask for (Settings > Display > Outlines, off by
   default)
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
-- **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
-  banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
-  Banners are read in the background and cached
+- **Library screen:** sidebar (Recent / Favorites / Games / Boot firmware / Settings / About), ROM list, and a detail
+  panel with banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as
+  on the DSi. Banners are read in the background and cached. The games are in the order of the names shown (titles, or
+  file names with −); ZR searches the folder and those in it by title, file name or game code
 - **Updates** (About > Check for updates): whether there is a newer version, and what changed in the latest one, from
   its release on GitHub. The app also asks GitHub once at each start (Settings > Interface > Check for updates at start
   turns that off) and tells you with a short message and a dot on About. Nothing is installed until you press Install on
@@ -74,6 +75,14 @@ and play at full speed. DSi mode is experimental.
 - **In-game menu** (ZL + ZR): 8 save-state slots with thumbnails and undo, cheats (`.mch`, same format as the Qt
   frontend; codes can be imported from a `usrcheat.dat` database), close lid, reset, display layout, settings
 - **Save states** use the same file names and format as the Qt frontend (`.ml1`–`.ml8`), so they can be shared with PC
+- **Resume:** closing a game, or the app during a game, keeps your place, and the next start asks whether to go on from
+  there or to start over (Settings > Emulation > Resume: off, ask or always, for all games or per game). When the game's
+  save file has changed since, the game starts over, so that no save is lost
+- **Favorites:** ZL marks a game with a star, and the marked ones are together on a page of their own, whatever folder
+  they are in (`favorites.txt`)
+- **Play time:** how long you have played each game, in its details and in the in-game menu (`playtime.txt`)
+- **DS user information:** the language (also per game), user name, message, birthday and favorite color that games read
+  from the DS (Settings > Emulation). A firmware file keeps its own
 - **Low-latency presentation:** one-frame GPU queue and automatic frame delay
 - **Audio** paced to vsync with a small (±0.5%) output-rate correction instead of waiting on the audio clock
 - **Optional maximum CPU/GPU clock** while a game is running, restored afterwards. The GPU maximum applies only while
@@ -99,8 +108,9 @@ You need a Switch 2 that runs homebrew (kaiHEN).
    SD card root.
 
 Saves, save states and cheats are kept next to the ROM: `<ROM name>.sav`, `<ROM name>.ml1`–`.ml8` (with a `.thumb`
-picture each) and `<ROM name>.mch`. For a ROM in a zip they go next to the zip, named after the ROM inside it (as on
-PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives in `sdmc:/switch/melonDS-NX2/`:
+picture each), `<ROM name>.mlr` (the place where you closed the game, about 19 MB, with a `.thumb` too) and
+`<ROM name>.mch`. For a ROM in a zip they go next to the zip, named after the ROM inside it (as on PC melonDS), so
+`pack.zip` holding `Game.nds` gives `Game.sav`. App data lives in `sdmc:/switch/melonDS-NX2/`:
 
 | File | Purpose |
 |---|---|
