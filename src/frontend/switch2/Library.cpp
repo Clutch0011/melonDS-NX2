@@ -27,6 +27,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unordered_map>
 
 #include <switch.h>
 
@@ -78,6 +79,11 @@ constexpr u64 kPageUp = HidNpadButton_L;
 constexpr u64 kPageDown = HidNpadButton_R;
 
 constexpr size_t kMaxRecent = 30;
+
+// The search: the time a frame for looking through folders, and the pause
+// between two lists while more is found.
+constexpr u64 kSearchStepUS = 8000;
+constexpr u64 kSearchListMS = 400;
 
 constexpr u64 kToastMS = 7000;
 constexpr u64 kToastFadeMS = 300;
@@ -228,13 +234,6 @@ bool Library::OpenDir(std::string dir)
         items.push_back(std::move(item));
     }
     closedir(d);
-
-    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b)
-    {
-        if (a.IsDir != b.IsDir)
-            return a.IsDir;
-        return strcasecmp(a.Name.c_str(), b.Name.c_str()) < 0;
-    });
     SetGameItems(std::move(items), dir);
     return true;
 }
@@ -256,28 +255,25 @@ bool Library::OpenZip(const std::string& zip)
         item.Path = Archive::Join(zip, m.Name);
         items.push_back(std::move(item));
     }
-    std::sort(items.begin(), items.end(),
-              [](const Item& a, const Item& b) { return strcasecmp(a.Name.c_str(), b.Name.c_str()) < 0; });
     SetGameItems(std::move(items), zip);
     return true;
 }
 
 void Library::SetGameItems(std::vector<Item> items, const std::string& dir)
 {
-    // Going back up selects the folder (or zip) we came from.
     const std::string previous = Dir;
     ClearItems(GameItems);
     GameItems = std::move(items);
     Dir = dir;
+    Query.clear();
+    Finder.Stop();
+    Candidates.clear();
+    UnknownCandidates = 0;
     Selected[1] = 0;
-    for (size_t i = 0; i < GameItems.size(); i++)
-    {
-        if ((GameItems[i].IsDir || GameItems[i].IsZip) && GameItems[i].Path == previous)
-        {
-            Selected[1] = (int)i;
-            break;
-        }
-    }
+    Scroll[1] = ScrollTarget[1] = 0;
+    MakeKeys();
+    SortGames(true);
+    SelectPath(previous); // going back up: the folder (or zip) we came from
 
     std::vector<std::string> files;
     size_t dirs = 0, zips = 0;
@@ -290,11 +286,259 @@ void Library::SetGameItems(std::vector<Item> items, const std::string& dir)
     }
     Roms.Queue(files);
     LogPrint("library: \"%s\": %zu folders, %zu ROMs, %zu zips\n", dir.c_str(), dirs, files.size() - zips, zips);
+}
 
-    Scroll[1] = ScrollTarget[1] = 0;
-    if (CurrentPage == Page::Games)
-        KeepSelectionVisible();
+bool Library::SelectPath(const std::string& path)
+{
+    const auto it = std::find_if(GameItems.begin(), GameItems.end(), [&](const Item& item) { return item.Path == path; });
+    if (it == GameItems.end())
+        return false;
+    Selected[1] = (int)(it - GameItems.begin());
+    KeepSelectionVisible(1);
     Scroll[1] = ScrollTarget[1];
+    return true;
+}
+
+// ----------------------------------------------------------------- order
+
+bool Library::MakeKeys()
+{
+    NamesShown = Cfg.Get(SettingId::FileNames) | (int)UiLanguage() << 1;
+    KeysGen = Roms.Generation();
+    KeysMissing = false;
+    for (Item& item : GameItems)
+    {
+        if (item.KeyKnown)
+            continue;
+        std::string title;
+        item.KeyKnown = true;
+        if (!item.IsDir && !Cfg.Get(SettingId::FileNames))
+        {
+            // Also what a zip is, as RefreshInfo has it.
+            if (item.IsZip)
+                item.KeyKnown = Roms.Look(item.Path, [&](const RomInfo& zip)
+                                          {
+                                              item.ZipRoms = zip.ZipRoms;
+                                              item.Member = zip.ZipRoms == 1 ? Archive::Join(item.Path, zip.ZipFirst) : "";
+                                          });
+            if (item.KeyKnown && (!item.IsZip || item.ZipRoms == 1))
+                item.KeyKnown = Roms.Look(RomPathOf(item), [&](const RomInfo& info) { title = BannerTitle(info); });
+        }
+        item.Key = TitleText::Fold(!title.empty() ? title : item.IsDir ? item.Name : StripExtension(item.Name));
+        KeysMissing |= !item.KeyKnown;
+    }
+    return !KeysMissing;
+}
+
+void Library::SortGames(bool stayOnTop)
+{
+    if (GameItems.empty())
+        return;
+    const int before = std::clamp(Selected[1], 0, (int)GameItems.size() - 1);
+    const std::string at = GameItems[before].Path;
+    std::sort(GameItems.begin(), GameItems.end(), [](const Item& a, const Item& b)
+    {
+        if (a.IsDir != b.IsDir)
+            return a.IsDir;
+        if (const int order = TitleText::Compare(a.Key, b.Key))
+            return order < 0;
+        const int names = strcasecmp(a.Name.c_str(), b.Name.c_str());
+        return names ? names < 0 : a.Path < b.Path;
+    });
+    if (stayOnTop && before == 0)
+        return;
+    // The row stays where it is on the screen.
+    for (size_t i = 0; i < GameItems.size(); i++)
+    {
+        if (GameItems[i].Path != at)
+            continue;
+        Selected[1] = (int)i;
+        const float moved = ((int)i - before) * kRowStep;
+        Scroll[1] = std::clamp(Scroll[1] + moved, 0.f, MaxScroll(1));
+        ScrollTarget[1] += moved;
+        KeepSelectionVisible(1);
+        break;
+    }
+}
+
+void Library::KeepInOrder()
+{
+    if (NamesShown != (Cfg.Get(SettingId::FileNames) | (int)UiLanguage() << 1))
+    {
+        for (Item& item : GameItems)
+            item.KeyKnown = false;
+        MakeKeys();
+        SortGames(false);
+    }
+    else if (KeysMissing && KeysGen != Roms.Generation() && MakeKeys())
+        SortGames(true); // once, when all are there: the list does not jump about
+}
+
+// ---------------------------------------------------------------- search
+
+void Library::Search(const std::string& text)
+{
+    const TitleText::Words words(text);
+    if (words.Empty())
+        return;
+    if (CurrentPage != Page::Games)
+        SetSidebar((int)Page::Games);
+    CloseAchievements();
+    if (!Searching())
+    {
+        BeforeSearch = GameItems.empty() ? "" : GameItems[Selected[1]].Path;
+        Candidates.clear();
+        UnknownCandidates = 0;
+        if (Archive::IsZipName(Dir) && FileExists(Dir))
+        {
+            for (const Item& item : GameItems)
+                Candidates.push_back({item.Path, {}, {}});
+            UnknownCandidates = Candidates.size();
+        }
+        else
+            Finder.Start(Dir);
+    }
+    Query = text;
+    QueryWords = words;
+    QueryLetters = TitleText::Letters(text);
+    for (Candidate& c : Candidates)
+        c.Shown = false;
+    ClearItems(GameItems);
+    KeysMissing = false;
+    Selected[1] = 0;
+    Scroll[1] = ScrollTarget[1] = 0;
+    FocusOn = Focus::Content;
+    HaveBackPage = false;
+    Message.clear();
+    Touch.Interrupt();
+    SearchGen = Roms.Generation() - 1; // look at all of them
+    FoundNew = false;
+    FoundMS = TimeMS();
+    StepSearch();
+}
+
+// What is known of a candidate; that it is a zip may bring more of them.
+void Library::Learn(size_t index)
+{
+    const std::string path = Candidates[index].Path;
+    std::string rom = path;
+    if (!Archive::IsMember(path) && Archive::IsZipName(path))
+    {
+        int roms = 0;
+        if (!Roms.Look(path, [&](const RomInfo& zip)
+                       {
+                           roms = zip.ZipRoms;
+                           rom = roms == 1 ? Archive::Join(path, zip.ZipFirst) : "";
+                       }))
+            return;
+        if (roms != 1)
+        {
+            Candidates[index].Known = Candidates[index].NoGame = true;
+            UnknownCandidates--;
+            Archive::Zip zip;
+            if (roms < 1 || !zip.Open(path))
+                return;
+            std::vector<std::string> members;
+            for (const Archive::Member& m : zip.Roms())
+                members.push_back(Archive::Join(path, m.Name));
+            Roms.Queue(members);
+            for (std::string& member : members)
+                Candidates.push_back({std::move(member), {}, {}});
+            UnknownCandidates += members.size();
+            return;
+        }
+    }
+
+    // Its file name can be looked through at once.
+    Candidate& c = Candidates[index];
+    if (c.Texts.empty())
+        c.Texts.push_back(TitleText::Letters(StripExtension(FileNameOf(path))));
+    if (!Roms.Look(rom, [&](const RomInfo& info)
+                   {
+                       for (const std::string& title : info.Titles)
+                           if (!title.empty())
+                               c.Texts.push_back(TitleText::Letters(title));
+                       c.Code = TitleText::Letters(info.GameCode);
+                   }))
+        return;
+    c.Known = true;
+    UnknownCandidates--;
+}
+
+void Library::StepSearch()
+{
+    if (!Searching())
+        return;
+    if (Finder.Busy())
+    {
+        std::vector<std::string> found;
+        Finder.Step(kSearchStepUS, found);
+        Roms.Queue(found);
+        for (std::string& path : found)
+            Candidates.push_back({std::move(path), {}, {}});
+        UnknownCandidates += found.size();
+        if (!found.empty())
+            SearchGen = Roms.Generation() - 1;
+    }
+    if (const u32 gen = Roms.Generation(); gen != SearchGen)
+    {
+        SearchGen = gen;
+        for (size_t i = 0; i < Candidates.size(); i++)
+        {
+            if (!Candidates[i].Known)
+            {
+                Learn(i);
+                FoundNew |= Candidates[i].Known && Candidates[i].Shown; // its title may be another one now
+            }
+            Candidate& c = Candidates[i];
+            if (c.Shown || c.NoGame || c.Texts.empty())
+                continue;
+            c.Shown = QueryWords.In(c.Texts) || (QueryLetters.size() == 4 && c.Code == QueryLetters);
+            FoundNew |= c.Shown;
+        }
+    }
+    if (!FoundNew || (StillSearching() && TimeMS() - FoundMS < kSearchListMS))
+        return;
+
+    // The list again, with the items it has.
+    FoundNew = false;
+    FoundMS = TimeMS();
+    std::unordered_map<std::string, size_t> have;
+    for (size_t i = 0; i < GameItems.size(); i++)
+        have[GameItems[i].Path] = i;
+    const size_t before = GameItems.size();
+    for (const Candidate& c : Candidates)
+    {
+        if (!c.Shown)
+            continue;
+        if (const auto it = have.find(c.Path); it != have.end())
+        {
+            if (it->second < before)
+                GameItems[it->second].KeyKnown = false;
+            continue;
+        }
+        Item item;
+        item.Name = FileNameOf(c.Path);
+        item.Path = c.Path;
+        item.IsZip = !Archive::IsMember(c.Path) && Archive::IsZipName(c.Path);
+        have[item.Path] = GameItems.size();
+        GameItems.push_back(std::move(item));
+    }
+    MakeKeys();
+    SortGames(true);
+}
+
+void Library::LeaveSearch()
+{
+    // The game it is on, when it is in this folder too; else where the
+    // player was before.
+    const std::string at = GameItems.empty() ? "" : GameItems[Selected[1]].Path, before = BeforeSearch;
+    ClearItems(GameItems);
+    Selected[1] = 0;
+    Query.clear();
+    Finder.Stop();
+    if (OpenDir(Dir) && !SelectPath(at))
+        SelectPath(before);
 }
 
 void Library::LoadRecent()
@@ -699,6 +943,12 @@ bool Library::AtLastRow() const
 
 void Library::Back()
 {
+    if (CurrentPage == Page::Games && Searching())
+    {
+        Message.clear();
+        LeaveSearch();
+        return;
+    }
     if (CurrentPage == Page::Games)
     {
         // Up one folder; past folders that cannot be opened, up to the
@@ -807,7 +1057,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     // button does something (an action, or a change on screen); a tapped
     // hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 11> before = MenuState();
+    const std::array<int, 12> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     // Something else comes over the list now. A finger that is down is lifted
     // unseen there, or belongs to that when it is back here.
@@ -815,18 +1065,23 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
         Touch.IgnoreTouch();
     const u64 moves = kUp | kDown | kLeft | kRight | kPageUp | kPageDown;
     const u64 buttons = HidNpadButton_A | HidNpadButton_B | HidNpadButton_X | HidNpadButton_Y | HidNpadButton_Plus |
-                        HidNpadButton_Minus;
+                        HidNpadButton_Minus | HidNpadButton_ZR;
     const bool changed = MenuState() != before;
     if (pressed & buttons ? action != Action::None || changed : ((pressed | held) & moves) && changed)
         UiSound::Click();
+    if (!touching) // the row under a finger stays
+    {
+        StepSearch();
+        KeepInOrder();
+    }
     return action;
 }
 
-std::array<int, 11> Library::MenuState() const
+std::array<int, 12> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
             Cfg.Get(SettingId::FileNames), CategoryIndex, (int)Prompt.Open, Prompt.Choice,
-            (int)AtAchievements(), AchList.Selected()};
+            (int)AtAchievements(), AchList.Selected(), (int)std::hash<std::string>()(Query)};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -901,6 +1156,9 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         Cfg.Set(SettingId::FileNames, !Cfg.Get(SettingId::FileNames));
         Cfg.Save();
     }
+
+    if (down & HidNpadButton_ZR && CurrentPage == Page::Games && !AtAchievements())
+        return Action::AskSearch;
 
     if (FocusOn == Focus::Sidebar)
     {
@@ -1065,6 +1323,11 @@ void Library::Tap(float x, float y, Action& action)
     if (InstallButton.Contains(x, y))
     {
         PendingDown |= HidNpadButton_A;
+        return;
+    }
+    if (SearchButton.Contains(x, y))
+    {
+        PendingDown |= HidNpadButton_ZR;
         return;
     }
 
@@ -1234,7 +1497,7 @@ std::string Library::DisplayTitle(const Item& item, std::string* rest) const
         rest->clear();
     if (item.IsDir || Cfg.Get(SettingId::FileNames))
         return item.Name;
-    const std::string title = BannerTitle(item, rest);
+    const std::string title = item.HaveInfo ? BannerTitle(item.Info, rest) : "";
     return title.empty() ? StripExtension(item.Name) : title;
 }
 
@@ -1244,9 +1507,9 @@ std::string Library::DisplayTitle(const Item& item, std::string* rest) const
 // ("포켓몬스터\n블랙\nNintendo", "리듬 세상\nNintendo"): the lines before
 // the last make the title, joined by spaces ("포켓몬스터 블랙"); the last
 // goes to rest.
-std::string Library::BannerTitle(const Item& item, std::string* rest) const
+std::string Library::BannerTitle(const RomInfo& info, std::string* rest) const
 {
-    if (item.HaveInfo && item.Info.Valid)
+    if (info.Valid)
     {
         // The banner's language of each of ours (Lang.h's order).
         static const int kBannerLanguage[] = {RomInfo::English, RomInfo::Japanese, RomInfo::French,
@@ -1272,7 +1535,7 @@ std::string Library::BannerTitle(const Item& item, std::string* rest) const
         }
         for (int i = 0; i < count; i++)
         {
-            const std::string& t = item.Info.Titles[order[i]];
+            const std::string& t = info.Titles[order[i]];
             if (t.empty() || !Font.CanRender(t.c_str()))
                 continue;
             std::vector<std::string> lines;
@@ -1337,7 +1600,7 @@ void Library::Render(UiRender& ui)
     StartButton = Box();
     SettingsButton = Box();
     PageButton = Box();
-    InstallButton = CancelButton = ToastBox = Box();
+    SearchButton = InstallButton = CancelButton = ToastBox = Box();
     CategoryBoxes.clear();
 
     switch (CurrentPage)
@@ -1652,12 +1915,28 @@ void Library::DrawList(UiRender& ui)
     std::vector<Item>& items = ListItems();
     const int li = ListIndex();
 
-    const char* title = T(CurrentPage == Page::Recent ? "Recent" : "Games");
+    // The search, at the title's right.
+    float right = rows.X + rows.W - 28;
+    if (CurrentPage == Page::Games)
+    {
+        const char* label = T("Search");
+        const float chip = Font.Measure("ZR", 14, FontWeight::Medium) + 14;
+        const float w = chip + 8 + Font.Measure(label, 16), bx = right - w, by = g.TitleY + 4;
+        ui.Rect(bx, by, chip, 26, c.Chip, 13);
+        Font.Draw(ui, bx + 7, by + 3, "ZR", 14, c.ChipInk, FontWeight::Medium);
+        Font.Draw(ui, bx + chip + 8, by + 2, label, 16, c.Ink);
+        SearchButton = {bx - 12, by - 14, w + 12 + 28, 26 + 28};
+        right = bx - 20;
+    }
+
+    const char* title = T(CurrentPage == Page::Recent ? "Recent" : Searching() ? "Search results" : "Games");
     float x = rows.X + 28;
     x += Font.Draw(ui, x, g.TitleY, title, 24, c.Ink, FontWeight::Medium) + 14;
     std::string count;
     if (CurrentPage == Page::Recent)
         count = TF("%zu played", items.size());
+    else if (Searching())
+        count = (StillSearching() ? T("Searching\xE2\x80\xA6") : TF("%zu found", items.size())) + " \xC2\xB7 " + Query;
     else
     {
         // Zips with several ROMs count as folders, those that are not games
@@ -1670,13 +1949,16 @@ void Library::DrawList(UiRender& ui)
         }
         count = TF("%zu games \xC2\xB7 %zu folders", games, dirs);
     }
-    Font.Draw(ui, x, g.TitleY + 6, count.c_str(), 16, c.Dim);
+    Font.Draw(ui, x, g.TitleY + 6, count.c_str(), 16, c.Dim, FontWeight::Regular, std::max(1.f, right - x));
 
     if (items.empty())
     {
-        const char* empty = T(CurrentPage == Page::Recent ? "Games you play show up here."
-                                                          : "No folders or DS ROMs here.");
-        Font.Draw(ui, rows.X + 28, rows.Y + 16, empty, 18, c.Dim);
+        const char* empty = CurrentPage == Page::Recent ? "Games you play show up here."
+                            : !Searching()              ? "No folders or DS ROMs here."
+                            : StillSearching()          ? ""
+                                               : "No games found in this folder or the folders in it.";
+        if (*empty)
+            Font.DrawWrapped(ui, rows.X + 28, rows.Y + 16, rows.W - 56, T(empty), 18, c.Dim);
         return;
     }
 
@@ -1844,7 +2126,7 @@ void Library::DrawDetail(UiRender& ui)
         };
         if (IsGame(item))
         {
-            const std::string title = BannerTitle(item);
+            const std::string title = item.HaveInfo ? BannerTitle(item.Info) : "";
             add(T("Game name"), title.empty() ? StripExtension(item.Name) : title);
         }
         add(item.IsDir ? T("Folder") : T("File name"), file);
@@ -2262,14 +2544,18 @@ void Library::DrawWhere(UiRender& ui, float w)
     }
     else if (CurrentPage == Page::Games)
     {
-        text = Dir;
+        // What the search found is in this folder or below it.
+        std::string dir = Searching() && !GameItems.empty() ? FolderOfROM(GameItems[Selected[1]].Path) : Dir;
+        if (!dir.empty() && dir.back() == ':')
+            dir += '/'; // the card's root
+        text = dir;
         // In portrait a long path loses its start, not the folder itself.
         for (size_t slash = 0; g.Tall && Font.Measure(text.c_str(), 16) > w;)
         {
-            slash = Dir.find('/', slash + 1);
-            if (slash == std::string::npos || slash + 1 >= Dir.size())
+            slash = dir.find('/', slash + 1);
+            if (slash == std::string::npos || slash + 1 >= dir.size())
                 break;
-            text = "\xE2\x80\xA6" + Dir.substr(slash);
+            text = "\xE2\x80\xA6" + dir.substr(slash);
         }
     }
     else if (CurrentPage == Page::Recent)

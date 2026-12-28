@@ -31,7 +31,8 @@ and play at full speed. DSi mode is experimental.
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
 - **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
   banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
-  Banners are read in the background and cached
+  Banners are read in the background and cached. The games are in the order of the names shown (titles, or file names with
+  −); ZR searches the folder and those in it by title, file name or game code
 - **Updates** (About > Check for updates): whether there is a newer version, and what changed in the latest one, from
   its release on GitHub. The app also asks GitHub once at each start (Settings > Interface > Check for updates at start
   turns that off) and tells you with a short message and a dot on About. Nothing is installed until you press Install on

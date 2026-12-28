@@ -509,6 +509,19 @@ bool RomInfoCache::Get(const std::string& path, RomInfo& out)
     return false;
 }
 
+bool RomInfoCache::Look(const std::string& path, const std::function<void(const RomInfo&)>& look)
+{
+    if (!Started)
+        return false;
+    mutexLock(&Lock);
+    auto it = Entries.find(path);
+    const bool known = it != Entries.end();
+    if (known)
+        look(it->second.Info);
+    mutexUnlock(&Lock);
+    return known;
+}
+
 void RomInfoCache::Queue(const std::vector<std::string>& paths)
 {
     if (!Started)
