@@ -18,10 +18,12 @@
 
 #include "SaveStates.h"
 
+#include <algorithm>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 
+#include "Lang.h"
 #include "Log.h"
 #include "Savestate.h"
 #include "Util.h"
@@ -40,13 +42,14 @@ namespace
 //   8  u64 saved at, seconds since 1970 UTC
 //  16  u64 the state file's size when it was saved
 //  24  u32 width, u32 height
-//  32  width x height RGBA
+//  32  width x height RGBA, then what else WriteThumb was given
 // The state's size tells a thumbnail from one of an older state that
 // another program replaced (the Qt frontend writes only the state).
 constexpr char kMagic[4] = {'N', 'X', '2', 'T'};
 constexpr u32 kVersion = 1;
 constexpr size_t kHeaderSize = 32;
 constexpr size_t kPictureSize = (size_t)kThumbWidth * kThumbHeight * 4;
+constexpr size_t kMostMore = 4096;
 
 constexpr char kProgressMagic[] = "RCHV";
 // Of a state and of each of its sections (Savestate.cpp): the magic, then the
@@ -114,8 +117,14 @@ std::string TempPath(const std::string& statePath)
 
 SlotInfo ReadSlot(const std::string& romPath, int slot)
 {
+    return ReadInfo(StatePath(romPath, slot));
+}
+
+SlotInfo ReadInfo(const std::string& path, std::vector<u8>* more)
+{
     SlotInfo info;
-    const std::string path = StatePath(romPath, slot);
+    if (more)
+        more->clear();
     u64 size = 0, mtime = 0;
     if (!Stat(path, size, mtime) && !(Recover(path) && Stat(path, size, mtime)))
         return info;
@@ -144,13 +153,55 @@ SlotInfo ReadSlot(const std::string& romPath, int slot)
                 if (fread(info.Picture.data(), kPictureSize, 1, f) != 1)
                     info.Picture.clear();
             }
+            if (more && fseek(f, (long)(kHeaderSize + (u64)width * height * 4), SEEK_SET) == 0)
+            {
+                more->resize(kMostMore);
+                more->resize(fread(more->data(), 1, kMostMore, f));
+            }
         }
     }
     fclose(f);
     return info;
 }
 
-bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture)
+bool WriteState(const std::string& path, const melonDS::Savestate& state, std::string& err)
+{
+    // A whole new file, then in place of the old one (the SD card's file
+    // system does not replace on rename). Cut off in between, the new one is
+    // found again by ReadInfo.
+    const u64 start = TimeUS();
+    const std::string temp = TempPath(path);
+    FILE* f = fopen(temp.c_str(), "wb");
+    if (!f)
+    {
+        err = T("Cannot write next to the ROM");
+        LogPrint("save state: cannot create %s\n", temp.c_str());
+        return false;
+    }
+    const bool written = fwrite(state.Buffer(), state.Length(), 1, f) == 1;
+    const bool closed = fclose(f) == 0;
+    const u64 wrote = TimeUS();
+    if (!written || !closed)
+    {
+        remove(temp.c_str());
+        err = T("The file could not be written (is the SD card full?)");
+        LogPrint("save state: writing %s failed\n", temp.c_str());
+        return false;
+    }
+    remove(path.c_str());
+    if (rename(temp.c_str(), path.c_str()) != 0)
+    {
+        err = T("The file could not be renamed");
+        LogPrint("save state: cannot rename %s\n", temp.c_str());
+        return false;
+    }
+    LogPrint("save state: %s, %u KB, written in %.1f ms (%.1f MB/s), renamed in %.1f ms\n", FileNameOf(path).c_str(),
+             state.Length() / 1024, (wrote - start) / 1000.0,
+             state.Length() / 1048576.0 / std::max(1e-6, (wrote - start) / 1e6), (TimeUS() - wrote) / 1000.0);
+    return true;
+}
+
+bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture, const std::vector<u8>& more)
 {
     u64 size = 0, mtime = 0;
     if (!Stat(statePath, size, mtime))
@@ -169,6 +220,8 @@ bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture)
     bool ok = fwrite(header, sizeof(header), 1, f) == 1;
     if (ok && picture)
         ok = fwrite(picture, kPictureSize, 1, f) == 1;
+    if (ok && !more.empty())
+        ok = fwrite(more.data(), more.size(), 1, f) == 1;
     ok = fclose(f) == 0 && ok;
     if (!ok)
         remove(ThumbPath(statePath).c_str());
@@ -177,7 +230,11 @@ bool WriteThumb(const std::string& statePath, u64 savedAt, const u8* picture)
 
 bool DeleteSlot(const std::string& romPath, int slot)
 {
-    const std::string path = StatePath(romPath, slot);
+    return DeleteState(StatePath(romPath, slot));
+}
+
+bool DeleteState(const std::string& path)
+{
     remove(TempPath(path).c_str()); // first: it would take the state's place
     remove(ThumbPath(path).c_str());
     return remove(path.c_str()) == 0 || !FileExists(path);

@@ -242,6 +242,8 @@ private:
     std::string DisplayLabel(SettingId id) const;
     int DisplayValue(SettingId id) const;
     bool CheatsOn() const;
+    // Closing the game keeps the place (Resume.h).
+    bool KeepsPlace() const;
     bool PageFocusable(Entry entry) const;
     int SavedCount() const;
     void BuildCheatRows();

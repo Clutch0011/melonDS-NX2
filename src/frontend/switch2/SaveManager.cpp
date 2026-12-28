@@ -166,6 +166,28 @@ void SaveManager::CheckFlush()
     mutexUnlock(&SecondaryBufferLock);
 }
 
+void SaveManager::DropSame()
+{
+    if (!FlushRequested || Path.empty())
+        return;
+    FILE* f = fopen(Path.c_str(), "rb");
+    bool same;
+    if (f)
+    {
+        // The file may be longer than the save: the core takes only this much.
+        std::vector<u8> file(Length);
+        same = fread(file.data(), 1, Length, f) == Length && memcmp(file.data(), Buffer.get(), Length) == 0;
+        fclose(f);
+    }
+    else
+    {
+        same = NoSuchFile(Path, errno) &&
+               std::all_of(Buffer.get(), Buffer.get() + Length, [](u8 b) { return b == 0xFF; });
+    }
+    if (same)
+        FlushRequested = false;
+}
+
 void SaveManager::ThreadEntry(void* arg)
 {
     static_cast<SaveManager*>(arg)->Run();

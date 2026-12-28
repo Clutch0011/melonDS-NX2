@@ -67,6 +67,10 @@ constexpr u64 kUnclearMS = 30 * 60000; // Verdict::Unclear
 // it then counts from now.
 constexpr u64 kLongestAgoS = 14 * 24 * 60 * 60;
 
+// How long the progress of a state waits for the game's achievements
+// (OnStateLoaded): half a minute of the game.
+constexpr u32 kWaitFrames = 30 * 60;
+
 // From here on they are no achievements but notes of the server's, such as
 // "Warning: Unknown Emulator" (RC_CLIENT_ACHIEVEMENT_WARNING_ID).
 constexpr u32 kServerNoteID = 101000001;
@@ -781,6 +785,7 @@ void Achievements::StopGame()
     GameReady = TryNextHash = NotKnown = BeginAfterKept = NoAnswerYet = false;
     SetText.clear();
     SessionText.clear();
+    Waiting.clear();
     RetryAtMS = 0;
     Retries = 0;
     Messages.clear();
@@ -934,7 +939,21 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
 void Achievements::Frame()
 {
     if (!GameReady)
+    {
+        // Counts that are too old do not go with what the memory holds now.
+        if (!Waiting.empty() && ++WaitedFrames > kWaitFrames)
+        {
+            LogPrint("achievements: the progress of the state is not used: the game's did not come in time\n");
+            Waiting.clear();
+        }
         return;
+    }
+    if (!Waiting.empty())
+    {
+        const std::vector<u8> progress = std::move(Waiting);
+        LogPrint("achievements: %u frames after the state\n", WaitedFrames);
+        OnStateLoaded(progress.data(), (u32)progress.size());
+    }
     const u64 start = armGetSystemTick();
     rc_client_do_frame(Client);
     const u64 ticks = armGetSystemTick() - start;
@@ -959,6 +978,7 @@ void Achievements::LogFrameTimes()
 
 void Achievements::OnReset()
 {
+    Waiting.clear();
     if (GameReady)
         rc_client_reset(Client);
     HideIndicators();
@@ -968,7 +988,7 @@ std::vector<u8> Achievements::SaveProgress()
 {
     std::vector<u8> progress;
     if (!GameReady)
-        return progress;
+        return Waiting;
     const u64 start = TimeUS();
     progress.resize(rc_client_progress_size(Client));
     if (progress.empty() || rc_client_serialize_progress_sized(Client, progress.data(), progress.size()) != RC_OK)
@@ -980,8 +1000,12 @@ std::vector<u8> Achievements::SaveProgress()
 
 void Achievements::OnStateLoaded(const u8* progress, u32 size)
 {
+    Waiting.clear();
     if (!GameReady)
     {
+        if (Console && progress)
+            Waiting.assign(progress, progress + size);
+        WaitedFrames = 0;
         HideIndicators();
         return;
     }

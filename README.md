@@ -74,6 +74,9 @@ and play at full speed. DSi mode is experimental.
 - **In-game menu** (ZL + ZR): 8 save-state slots with thumbnails and undo, cheats (`.mch`, same format as the Qt
   frontend; codes can be imported from a `usrcheat.dat` database), close lid, reset, display layout, settings
 - **Save states** use the same file names and format as the Qt frontend (`.ml1`–`.ml8`), so they can be shared with PC
+- **Resume:** closing a game, or the app during a game, keeps your place, and the next start asks whether to go on from
+  there or to start over (Settings > Emulation > Resume: off, ask or always, for all games or per game). When the game's
+  save file has changed since, the game starts over, so that no save is lost
 - **Low-latency presentation:** one-frame GPU queue and automatic frame delay
 - **Audio** paced to vsync with a small (±0.5%) output-rate correction instead of waiting on the audio clock
 - **Optional maximum CPU/GPU clock** while a game is running, restored afterwards. The GPU maximum applies only while
@@ -99,8 +102,9 @@ You need a Switch 2 that runs homebrew (kaiHEN).
    SD card root.
 
 Saves, save states and cheats are kept next to the ROM: `<ROM name>.sav`, `<ROM name>.ml1`–`.ml8` (with a `.thumb`
-picture each) and `<ROM name>.mch`. For a ROM in a zip they go next to the zip, named after the ROM inside it (as on
-PC melonDS), so `pack.zip` holding `Game.nds` gives `Game.sav`. App data lives in `sdmc:/switch/melonDS-NX2/`:
+picture each), `<ROM name>.mlr` (the place where you closed the game, about 19 MB, with a `.thumb` too) and
+`<ROM name>.mch`. For a ROM in a zip they go next to the zip, named after the ROM inside it (as on PC melonDS), so
+`pack.zip` holding `Game.nds` gives `Game.sav`. App data lives in `sdmc:/switch/melonDS-NX2/`:
 
 | File | Purpose |
 |---|---|

@@ -37,6 +37,7 @@ enum class SettingId
     // Emulation
     Console,
     DirectBoot,
+    Resume,
     JIT,
     JITBlockSize,
     JITBranch,
@@ -125,8 +126,8 @@ struct SettingDef
 
 const SettingDef& Setting(SettingId id);
 
-// Settings that make the console (the Emulation ones but Cheats, and the
-// renderer's): a change waits for the next game start.
+// Settings that make the console (the Emulation ones but Cheats and Resume, and
+// the renderer's): a change waits for the next game start.
 bool AppliesAtNextStart(SettingId id);
 
 // Values of every setting.
@@ -135,6 +136,7 @@ using SettingValues = std::array<int, (size_t)SettingId::Count>;
 // Choice indices, in the order of their SettingDef::Values.
 enum ConsoleChoice { kConsoleDS, kConsoleDSi };
 enum CpuClockChoice { kClockSystem, kClockMax }; // also GpuClock
+enum ResumeChoice { kResumeOff, kResumeAsk, kResumeAlways };
 enum FrameDelayChoice { kDelayAuto, kDelayOff };
 enum FilterChoice { kFilterNearest, kFilterLinear };
 enum AspectChoice { kAspect4x3, kAspect16x9 };

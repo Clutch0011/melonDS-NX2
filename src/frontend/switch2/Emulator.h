@@ -268,6 +268,15 @@ public:
     // set err.
     bool SaveStateFile(const std::string& path, std::string& err);
     bool LoadStateFile(const std::string& path, std::string& err);
+    // The console as it is now, with the achievements' progress. Null if it
+    // could not be made.
+    std::unique_ptr<melonDS::Savestate> MakeState();
+    // Goes on where a game was closed (Resume.h), before its first frame. As
+    // LoadStateFile, but there is nothing to undo, and the save file, which
+    // must be the one the state was made with, is not written again.
+    bool LoadPlace(const std::string& path, std::string& err);
+    // Tells whether two ROMs are the same to a state (0 without a cartridge).
+    u32 CartChecksum() const;
     // Loading a state (from a file or the quick slot) first keeps the
     // console's state in memory, to go back to with UndoLoad.
     bool CanUndoLoad() const { return UndoState != nullptr; }
@@ -402,8 +411,6 @@ private:
     // Puts a state into the console, keeping the current one for UndoLoad;
     // goes back to the current one if the state does not load.
     bool LoadStateBuffer(void* data, u32 length, const char* what);
-    // The console as it is now, and its progress. Null if it could not be made.
-    std::unique_ptr<melonDS::Savestate> MakeState();
     void ProgressFrom(const void* state, u32 length);
     void LoadCheatFile();
     // The hash of the cartridge's ROM with its secure area decrypted.

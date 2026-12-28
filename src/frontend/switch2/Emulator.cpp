@@ -1286,40 +1286,8 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
         err = T("The state could not be made");
         return false;
     }
-    const u64 made = TimeUS();
-
-    // A whole new file, then in place of the old one (the SD card's file
-    // system does not replace on rename). Cut off in between, the new one is
-    // found again by SaveStates::ReadSlot.
-    const std::string temp = SaveStates::TempPath(path);
-    FILE* f = fopen(temp.c_str(), "wb");
-    if (!f)
-    {
-        err = T("Cannot write next to the ROM");
-        Log(LogLevel::Error, "save state: cannot create %s\n", temp.c_str());
-        return false;
-    }
-    const bool written = fwrite(state->Buffer(), state->Length(), 1, f) == 1;
-    const bool closed = fclose(f) == 0;
-    const u64 wrote = TimeUS();
-    if (!written || !closed)
-    {
-        remove(temp.c_str());
-        err = T("The file could not be written (is the SD card full?)");
-        Log(LogLevel::Error, "save state: writing %s failed\n", temp.c_str());
-        return false;
-    }
-    remove(path.c_str());
-    if (rename(temp.c_str(), path.c_str()) != 0)
-    {
-        err = T("The file could not be renamed");
-        Log(LogLevel::Error, "save state: cannot rename %s\n", temp.c_str());
-        return false;
-    }
-    Log(LogLevel::Info, "save state: %s, %u KB, made in %.1f ms, written in %.1f ms (%.1f MB/s), renamed in %.1f ms\n",
-        FileNameOf(path).c_str(), state->Length() / 1024, (made - start) / 1000.0, (wrote - made) / 1000.0,
-        state->Length() / 1048576.0 / std::max(1e-6, (wrote - made) / 1e6), (TimeUS() - wrote) / 1000.0);
-    return true;
+    Log(LogLevel::Info, "save state: made in %.1f ms\n", (TimeUS() - start) / 1000.0);
+    return SaveStates::WriteState(path, *state, err);
 }
 
 bool Emulator::LoadStateFile(const std::string& path, std::string& err)
@@ -1361,6 +1329,26 @@ bool Emulator::LoadStateFile(const std::string& path, std::string& err)
         return false;
     }
     return true;
+}
+
+bool Emulator::LoadPlace(const std::string& path, std::string& err)
+{
+    const bool loaded = LoadStateFile(path, err);
+    // Undo load would lead to the start of a game that has only just begun.
+    UndoState.reset();
+    // Every state that is loaded puts its save into the file, here the one it
+    // came from: nothing the game wrote.
+    if (Save)
+        Save->DropSame();
+    if (GbaSave)
+        GbaSave->DropSame();
+    return loaded;
+}
+
+u32 Emulator::CartChecksum() const
+{
+    const NDSCart::CartCommon* cart = NDS ? NDS->NDSCartSlot.GetCart() : nullptr;
+    return cart ? cart->Checksum() : 0;
 }
 
 bool Emulator::TopScreenRGBA(u8* out) const

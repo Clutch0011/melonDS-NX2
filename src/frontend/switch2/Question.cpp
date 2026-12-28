@@ -38,7 +38,7 @@ Question::Answer Question::Update(u64 down, u64 nav)
     if (!(down & (HidNpadButton_A | HidNpadButton_B)))
         return Answer::None;
     Open = false;
-    return !(down & HidNpadButton_B) && Choice == 1 ? Answer::Yes : Answer::No;
+    return down & HidNpadButton_B ? Answer::Back : Choice == 1 ? Answer::Yes : Answer::No;
 }
 
 bool Question::Tap(float x, float y)
@@ -61,12 +61,15 @@ void Question::Render(UiRender& ui, UiFont& font)
 
     // Taller when the text needs more than its three lines (translations).
     const float w = 580;
-    const float textH = font.WrappedHeight(w - 64, Text.c_str(), 16);
+    const float pictureW = Picture ? 192 : 0, pictureH = pictureW * 3 / 4, beside = Picture ? pictureW + 20 : 0;
+    const float textH = std::max(font.WrappedHeight(w - 64 - beside, Text.c_str(), 16), pictureH);
     const float h = std::max(236.f, 70 + textH + 16 + 46 + 28), x = (ui.Width() - w) / 2,
                 y = (ui.Height() - h) / 2 - 20;
     ui.Rect(x, y, w, h, c.Panel, 20);
     font.Draw(ui, x + 32, y + 28, Title.c_str(), 22, c.Ink, FontWeight::Medium, w - 64);
-    font.DrawWrapped(ui, x + 32, y + 70, w - 64, Text.c_str(), 16, c.Dim);
+    if (Picture)
+        ui.Image(*Picture, x + 32, y + 70, pictureW, pictureH);
+    font.DrawWrapped(ui, x + 32 + beside, y + 70, w - 64 - beside, Text.c_str(), 16, c.Dim);
 
     const char* labels[2] = {Cancel.empty() ? T("Cancel") : Cancel.c_str(), Confirm.c_str()};
     // As wide as the longer label needs (translations run longer).
@@ -85,7 +88,7 @@ void Question::Render(UiRender& ui, UiFont& font)
         if (sel)
             ui.Outline(bx - 3, by - 3, bw + 6, bh + 6, c.Accent, bh / 2 + 3, 3);
         const float lw = font.Measure(labels[i], 17, FontWeight::Medium);
-        font.Draw(ui, bx + (bw - lw) / 2, by + 12, labels[i], 17, sel ? c.ChipInk : (i == 1 ? c.Warn : c.Ink),
+        font.Draw(ui, bx + (bw - lw) / 2, by + 12, labels[i], 17, sel ? c.ChipInk : (i == 1 && Warns ? c.Warn : c.Ink),
                   FontWeight::Medium);
     }
 }

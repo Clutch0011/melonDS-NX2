@@ -66,6 +66,10 @@ public:
     // Both on the emulation thread.
     void RequestFlush(const u8* savedata, u32 savelen, u32 writeoffset, u32 writelen);
     void CheckFlush();
+    // Before CheckFlush: what was asked for since the last one need not be
+    // written if the file already holds it, or there is no file and it is an
+    // empty save.
+    void DropSame();
 
     // Whether the last try to write the file failed. The writer thread tries
     // again every kFlushDelayMS meanwhile.

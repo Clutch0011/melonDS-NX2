@@ -51,6 +51,7 @@ set(SOURCES_SWITCH2
     Keyboard.cpp
     ReleaseFeed.cpp
     ReleaseNotes.cpp
+    Resume.cpp
     SaveStates.cpp
     Lang.cpp
     Clock.cpp

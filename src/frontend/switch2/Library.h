@@ -30,6 +30,7 @@
 #include "Emulator.h"
 #include "Question.h"
 #include "ReleaseNotes.h"
+#include "Resume.h"
 #include "RomInfo.h"
 #include "TouchScroll.h"
 #include "UiRender.h"
@@ -53,7 +54,19 @@ class UiFont;
 class Library
 {
 public:
-    enum class Action { None, Launch, OpenSettings, OpenSettingsCategory, OpenGameSettings, BootFirmware, Quit, Restart };
+    enum class Action
+    {
+        None,
+        Launch,    // SelectedPath() was chosen: AskResume or start it
+        Resume,    // AskResume's answers, for the same ROM
+        StartOver,
+        OpenSettings,
+        OpenSettingsCategory,
+        OpenGameSettings,
+        BootFirmware,
+        Quit,
+        Restart,
+    };
 
     Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
             const std::string& startDir);
@@ -71,7 +84,7 @@ public:
     Action Update(u64 down, u64 held, bool touching, float touchX, float touchY);
     void Render(UiRender& ui);
 
-    // The ROM to start after Update returned Launch.
+    // The ROM to start after Update returned Launch, Resume or StartOver.
     const std::string& SelectedPath() const { return Launched; }
     // The game whose settings to open after OpenGameSettings: its
     // Config::GameKey and its title.
@@ -90,6 +103,9 @@ public:
 
     // A line shown in the footer, such as a load error.
     void SetMessage(const std::string& message) { Message = message; }
+    // Asks whether to go on where this game was closed; Update then returns
+    // Resume or StartOver, or nothing when the player goes back.
+    void AskResume(const std::string& path, const Resume::Place& place);
     // A window over the library, until OK.
     void ShowNotice(const std::string& title, const std::string& text);
     // A message over the list for some seconds, with a second line.
@@ -309,8 +325,11 @@ private:
     std::string ToastText, ToastBelow;
     u64 ToastStartMS = 0; // 0: not drawn yet
 
-    Question Prompt;       // the plus button's, AskInstall's, or ShowNotice's
-    bool PromptInstalls = false; // it is AskInstall's
+    // The plus button's (and ShowNotice's), AskInstall's or AskResume's.
+    enum class PromptKind { Exit, Install, Resume };
+    Question Prompt;
+    PromptKind PromptIs = PromptKind::Exit;
+    UiTexture PlacePicture; // AskResume's
     int CategoryIndex = 0; // AtSettings
     // Where ShowSettings was called from, until the player picks a page.
     bool HaveBackPage = false;

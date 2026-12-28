@@ -37,6 +37,7 @@
 #include "GbaAuto.h"
 #include "Log.h"
 #include "Lang.h"
+#include "SaveStates.h"
 #include "SettingsUi.h"
 #include "Theme.h"
 #include "UiFont.h"
@@ -186,6 +187,7 @@ Library::~Library()
     LogPrint("exit: library: icons\n");
     ClearItems(GameItems);
     ClearItems(RecentItems);
+    UiRender::DeleteTexture(PlacePicture);
     LogPrint("exit: library: psmExit\n");
     if (PsmReady)
         psmExit();
@@ -644,7 +646,7 @@ void Library::AskInstall()
 {
     Prompt = Question();
     Prompt.Open = true;
-    PromptInstalls = true;
+    PromptIs = PromptKind::Install;
     Prompt.Title = TF("Install version %s?", NewVersion->Version.c_str());
     Prompt.Text = TF("The app is downloaded from GitHub (%d MB) and then starts again by itself. Your games, saves "
                      "and settings stay as they are.",
@@ -752,10 +754,34 @@ void Library::AskExit()
 {
     Prompt = Question();
     Prompt.Open = true;
-    PromptInstalls = false;
+    PromptIs = PromptKind::Exit;
     Prompt.Title = T("Exit melonDS NX2?");
     Prompt.Text = T("You return to the homebrew menu.");
     Prompt.Confirm = T("Exit");
+    Touch.Interrupt();
+}
+
+void Library::AskResume(const std::string& path, const Resume::Place& place)
+{
+    Launched = path;
+    Message.clear();
+    Prompt = Question();
+    Prompt.Open = true;
+    PromptIs = PromptKind::Resume;
+    Prompt.Title = T("Go on where you left off?");
+    Prompt.Text = GameTitle(path, nullptr);
+    if (const std::string when = FormatWhen(place.ClosedAt); !when.empty())
+        Prompt.Text += "\n" + TF("Closed: %s", when.c_str());
+    Prompt.Cancel = T("Start over");
+    Prompt.Confirm = T("Resume");
+    Prompt.Warns = false;
+    Prompt.Choice = 1;
+    UiRender::DeleteTexture(PlacePicture);
+    if (!place.Picture.empty())
+    {
+        PlacePicture = UiRender::CreateTexture(SaveStates::kThumbWidth, SaveStates::kThumbHeight, place.Picture.data(), false);
+        Prompt.Picture = &PlacePicture;
+    }
     Touch.Interrupt();
 }
 
@@ -763,7 +789,7 @@ void Library::ShowNotice(const std::string& title, const std::string& text)
 {
     Prompt = Question();
     Prompt.Open = true;
-    PromptInstalls = false;
+    PromptIs = PromptKind::Exit;
     Prompt.Title = title;
     Prompt.Text = text;
     Prompt.Cancel = T("OK");
@@ -845,9 +871,17 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
         return UpdateInstall(update, down);
     if (Prompt.Open)
     {
-        if (Prompt.Update(down, down) != Question::Answer::Yes)
+        const Question::Answer answer = Prompt.Update(down, down);
+        if (PromptIs == PromptKind::Resume && !Prompt.Open)
+        {
+            UiRender::DeleteTexture(PlacePicture);
+            return answer == Question::Answer::Yes  ? Action::Resume
+                   : answer == Question::Answer::No ? Action::StartOver
+                                                    : action;
+        }
+        if (answer != Question::Answer::Yes)
             return action;
-        if (!PromptInstalls)
+        if (PromptIs == PromptKind::Exit)
             return Action::Quit;
         InstalledShown = false;
         if (NewVersion)

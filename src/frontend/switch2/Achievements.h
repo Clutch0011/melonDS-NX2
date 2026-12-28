@@ -106,7 +106,8 @@ public:
     // data, 120 KB for a thousand of them. Empty when there are none to watch.
     std::vector<u8> SaveProgress();
     // Another state of the game was put in, with what SaveProgress gave for it.
-    // Null when the state has none: then they start over.
+    // Null when the state has none: then they start over. Until the game's
+    // achievements are there it waits for them, for a while.
     void OnStateLoaded(const u8* progress = nullptr, u32 size = 0);
 
     // Each turn of the main loop, in the menus too: the server's answers, and
@@ -381,6 +382,8 @@ private:
     bool TryNextHash = false;
     bool NotKnown = false; // none of the hashes
     bool GameReady = false;
+    std::vector<u8> Waiting; // OnStateLoaded's, while the game is not ready
+    u32 WaitedFrames = 0;    // since
     bool CardOnly = false;    // the game is being loaded, or was, from the card
     bool NoAnswerYet = false; // a moment ago (AfterKept): the card first
     std::string SetText;      // the server's answer, until the set is known to be good

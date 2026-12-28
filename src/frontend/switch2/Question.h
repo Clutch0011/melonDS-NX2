@@ -36,17 +36,19 @@ class UiFont;
 // input here and draws it last.
 struct Question
 {
-    enum class Answer { None, No, Yes };
+    enum class Answer { None, No, Yes, Back }; // Back: B, a No for most
 
     bool Open = false;
     std::string Title, Text, Confirm;
     std::string Cancel; // empty: "Cancel"
+    bool Warns = true;  // Confirm loses something: in the warning color
+    const UiTexture* Picture = nullptr; // 4:3, beside the text; the caller's, while it is open
     int Choice = 0;     // 0: Cancel (the default), 1: Confirm
     float ButtonX[2] = {}, ButtonY = 0, ButtonW = 0, ButtonH = 0; // set when drawn, for taps
 
     bool IsNotice() const { return Confirm.empty(); }
     int Buttons() const { return IsNotice() ? 1 : 2; }
-    // Left and Right choose (nav: pressed or repeated), A answers, B is No. An answer closes it.
+    // Left and Right choose (nav: pressed or repeated), A answers, B is Back. An answer closes it.
     Answer Update(u64 down, u64 nav);
     // Selects the button there; true when there is one (it then counts as A).
     bool Tap(float x, float y);

@@ -62,6 +62,13 @@ std::vector<SettingDef> MakeSettings()
                  "Starts the game at once. When off, the DS menu (the firmware) comes first, as on a real "
                  "console; that needs the BIOS and firmware files of the console you emulate.",
                  true, 1});
+    s.push_back({S::Resume, C::Emulation, T::Choice, "resume", "Resume",
+                 "When you close a game, or the app during a game, your place is kept, and the next start goes on "
+                 "from there. Ask shows the place first and can also start over; Always goes on at once. The place "
+                 "is a file of about 19 MB next to the ROM, one for each game. When the game's save file has "
+                 "changed since, the game starts over, so that no save is lost. When off, nothing is kept, and "
+                 "closing a game deletes its earlier place.",
+                 true, kResumeAsk, {"off", "ask", "always"}, {"Off", "Ask", "Always"}});
     s.push_back({S::JIT, C::Emulation, T::Toggle, "jit", "JIT recompiler",
                  "Translates the DS's ARM code to Switch code as it runs, which is much faster than "
                  "interpreting it one instruction at a time. Turn it off to compare, or if a game "
@@ -527,6 +534,7 @@ bool AppliesAtNextStart(SettingId id)
     case SettingId::EdgeMarking:
         return true;
     case SettingId::Cheats:
+    case SettingId::Resume:
         return false;
     default:
         return Setting(id).Category == SettingCategory::Emulation;
