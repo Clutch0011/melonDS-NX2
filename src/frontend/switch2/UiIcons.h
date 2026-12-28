@@ -28,8 +28,8 @@ namespace Switch2
 
 // Icons that UiFont draws as characters, in the color asked for: the
 // Switch's buttons (Kenney's Input Prompts, CC0), the arrows on the
-// Joy-Cons of ButtonMap, and a tick. Private-use codepoints, apart from those of the
-// console's button font (U+E0xx). They are kept as paths (UiIconPaths.inc)
+// Joy-Cons of ButtonMap, a tick and a star. Private-use codepoints, apart from
+// those of the console's button font (U+E0xx). They are kept as paths (UiIconPaths.inc)
 // and filled at the size asked for, so they are sharp at 1x and 1.5x. No
 // dependency on the console: tools/switch2-icons-preview.cpp draws them on
 // a PC.
@@ -47,6 +47,7 @@ enum Icon : uint32_t
     Faces,      // A, B, X and Y together
     ArrowUp, ArrowRight, ArrowDown, ArrowLeft,
     Tick,
+    Star, StarHollow,
     End,
 };
 

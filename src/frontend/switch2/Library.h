@@ -28,6 +28,7 @@
 
 #include "AchievementList.h"
 #include "Emulator.h"
+#include "Favorites.h"
 #include "PlayTime.h"
 #include "Question.h"
 #include "ReleaseNotes.h"
@@ -45,8 +46,8 @@ namespace Switch2
 class Config;
 class UiFont;
 
-// The screen outside a game: a sidebar (Recent, Games, Boot firmware,
-// Settings, About), the list of the current page and a panel with
+// The screen outside a game: a sidebar (Recent, Favorites, Games, Boot
+// firmware, Settings, About), the list of the current page and a panel with
 // the selected game's details. Controller and touch. The settings screen
 // itself is SettingsScreen. With the Switch held in portrait the details are
 // below the list, and the pages side by side below them; its Settings page is
@@ -55,7 +56,8 @@ class UiFont;
 // installed from them. Y at a game shows its achievements in place of the list
 // and the details. The folder's games are in the order of the names they are
 // shown with; ZR looks for games in it and in the folders below it, and the
-// list then has what was found, until B. The plus button exits, after a
+// list then has what was found, until B. ZL marks a game with a star: those
+// are together on the Favorites page. The plus button exits, after a
 // question.
 class Library
 {
@@ -149,7 +151,7 @@ public:
     std::string GameTitle(const std::string& path, RomInfo* info);
 
 private:
-    enum class Page { Recent, Games, Firmware, Settings, About, Count };
+    enum class Page { Recent, Favorites, Games, Firmware, Settings, About, Count };
     enum class Focus { Sidebar, Content };
 
     struct Item
@@ -250,15 +252,22 @@ private:
     // While the update runs, and when it has ended.
     Action UpdateInstall(const Updater::View& update, u64 down);
     bool AtLastRow() const;
-    // Recent and Games each keep their own list and position.
-    bool IsListPage() const { return CurrentPage == Page::Recent || CurrentPage == Page::Games; }
-    int ListIndex() const { return CurrentPage == Page::Recent ? 0 : 1; }
+    // Recent, Games and Favorites (0, 1, 2) each keep their own list and
+    // position.
+    static constexpr int kLists = 3;
+    bool IsListPage() const
+    {
+        return CurrentPage == Page::Recent || CurrentPage == Page::Favorites || CurrentPage == Page::Games;
+    }
+    int ListIndex() const { return CurrentPage == Page::Recent ? 0 : CurrentPage == Page::Favorites ? 2 : 1; }
     // One frame of input, without the menu sound (Update adds it).
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 12> MenuState() const;
-    std::vector<Item>& ListItems() { return ListIndex() == 0 ? RecentItems : GameItems; }
+    std::array<int, 13> MenuState() const;
+    std::vector<Item>& Items(int list) { return list == 0 ? RecentItems : list == 1 ? GameItems : FavoriteItems; }
+    const std::vector<Item>& Items(int list) const { return const_cast<Library*>(this)->Items(list); }
+    std::vector<Item>& ListItems() { return Items(ListIndex()); }
 
     // Lists a folder; false (and a message) if it cannot be opened, and
     // then the list stays as it was. Takes a copy: the path is often an
@@ -271,11 +280,12 @@ private:
     void SetGameItems(std::vector<Item> items, const std::string& dir);
     // Selects the item of this path on the Games page, if it is there.
     bool SelectPath(const std::string& path);
-    // Item::Key for those that need it. False while a title is unknown.
-    bool MakeKeys();
-    // Puts the Games page in order; the cursor stays on its item, or with
+    // Item::Key for those of a list that need it. False while a title is
+    // unknown.
+    bool MakeKeys(int list);
+    // Puts Games or Favorites in order; the cursor stays on its item, or with
     // stayOnTop on the first row if it is there.
-    void SortGames(bool stayOnTop);
+    void SortItems(int list, bool stayOnTop);
     // Again when the titles have been read, or the names shown are others.
     void KeepInOrder();
     bool Searching() const { return !Query.empty(); }
@@ -291,6 +301,12 @@ private:
     void LoadRecent();
     void SaveRecent();
     void BuildRecentItems();
+    // The list of the Favorites page, again when it is not as Marked has it.
+    void BuildFavoriteItems();
+    // Marks the selected game, or takes that back. On the Favorites page it
+    // stays in the list until the player goes to another page.
+    void ToggleFavorite();
+    bool IsFavorite(const Item& item) const { return IsGame(item) && Marked.Has(RomPathOf(item)); }
     void ClearItems(std::vector<Item>& items);
     void SetSidebar(int index);
     void Select(int index);
@@ -339,6 +355,8 @@ private:
     void DrawWhere(UiRender& ui, float w);
     void DrawIcon(UiRender& ui, const Item& item, float x, float y, float size);
     void DrawButton(UiRender& ui, Box& box, float x, float y, const char* key, const char* label, u32 fill, u32 ink);
+    // ZL and a star, with their right end there.
+    void DrawFavoriteButton(UiRender& ui, float right, float y, bool on);
 
     RomInfoCache& Roms;
     UiFont& Font;
@@ -352,14 +370,21 @@ private:
     std::vector<Item> GameItems; // of Dir, or what the search has found
     std::vector<Item> RecentItems;
     std::vector<RecentEntry> Recent;
+    std::vector<Item> FavoriteItems;
+    Favorites Marked;
+    bool FavoritesOld = true; // FavoriteItems is not as Marked has it
     const PlayTimes* Played = nullptr;
-    int Selected[2] = {0, 0};
-    float Scroll[2] = {0, 0};
-    float ScrollTarget[2] = {0, 0};
+    int Selected[kLists] = {};
+    float Scroll[kLists] = {};
+    float ScrollTarget[kLists] = {};
 
-    bool KeysMissing = false; // MakeKeys
-    u32 KeysGen = 0;          // the details it knew (RomInfoCache::Generation)
-    int NamesShown = -1;      // file names or titles, and their language
+    struct Order
+    {
+        bool KeysMissing = false; // MakeKeys
+        u32 KeysGen = 0;          // the details it knew (RomInfoCache::Generation)
+        int NamesShown = -1;      // file names or titles, and their language
+    };
+    Order Orders[kLists]; // Recent's is not used
 
     std::string Query; // Searching
     TitleText::Words QueryWords;
@@ -419,7 +444,7 @@ private:
     TouchScroll Touch;
 
     std::vector<Hint> Hints;
-    Box StartButton, SettingsButton, PageButton, SearchButton, InstallButton, CancelButton, ToastBox;
+    Box StartButton, SettingsButton, PageButton, SearchButton, FavoriteButton, InstallButton, CancelButton, ToastBox;
     Box PageBoxes[(int)Page::Count]; // in the sidebar, or the bar
     std::vector<Box> CategoryBoxes;
 

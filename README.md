@@ -29,10 +29,10 @@ and play at full speed. DSi mode is experimental.
   both handheld and docked mode. OpenGL can draw the outlines some games ask for (Settings > Display > Outlines, off by
   default)
 - **JIT recompiler** using the libounce JIT API (on by default; no fastmem, since kaiHEN does not forward memory faults)
-- **Library screen:** sidebar (Recent / Games / Boot firmware / Settings / About), ROM list, and a detail panel with
-  banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as on the DSi.
-  Banners are read in the background and cached. The games are in the order of the names shown (titles, or file names with
-  −); ZR searches the folder and those in it by title, file name or game code
+- **Library screen:** sidebar (Recent / Favorites / Games / Boot firmware / Settings / About), ROM list, and a detail
+  panel with banner icon, title, game code, region, save info and last played time. Icons of DSi-enhanced games move as
+  on the DSi. Banners are read in the background and cached. The games are in the order of the names shown (titles, or
+  file names with −); ZR searches the folder and those in it by title, file name or game code
 - **Updates** (About > Check for updates): whether there is a newer version, and what changed in the latest one, from
   its release on GitHub. The app also asks GitHub once at each start (Settings > Interface > Check for updates at start
   turns that off) and tells you with a short message and a dot on About. Nothing is installed until you press Install on
@@ -78,6 +78,8 @@ and play at full speed. DSi mode is experimental.
 - **Resume:** closing a game, or the app during a game, keeps your place, and the next start asks whether to go on from
   there or to start over (Settings > Emulation > Resume: off, ask or always, for all games or per game). When the game's
   save file has changed since, the game starts over, so that no save is lost
+- **Favorites:** ZL marks a game with a star, and the marked ones are together on a page of their own, whatever folder
+  they are in (`favorites.txt`)
 - **Play time:** how long you have played each game, in its details and in the in-game menu (`playtime.txt`)
 - **DS user information:** the language (also per game), user name, message, birthday and favorite color that games read
   from the DS (Settings > Emulation). A firmware file keeps its own
