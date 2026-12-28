@@ -44,7 +44,8 @@ bool AskText(const char* header, const char* guide, const std::string& initial, 
     else
         swkbdConfigMakePresetDefault(&keyboard);
     if (kind == TextKind::Any)
-        swkbdConfigSetType(&keyboard, SwkbdType_Normal); // the preset has Latin letters only
+        // The preset has Latin letters only, and SwkbdType_Normal no Korean.
+        swkbdConfigSetType(&keyboard, SwkbdType_All);
     swkbdConfigSetHeaderText(&keyboard, header);
     swkbdConfigSetGuideText(&keyboard, guide);
     if (!initial.empty())

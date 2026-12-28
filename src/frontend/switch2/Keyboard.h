@@ -31,7 +31,7 @@ namespace Switch2
 enum class TextKind
 {
     Latin,    // Latin letters only
-    Any,      // the keyboards of all languages, as for a user's nickname
+    Any,      // the keyboards of all languages
     Password, // Latin letters, shown as dots
 };
 bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, TextKind kind,
