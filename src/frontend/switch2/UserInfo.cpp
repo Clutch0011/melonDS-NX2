@@ -151,10 +151,10 @@ std::vector<u8> OwnUserData::ForFile(const Firmware& firmware) const
 {
     std::vector<u8> file(firmware.Buffer(), firmware.Buffer() + firmware.Length());
     if (UserDataOf(firmware) == Now)
-    {
         std::copy(Own.begin(), Own.end(), &file[firmware.GetUserDataOffset()]);
-        reinterpret_cast<Firmware::FirmwareHeader*>(file.data())->ConsoleType = OwnType;
-    }
+    // The file's own in any case: the DS menu changes the user data, never
+    // which console it is, and ApplyUserInfo may have made it another one.
+    reinterpret_cast<Firmware::FirmwareHeader*>(file.data())->ConsoleType = OwnType;
     return file;
 }
 

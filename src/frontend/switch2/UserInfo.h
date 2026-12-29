@@ -64,7 +64,8 @@ public:
     explicit OwnUserData(const melonDS::Firmware& file);
     void Given(const melonDS::Firmware& firmware);
     // The firmware as it goes into the file: with the user data the file had,
-    // unless that was changed in the DS menu since.
+    // unless that was changed in the DS menu since, and always as the console
+    // the file is of.
     std::vector<u8> ForFile(const melonDS::Firmware& firmware) const;
 
 private:
