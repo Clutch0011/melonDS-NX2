@@ -16,7 +16,7 @@ This is an unofficial fork and is not affiliated with the melonDS team.
 
 ## Status
 
-Current version: **4.1**, based on upstream melonDS `master` at commit
+Current version: **5.0**, based on upstream melonDS `master` at commit
 [068ef390](https://github.com/melonDS-emu/melonDS/commit/068ef39083b4983819ee4ee25c748ff4be59f049) (2026-12-10), which is
 newer than the melonDS 1.1 release. melonDS NX2's version numbers are its own.
 
@@ -81,6 +81,13 @@ and play at full speed. DSi mode is experimental.
 - **Favorites:** ZL marks a game with a star, and the marked ones are together on a page of their own, whatever folder
   they are in (`favorites.txt`)
 - **Play time:** how long you have played each game, in its details and in the in-game menu (`playtime.txt`)
+- **RetroAchievements** (casual mode, DS mode only): log in under Settings > RetroAchievements, and the achievements of
+  the games the site knows are watched while you play and sent to your account, with a picture and a sound for each one
+  unlocked and, in the corner of the screen, how far one has come. The in-game menu has the list of them, and Y at a
+  game in the library shows it before the game starts. Save states keep the progress. A game that was started once with
+  a connection can be played without one; what is unlocked then is sent later. The switch, the progress on the screen
+  and the sound are for all games or per game. The site knows a ROM by its hash, so a changed ROM, or a dump that is
+  not registered there, has no achievements. Without an account nothing is sent. No hardcore mode, no leaderboards
 - **DS user information:** the language (also per game), user name, message, birthday and favorite color that games read
   from the DS (Settings > Emulation). A firmware file keeps its own
 - **Low-latency presentation:** one-frame GPU queue and automatic frame delay
@@ -121,6 +128,9 @@ picture each), `<ROM name>.mlr` (the place where you closed the game, about 19 M
 | `usrcheat.dat` | Optional cheat database to import codes from (also found next to the ROM or in `sdmc:/`) |
 | `rtc_offset.txt` | DS clock offset from the Switch time, if a game changed the clock |
 | `recent.txt`, `lastdir.txt`, `romcache.bin`, `rtc.bin` | Recent games, the last opened folder, the banner cache, the DS clock state |
+| `favorites.txt`, `playtime.txt` | The games marked with a star, and how long each game was played |
+| `retroachievements.txt` | The login to RetroAchievements (the name and a token, not the password): do not give this file to anyone |
+| `retroachievements-unsent.txt`, `achievements/` | Unlocked achievements until the server has them, and the achievements and pictures of the games played, for starting without a connection |
 | `releases.cache` | The release notes as last loaded from GitHub |
 | `update.txt` | Only while an update of the app is under way: which files belong to it |
 | `melonDS.log`, `stderr.log`, `stdout.log` | Logs, rewritten on every run; those of the run before are kept as `melonDS.prev.log`, `stderr.prev.log`, `stdout.prev.log`. If the app crashed or froze, `melonDS.log` says so near its top ("previous run: did NOT end normally", with the last line of the previous log): send both logs with a bug report |
