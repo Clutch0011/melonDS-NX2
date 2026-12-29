@@ -954,8 +954,10 @@ void GLRenderer2D::UpdateAndRender(int line)
 
     // Switch 2 (NX2): put off a redraw that only VRAM asks for while this line
     // does not read what changed (see kExactVRAMRedraws); its blocks wait in
-    // PendingBGDirty.
-    bool put_off = vram_layers && !pal_layers && !reg_layers && !reg_comp &&
+    // PendingBGDirty. Not on a line where a layer comes back from kept rows
+    // (turned_on): its prerender uploads the blocks, which then wait no more,
+    // and the layers put off would never be drawn with them.
+    bool put_off = vram_layers && !pal_layers && !reg_layers && !reg_comp && !turned_on &&
         !Parent.NeedPartialRender && !LayerConfigDirty && !remapped && (line > 0);
     for (int layer = 0; put_off && (layer < 4); layer++)
         if ((vram_layers & (1 << layer)) && LineReads(layer, line, bgDirty.Data))
