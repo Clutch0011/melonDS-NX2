@@ -45,6 +45,16 @@ std::string Trim(const std::string& s)
     return first == std::string::npos ? "" : s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
 }
 
+// A line without the marks of a quote before it: a quote is text like any
+// other.
+std::string Unquoted(const std::string& line)
+{
+    std::string body = Trim(line);
+    while (!body.empty() && body[0] == '>')
+        body = Trim(body.substr(1));
+    return body;
+}
+
 std::vector<std::string> SplitLines(const std::string& text)
 {
     std::vector<std::string> lines;
@@ -292,8 +302,8 @@ std::vector<Block> ReleaseNotes::ParseMarkdown(const std::string& text)
             }
             continue;
         }
-        while (!body.empty() && body[0] == '>') // a quote is text like any other
-            line = body = Trim(body.substr(1));
+        if (!body.empty() && body[0] == '>')
+            line = body = Unquoted(body);
         if (body.empty() || body.compare(0, 2, "[!") == 0) // [!NOTE]
         {
             finish();
@@ -308,16 +318,19 @@ std::vector<Block> ReleaseNotes::ParseMarkdown(const std::string& text)
         if (body[0] == '|')
         {
             finish();
-            size_t end = i;
-            bool pictures = false;
-            for (; end < lines.size() && Trim(lines[end])[0] == '|'; end++)
+            // This line is a row, so the table has an end after it. The rows
+            // that follow as this one was told: a table in a quote ("> | a |")
+            // has its marks before the bar.
+            size_t end = i + 1;
+            bool pictures = HasPicture(lines[i]);
+            for (; end < lines.size() && Unquoted(lines[end])[0] == '|'; end++)
                 pictures |= HasPicture(lines[end]);
             for (; i < end && !pictures; i++)
             {
-                if (IsTableRule(lines[i]))
+                const std::string cells = Unquoted(lines[i]) + "|";
+                if (IsTableRule(cells))
                     continue;
                 std::string row, cell;
-                const std::string cells = Trim(lines[i]) + "|";
                 for (size_t k = 1; k < cells.size(); k++)
                 {
                     if (cells[k] == '\\' && cells[k + 1] == '|')
