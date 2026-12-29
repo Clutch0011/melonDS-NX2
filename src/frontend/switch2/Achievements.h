@@ -394,6 +394,7 @@ private:
     bool CardOnly = false;    // the game is being loaded, or was, from the card
     bool NoAnswerYet = false; // a moment ago (AfterKept): the card first
     std::string SetText;      // the server's answer, until the set is known to be good
+    std::string SetHash;      // the ROM's hash it was asked for
     std::string SessionText;  // the file's contents, of the running game
     u64 RetryAtMS = 0; // 0: not waiting
     int Retries = 0;

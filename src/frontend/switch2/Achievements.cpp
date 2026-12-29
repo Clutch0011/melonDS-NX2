@@ -916,7 +916,10 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
         a.RetryLater();
         return;
     }
-    if (!a.SetText.empty())
+    // Only the answer to this hash is this game's set. Another one may be
+    // left: of the game before, whose answer came late, or of a hash of this
+    // game that the server did not know, when this set came from the card.
+    if (!a.SetText.empty() && a.SetHash == a.Hashes[a.HashIndex])
         a.Write(SetPath(a.Hashes[a.HashIndex]), std::move(a.SetText));
     a.SetText.clear();
 
@@ -1437,7 +1440,10 @@ void Achievements::Deliver(Call& call)
     }
     const u64 us = TimeUS() - start;
     if (call.On == Call::Card::Set && call.Status == 200 && !call.FromCard)
+    {
         SetText = std::move(call.Body); // to the card once rcheevos has made a game of it
+        SetHash = call.Hash;
+    }
     if (call.Settled)
         LogPrint("achievements: %u needs no other try\n", call.Unlock);
     else if (call.FromCard)
