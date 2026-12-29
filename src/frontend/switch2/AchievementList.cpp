@@ -80,6 +80,9 @@ std::string AchievementList::Note() const
         return T("No connection to RetroAchievements; trying again");
     case State::Ready:
         return TF("%s has no achievements yet", Ach.Game.c_str());
+    case State::OtherVersion:
+        return T("RetroAchievements does not support this version of the game. Another region's version may work: the "
+                 "game's page on retroachievements.org shows which ones do.");
     default:
         return T("RetroAchievements does not know this ROM. It knows a game by what is in its file, so that a "
                  "patched ROM or another version of the game may be unknown.");

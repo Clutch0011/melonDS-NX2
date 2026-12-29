@@ -74,6 +74,10 @@ constexpr u32 kWaitFrames = 30 * 60;
 // From here on they are no achievements but notes of the server's, such as
 // "Warning: Unknown Emulator" (RC_CLIENT_ACHIEVEMENT_WARNING_ID).
 constexpr u32 kServerNoteID = 101000001;
+// A game's number is above this when the server knows the ROM, but as a
+// version of the game that its achievements are not for (another region's,
+// say): such a game has the notes above and no achievements.
+constexpr u32 kOtherVersionID = 1'000'000'000;
 
 constexpr u32 kMainRAMSize = 0x400000; // of a DS
 constexpr u32 kDTCMAddress = 0x1000000; // where rcheevos has it (consoleinfo.c)
@@ -938,6 +942,8 @@ void Achievements::OnGameLoaded(int result, const char* error, rc_client_t* clie
     if (summary.num_core_achievements)
         a.Say(TF("%s: %u of %u achievements", game->title, summary.num_unlocked_achievements,
                  summary.num_core_achievements));
+    else if (game->id > kOtherVersionID)
+        a.Say(T("RetroAchievements does not support this version of the game"));
     else
         a.Say(TF("%s has no achievements yet", game->title));
     if (a.CardOnly && summary.num_core_achievements)
@@ -1107,7 +1113,10 @@ Achievements::GameState Achievements::GetGameState() const
     if (TakingIn)
         return GameState::Loading;
     if (GameReady)
-        return GameState::Ready;
+    {
+        const rc_client_game_t* game = rc_client_get_game_info(Client);
+        return game && game->id > kOtherVersionID ? GameState::OtherVersion : GameState::Ready;
+    }
     if (NotKnown)
         return GameState::Unknown;
     return Retries ? GameState::Waiting : GameState::Loading;
@@ -1868,7 +1877,9 @@ void Achievements::DoLook(Http::Client& client, Look& look)
     };
     auto listOf = [&](const std::string& hash, const Sets& sets, const Unlocks& unlocked) {
         List list;
-        list.State = GameState::Ready;
+        list.State = sets.R.id > kOtherVersionID ? GameState::OtherVersion : GameState::Ready;
+        if (list.State != GameState::Ready)
+            return list;
         list.Hash = hash;
         list.Game = sets.R.title ? sets.R.title : "";
         for (u32 s = 0; s < sets.R.num_sets; s++)
@@ -1962,6 +1973,11 @@ void Achievements::DoLook(Http::Client& client, Look& look)
         }
         if (!sets.Good)
             break;
+        if (sets.R.id > kOtherVersionID) // nothing to unlock
+        {
+            Show(look, listOf(hash, sets, {}));
+            return;
+        }
 
         Unlocks unlocked;
         std::set<u32> asked; // most games have one set

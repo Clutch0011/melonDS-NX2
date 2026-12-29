@@ -154,6 +154,7 @@ public:
         Loading,
         Waiting,   // no connection; it is tried again
         Unknown,   // the server does not know the ROM
+        OtherVersion, // it knows it as a version of the game that its achievements are not for
         Ready,
     };
     GameState GetGameState() const;
