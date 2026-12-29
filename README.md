@@ -9,7 +9,9 @@ melonDS NX2 runs upstream melonDS on the Nintendo Switch 2 as a homebrew `.nro`,
 [ounce-devkit](https://github.com/ouncebrew/ounce-devkit) (libounce + OunceVK + libkaihen). The emulator core (`src/`)
 stays as close to upstream as possible; everything Switch 2 specific lives in `src/frontend/switch2/`.
 
-This is an unofficial fork and is not affiliated with the melonDS team.
+This is an unofficial fork and is not affiliated with the melonDS team. The people named under
+[Credits](#credits) and the authors of the commits taken from upstream were not directly involved in making this port.
+It is built on their work, and their contributions are greatly appreciated.
 
 > **Warning!** This port was developed with the help of an LLM (Anthropic's Claude).
 > It contains no code that writes to the Switch's NAND, but please don't use it if you don't trust it.
