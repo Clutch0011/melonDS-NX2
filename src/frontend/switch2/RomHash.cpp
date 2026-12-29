@@ -174,6 +174,8 @@ private:
     std::array<u32, 0x412> Table;
 };
 
+}
+
 // As NDSCartSlot::DecryptSecureArea; false when it did not come out right.
 bool DecryptSecureArea(u8* area, u32 idCode, const std::string& bios7Path)
 {
@@ -197,8 +199,6 @@ bool DecryptSecureArea(u8* area, u32 idCode, const std::string& bios7Path)
     plain[0] = plain[1] = 0xE7FFDEFF;
     memcpy(area, plain, sizeof(plain));
     return true;
-}
-
 }
 
 std::vector<std::string> HashesOfRom(const std::string& romPath, const std::string& bios7)

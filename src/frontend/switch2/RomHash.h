@@ -22,6 +22,8 @@
 #include <string>
 #include <vector>
 
+#include <switch/types.h>
+
 namespace Switch2
 {
 
@@ -35,6 +37,14 @@ namespace Switch2
 // BIOS, whose table is the key to an encrypted secure area; empty without one.
 // Empty when it cannot be read or is no DS ROM.
 std::vector<std::string> HashesOfRom(const std::string& romPath, const std::string& bios7);
+
+// Makes a ROM's encrypted secure area (0x800 bytes at the ARM9 program's
+// place, idCode: the game code at 0x0C of the header) what a decrypted dump
+// has there, with the table of the ARM7 BIOS file. False, and the area as it
+// was, without that file, when it is not the DS's, or when the area does not
+// come out right. For the game that runs too (Emulator::HashDecrypted), whose
+// console may not have that BIOS.
+bool DecryptSecureArea(u8* area, u32 idCode, const std::string& bios7Path);
 
 }
 

@@ -55,6 +55,7 @@
 #include "Config.h"
 #include "Lang.h"
 #include "Log.h"
+#include "RomHash.h"
 #include "SafeFile.h"
 #include "SaveManager.h"
 #include "SaveStates.h"
@@ -992,20 +993,33 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
 std::string Emulator::HashDecrypted()
 {
     NDSCart::CartCommon* cart = NDS->NDSCartSlot.GetCart();
-    if (!cart || !NDS->IsLoadedARM7BIOSKnownNative()) // its table is the key
+    if (!cart)
         return "";
     const u32 arm9 = cart->GetHeader().ARM9ROMOffset;
     if (arm9 + 0x800 > cart->GetROMLength())
         return "";
     alignas(4) u8 plain[0x800];
-    NDS->NDSCartSlot.DecryptSecureArea(plain);
-    // Filled with this throughout when it did not come out right.
-    static const u8 kFill[4] = {0xFF, 0xDE, 0xFF, 0xE7};
-    bool failed = true;
-    for (size_t i = 8; i < sizeof(plain) && failed; i++)
-        failed = plain[i] == kFill[i % 4];
-    if (failed)
-        return "";
+    if (NDS->IsLoadedARM7BIOSKnownNative()) // its table is the key
+    {
+        NDS->NDSCartSlot.DecryptSecureArea(plain);
+        // Filled with this throughout when it did not come out right.
+        static const u8 kFill[4] = {0xFF, 0xDE, 0xFF, 0xE7};
+        bool failed = true;
+        for (size_t i = 8; i < sizeof(plain) && failed; i++)
+            failed = plain[i] == kFill[i % 4];
+        if (failed)
+            return "";
+    }
+    else
+    {
+        // The console has FreeBIOS, as one of its three files is missing. The
+        // ARM7 BIOS file alone has the table, if it is there: as for the list
+        // of a game before it starts (RomHash.h), which must not know a game
+        // that the game itself then does not.
+        memcpy(plain, cart->GetROM() + arm9, sizeof(plain));
+        if (!Switch2::DecryptSecureArea(plain, cart->GetHeader().GameCodeAsU32(), DataPath(kBios7)))
+            return "";
+    }
     // In the cartridge for a moment: nothing runs yet.
     u8* area = const_cast<u8*>(cart->GetROM()) + arm9;
     u8 kept[sizeof(plain)];
