@@ -509,6 +509,10 @@ public: // TODO: Encapsulate the rest of these members
 protected:
     void InitTimings();
     u32 SchedListMask;
+    // NX2: the earliest timestamp in SchedList, valid while not dirty.
+    // Whatever changes SchedListMask or a timestamp must set the dirty flag.
+    u64 NextEventTimestamp = 0;
+    bool NextEventDirty = true;
     u64 SysTimestamp;
     u8 WRAMCnt;
     u8 PostFlag9;

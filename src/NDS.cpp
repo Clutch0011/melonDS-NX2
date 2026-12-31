@@ -559,6 +559,7 @@ void NDS::Reset()
         evt.Param = 0;
     }
     SchedListMask = 0;
+    NextEventDirty = true;
 
     KeyInput = 0x007F03FF;
     KeyCnt[0] = 0;
@@ -734,6 +735,7 @@ bool NDS::DoSavestate(Savestate* file)
         file->Var32(&evt.Param);
     }
     file->Var32(&SchedListMask);
+    NextEventDirty = true;
     file->Var64(&ARM9Timestamp);
     file->Var64(&ARM9Target);
     file->Var64(&ARM7Timestamp);
@@ -845,25 +847,25 @@ void NDS::SetARM9BIOS(const std::array<u8, ARM9BIOSSize>& bios) noexcept
 
 u64 NDS::NextTarget()
 {
-    u64 minEvent = UINT64_MAX;
-
-    u32 mask = SchedListMask;
-    for (int i = 0; i < Event_MAX; i++)
+    // NX2: this and RunSystem run some 10,000 times per frame, and three times
+    // out of four nothing is due. So the earliest event is kept, and the list
+    // is only gone through again after a change (the idea is WatermelonDS's).
+    if (NextEventDirty)
     {
-        if (!mask) break;
-        if (mask & 0x1)
+        NextEventTimestamp = UINT64_MAX;
+        for (u32 mask = SchedListMask; mask; mask &= mask - 1)
         {
-            if (SchedList[i].Timestamp < minEvent)
-                minEvent = SchedList[i].Timestamp;
+            const int i = __builtin_ctz(mask);
+            if (SchedList[i].Timestamp < NextEventTimestamp)
+                NextEventTimestamp = SchedList[i].Timestamp;
         }
-
-        mask >>= 1;
+        NextEventDirty = false;
     }
 
     u64 max = SysTimestamp + kMaxIterationCycles;
 
-    if (minEvent < max + kIterationCycleMargin)
-        return minEvent;
+    if (NextEventTimestamp < max + kIterationCycleMargin)
+        return NextEventTimestamp;
 
     return max;
 }
@@ -872,24 +874,24 @@ void NDS::RunSystem(u64 timestamp)
 {
     SysTimestamp = timestamp;
 
-    u32 mask = SchedListMask;
-    for (int i = 0; i < Event_MAX; i++)
+    // NX2: nothing is due (see NextTarget)
+    if (!NextEventDirty && timestamp < NextEventTimestamp)
+        return;
+
+    NextEventDirty = true;
+
+    for (u32 mask = SchedListMask; mask; mask &= mask - 1)
     {
-        if (!mask) break;
-        if (mask & 0x1)
+        const int i = __builtin_ctz(mask);
+        SchedEvent& evt = SchedList[i];
+
+        if (evt.Timestamp <= SysTimestamp)
         {
-            SchedEvent& evt = SchedList[i];
+            SchedListMask &= ~(1<<i);
 
-            if (evt.Timestamp <= SysTimestamp)
-            {
-                SchedListMask &= ~(1<<i);
-
-                EventFunc func = evt.Funcs[evt.FuncID];
-                func(evt.That, evt.Param);
-            }
+            EventFunc func = evt.Funcs[evt.FuncID];
+            func(evt.That, evt.Param);
         }
-
-        mask >>= 1;
     }
 }
 
@@ -918,6 +920,8 @@ u64 NDS::NextTargetSleep()
 
 void NDS::RunSystemSleep(u64 timestamp)
 {
+    NextEventDirty = true;
+
     u64 offset = timestamp - SysTimestamp;
     SysTimestamp = timestamp;
 
@@ -1182,6 +1186,7 @@ void NDS::ScheduleEvent(u32 id, bool periodic, s32 delay, u32 funcid, u32 param)
     evt.Param = param;
 
     SchedListMask |= (1<<id);
+    NextEventDirty = true;
 
     Reschedule(evt.Timestamp);
 }
@@ -1189,6 +1194,7 @@ void NDS::ScheduleEvent(u32 id, bool periodic, s32 delay, u32 funcid, u32 param)
 void NDS::CancelEvent(u32 id)
 {
     SchedListMask &= ~(1<<id);
+    NextEventDirty = true;
 }
 
 

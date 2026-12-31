@@ -899,6 +899,20 @@ int ClipAgainstPlane(const GPU3D& gpu, Vertex* vertices, int nverts, int clipsta
     return c;
 }
 
+// NX2: whether no vertex is outside of either plane of a pair. ClipAgainstPlane
+// then copies every vertex as it is, and only changes the colors.
+template<int comp>
+bool WithinPlanes(const Vertex* vertices, int nverts, int clipstart)
+{
+    u32 outside = 0;
+    for (int i = clipstart; i < nverts; i++)
+    {
+        const s32* pos = vertices[i].Position;
+        outside |= (pos[comp] > pos[3]) | (pos[comp] < -pos[3]);
+    }
+    return !outside;
+}
+
 template<bool attribs>
 int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
 {
@@ -912,14 +926,35 @@ int ClipPolygon(GPU3D& gpu, Vertex* vertices, int nverts, int clipstart)
     // some vertices that should get Y=-0x1000 get Y=0x1000 for some reason on hardware. it doesn't make sense.
     // clipping seems to process the Y plane before the X plane.
 
+    // NX2: a pair of planes that no vertex is outside of is skipped (after
+    // WatermelonDS, which does it for polygons that are wholly inside). The
+    // result is the same to the bit: the colors are set at the first pair, as
+    // the next ones interpolate them, and a strip's polygon that is dropped at
+    // the far plane goes on with its two reused vertices, as in Y clipping.
+
     // Z clipping
-    nverts = ClipAgainstPlane<2, attribs>(gpu, vertices, nverts, clipstart);
+    if (WithinPlanes<2>(vertices, nverts, clipstart))
+    {
+        for (int i = 0; i < nverts; i++)
+        {
+            vertices[i].Color[0] |= 0xFFF;
+            vertices[i].Color[1] |= 0xFFF;
+            vertices[i].Color[2] |= 0xFFF;
+        }
+    }
+    else
+        nverts = ClipAgainstPlane<2, attribs>(gpu, vertices, nverts, clipstart);
+
+    if (nverts < clipstart)
+        nverts = clipstart;
 
     // Y clipping
-    nverts = ClipAgainstPlane<1, attribs>(gpu, vertices, nverts, clipstart);
+    if (!WithinPlanes<1>(vertices, nverts, clipstart))
+        nverts = ClipAgainstPlane<1, attribs>(gpu, vertices, nverts, clipstart);
 
     // X clipping
-    nverts = ClipAgainstPlane<0, attribs>(gpu, vertices, nverts, clipstart);
+    if (!WithinPlanes<0>(vertices, nverts, clipstart))
+        nverts = ClipAgainstPlane<0, attribs>(gpu, vertices, nverts, clipstart);
 
     return nverts;
 }
