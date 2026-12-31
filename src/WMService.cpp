@@ -1039,21 +1039,24 @@ struct WMService::Impl
         if (starts) Refused = true;
     }
 
+    // [NX2] WM_Initialize or WM_Enable: a library starts, with all its buffers.
+    bool StartsLibrary(u32 word) const
+    {
+        const u32 address = word >> 6;
+        if ((word & 0x3F) != 0xA || !Range(address, 4)) return false;
+        const u16 api = U16(Memory(address)) & 0x7FFF;
+        return api == 0 || api == 3;
+    }
+
     void Capture(u32 word)
     {
         if ((word & 0x3F) != 0xA || Terminal) return;
-        // [NX2] A library starts (WM_Initialize or WM_Enable, with all its
-        // buffers): that decides which way it goes, each time.
-        if (!Profile && !Closing && Mode != Backend::Undecided && Requests.empty())
+        // [NX2] A library starts: that decides which way it goes, each time.
+        if (!Profile && !Closing && Mode != Backend::Undecided && Requests.empty() && StartsLibrary(word))
         {
-            const u32 address = word >> 6;
-            const u16 api = Range(address, 4) ? U16(Memory(address)) & 0x7FFF : 0xFFFF;
-            if (api == 0 || api == 3)
-            {
-                Mode = Backend::Undecided;
-                Session = 0;
-                Platform::MP_WMReset(Console.UserData); // what came meanwhile
-            }
+            Mode = Backend::Undecided;
+            Session = 0;
+            Platform::MP_WMReset(Console.UserData); // what came meanwhile
         }
         if (Mode == Backend::LLE) return;
         if (Mode == Backend::Undecided)
@@ -1233,6 +1236,7 @@ struct WMService::Impl
                 Status = WM7 = WM9 = Reply = 0;
                 Profile = 0;
                 LocalABI = &RetailABI;
+                Failed = FailureReported = false; // [NX2] it was that library's
             }
         }
         if (ScanToken && (ScanEpoch != Epoch || ScanOwner != WM9)) InvalidateScanEx();
@@ -1944,10 +1948,10 @@ void WMService::Impl::FinishParentEnd() // [NX2] was in Handle, case 9
 void WMService::Impl::FinishRadioTransition()
 {
     const u16 api = RadioTransition.API;
-    if (Failed)
-        Queue(Result(api, 1));
-    else if (api == 2)
+    if (api == 2) // [NX2] also after a failure (Handle)
         FinishReset(api);
+    else if (Failed)
+        Queue(Result(api, 1));
     else if (api == 9) // [NX2]
         FinishParentEnd();
     else
@@ -1988,7 +1992,11 @@ void WMService::Impl::FinishMPStart()
 void WMService::Impl::Handle(const Request& request)
 {
     const u16 api = request.API();
-    if (!request.Valid || Failed) { Queue(Result(api, Failed ? 1 : 6)); return; }
+    // [NX2] After a failure a game shuts its library down (WM_Reset, WM_End),
+    // and Mario Kart asks for that again and again until it is done. That still
+    // works; anything else fails until the library has ended or starts anew.
+    const bool shutdown = api == 1 || api == 2;
+    if (!request.Valid || (Failed && !shutdown)) { Queue(Result(api, Failed ? 1 : 6)); return; }
     if (api != 0 && api != 3 && !Initialized) { Queue(Result(api, 3)); return; }
     Write16(Status + 2, api);
     switch (api)
@@ -3719,7 +3727,15 @@ void WMService::Impl::ReceivePackets(bool host)
         if (MP && !Parent && (!Callbacks.empty() || CanPrepareChild())) break;
         WMServicePacket packet;
         const int received = Platform::MP_WMReceive(packet, Console.UserData);
-        if (received < 0) { Fail("transport receive capacity"); break; }
+        if (received < 0)
+        {
+            // [NX2] Too many have piled up: nobody read them while the game
+            // stood still (its menu, the HOME menu). With no library at work
+            // they were the others' offers, which come again.
+            if (!Profile) Platform::MP_WMReset(Console.UserData);
+            else Fail("transport receive capacity");
+            break;
+        }
         if (!received) break;
         Network(packet);
         if (Terminal) break;
@@ -3876,7 +3892,21 @@ void WMService::FinishFrameWait() { State->PaceFrameWait(true); }
 void WMService::SetFrameDeadline(u64 deadline) { State->FrameDeadline = deadline; }
 u64 WMService::ThreadWaitTimeUS() { return ThreadWaitUS; }
 u64 WMService::ThreadSinceWaitUS() { return Now() - ThreadWaitEnd; }
-void WMService::Capture(u32 word) { State->Capture(word); StopIfTerminal(); }
+void WMService::Capture(u32 word)
+{
+    // [NX2] A failure was for good: every request failed until the console was
+    // reset, also those of a library that started later. Mario Kart crashed on
+    // that. A library that starts now starts everything afresh.
+    if (State->Failed && !State->Terminal && State->Requests.empty() && State->StartsLibrary(word))
+    {
+        Platform::Log(Platform::LogLevel::Info, "WMService: the wireless starts afresh after a failure\n");
+        Reset();
+        State->Capture(word);
+        Room = State->Session != 0; // Reset says no, and NDS asks before the next Poll
+    }
+    else State->Capture(word);
+    StopIfTerminal();
+}
 void WMService::ClearFIFO() { State->Requests.clear(); }
 bool WMService::BlocksARM7() const { return State->BlocksARM7(); }
 // [NX2] WatermelonDS says yes from the first use until a reset. Once the game
