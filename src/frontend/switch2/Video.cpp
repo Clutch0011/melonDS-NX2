@@ -735,7 +735,7 @@ void Video::PushFence()
     Fences[FenceCount++] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
-u64 Video::WaitPrevious(bool wait)
+u64 Video::WaitPrevious(bool wait, const std::function<void()>& meanwhile)
 {
     // The GPU passes the fences in order: drop the ones behind it.
     int done = 0;
@@ -761,11 +761,15 @@ u64 Video::WaitPrevious(bool wait)
     // in the driver queue), so that the game does not run on without a
     // screen and pile up sound; give up only after a few seconds.
     constexpr u64 kStepNS = 100'000'000;
-    constexpr int kMaxSteps = 50;
+    constexpr u64 kMaxWaitUS = 5'000'000;
     const u64 start = TimeUS();
     GLenum r = GL_TIMEOUT_EXPIRED;
-    for (int i = 0; i < kMaxSteps && r == GL_TIMEOUT_EXPIRED; i++)
-        r = glClientWaitSync(Fences[FenceCount - 1], GL_SYNC_FLUSH_COMMANDS_BIT, kStepNS);
+    while (r == GL_TIMEOUT_EXPIRED && TimeUS() - start < kMaxWaitUS)
+    {
+        if (meanwhile)
+            meanwhile();
+        r = glClientWaitSync(Fences[FenceCount - 1], GL_SYNC_FLUSH_COMMANDS_BIT, meanwhile ? 500'000 : kStepNS);
+    }
     if (r != GL_TIMEOUT_EXPIRED)
     {
         // The newest fence is the previous frame's: the GPU drew it just now.

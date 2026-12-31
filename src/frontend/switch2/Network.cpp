@@ -25,6 +25,7 @@
 #include "MPInterface.h"
 #include "Net.h"
 #include "Net_Slirp.h"
+#include "WMService.h"
 
 #include <algorithm>
 #include <arpa/inet.h>
@@ -799,7 +800,8 @@ std::vector<FoundGame> FoundGames()
     if (!Looking)
         return out;
     for (const auto& [ip, game] : TheLan()->GetDiscoveryList())
-        out.push_back({htonl(ip), game.SessionName, game.NumPlayers, game.MaxPlayers, game.Status == 1});
+        out.push_back({htonl(ip), game.SessionName, game.NumPlayers, game.MaxPlayers, game.Status == 1,
+                       game.Fast() ? RoomKind::Fast : RoomKind::PC});
     std::sort(out.begin(), out.end(), [](const FoundGame& a, const FoundGame& b) { return a.Name < b.Name; });
     return out;
 }
@@ -811,6 +813,11 @@ static std::string LanName(const std::string& name)
     while (n > 0 && n < name.size() && ((u8)name[n] & 0xC0) == 0x80)
         n--;
     return name.substr(0, n);
+}
+
+static const char* KindName()
+{
+    return TheLan()->IsFast() ? "fast" : "PC";
 }
 
 static void StartSession(bool host)
@@ -825,7 +832,7 @@ static void StartSession(bool host)
     LastLogUS = NowUS();
 }
 
-bool HostSession(const std::string& player, int maxPlayers)
+bool HostSession(const std::string& player, int maxPlayers, RoomKind kind)
 {
     if (InLanSession)
         return false;
@@ -839,7 +846,7 @@ bool HostSession(const std::string& player, int maxPlayers)
     if (!StartLan())
         return false;
     const std::string name = LanName(player);
-    if (!TheLan()->StartHost(name.c_str(), std::clamp(maxPlayers, 2, 16)))
+    if (!TheLan()->StartHost(name.c_str(), std::clamp(maxPlayers, 2, 16), kind == RoomKind::Fast))
     {
         LogPrint("net: cannot host a game (UDP 7064 in use?)\n");
         if (wasLooking)
@@ -849,11 +856,11 @@ bool HostSession(const std::string& player, int maxPlayers)
         return false;
     }
     StartSession(true);
-    LogPrint("net: hosting \"%s\" for %d players\n", name.c_str(), maxPlayers);
+    LogPrint("net: hosting \"%s\" for %d players, %s room\n", name.c_str(), maxPlayers, KindName());
     return true;
 }
 
-bool JoinSession(const std::string& player, const std::string& address)
+bool JoinSession(const std::string& player, const std::string& address, RoomKind kind)
 {
     if (InLanSession)
         return false;
@@ -867,7 +874,10 @@ bool JoinSession(const std::string& player, const std::string& address)
         return false;
     const std::string name = LanName(player);
     const u64 start = NowUS();
-    if (!TheLan()->StartClient(name.c_str(), address.c_str()))
+    bool joined = TheLan()->StartClient(name.c_str(), address.c_str(), kind == RoomKind::Fast);
+    if (!joined && TheLan()->IsOtherKind())
+        joined = TheLan()->StartClient(name.c_str(), address.c_str(), kind != RoomKind::Fast);
+    if (!joined)
     {
         LogPrint("net: cannot join the game at %s (%.1f s)\n", address.c_str(), (NowUS() - start) / 1e6);
         if (wasLooking)
@@ -877,8 +887,8 @@ bool JoinSession(const std::string& player, const std::string& address)
         return false;
     }
     StartSession(false);
-    LogPrint("net: joined the game at %s as \"%s\" in %.0f ms\n", address.c_str(), name.c_str(),
-             (NowUS() - start) / 1000.0);
+    LogPrint("net: joined the game at %s as \"%s\" in %.0f ms, %s room\n", address.c_str(), name.c_str(),
+             (NowUS() - start) / 1000.0, KindName());
     return true;
 }
 
@@ -896,6 +906,11 @@ void LeaveSession()
 bool InSession()
 {
     return InLanSession;
+}
+
+bool InFastSession()
+{
+    return InLanSession && TheLan()->IsFast();
 }
 
 bool IsHost()
@@ -976,11 +991,15 @@ static void TickLan()
     const CallStats& r = Calls[(int)MPCall::Receive];
     const CallStats& w = Calls[(int)MPCall::Replies];
     const CallStats& k = Calls[(int)MPCall::Skipped];
-    LogPrint("lan: %s %d/%d: %s | MP calls in %.2f s: send %u (%.1f ms, max %.2f), receive %u (%.1f ms, max %.2f, "
-             "%u skipped), replies %u (%.1f ms, max %.2f, %u incomplete)\n",
-             Hosting ? "host" : "client", TheLan()->GetNumPlayers(), TheLan()->GetMaxPlayers(), players.c_str(), seconds,
+    // In a fast room, for the others' part of a round.
+    static u64 WaitedBefore = 0;
+    const u64 waited = melonDS::WMService::ThreadWaitTimeUS();
+    LogPrint("lan: %s room, %s %d/%d: %s | MP calls in %.2f s: send %u (%.1f ms, max %.2f), receive %u (%.1f ms, max %.2f, "
+             "%u skipped), replies %u (%.1f ms, max %.2f, %u incomplete); waited %.1f ms\n",
+             KindName(), Hosting ? "host" : "client", TheLan()->GetNumPlayers(), TheLan()->GetMaxPlayers(), players.c_str(), seconds,
              s.Count, s.US / 1000.0, s.MaxUS / 1000.0, r.Count, r.US / 1000.0, r.MaxUS / 1000.0, k.Count, w.Count,
-             w.US / 1000.0, w.MaxUS / 1000.0, w.Incomplete);
+             w.US / 1000.0, w.MaxUS / 1000.0, w.Incomplete, (waited - WaitedBefore) / 1000.0);
+    WaitedBefore = waited;
     for (CallStats& c : Calls)
         c = CallStats();
 }

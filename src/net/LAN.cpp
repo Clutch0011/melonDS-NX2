@@ -18,6 +18,8 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
+#include <chrono>
 
 #ifdef __WIN32__
     #include <winsock2.h>
@@ -53,6 +55,7 @@ const u32 kLANMagic = 0x504E414C; // LANP
 const u32 kPacketMagic = 0x4946494E; // NIFI
 
 const u32 kProtocolVersion = 1;
+const u32 kFastProtocolVersion = 6; // WatermelonDS's
 
 const u32 kLocalhost = 0x0100007F;
 
@@ -69,7 +72,29 @@ enum
     Cmd_PlayerList,         // 03 -- host->client -- broadcast updated player list
     Cmd_PlayerConnect,      // 04 -- both -- signal connected state (ready to receive MP frames)
     Cmd_PlayerDisconnect,   // 05 -- both -- signal disconnected state (not receiving MP frames)
+    Cmd_WMCapability,       // 06 -- both -- fast rooms: this player has WMService
+    Cmd_WMData,             // 07 -- both -- fast rooms: a WMService packet
 };
+
+// What fast rooms add to Cmd_ClientInit, Cmd_PlayerInfo and Cmd_WMCapability:
+// the kind of room, WMService's version, the session.
+const int kFastInfoLength = 10;
+
+static void WriteFastInfo(u8* data, u64 session)
+{
+    data[0] = 1;
+    data[1] = WMServiceVersion;
+    for (int i = 0; i < 8; i++)
+        data[2+i] = (u8)(session >> (i*8));
+}
+
+static bool ReadFastInfo(const u8* data, u64& session)
+{
+    session = 0;
+    for (int i = 0; i < 8; i++)
+        session |= (u64)data[2+i] << (i*8);
+    return data[0] == 1 && data[1] == WMServiceVersion && session != 0;
+}
 
 const int kDiscoveryPort = 7063;
 const int kLANPort = 7064;
@@ -125,6 +150,16 @@ LAN::~LAN() noexcept
     Platform::Log(Platform::LogLevel::Info, "LAN: enet deinitialized\n");
 }
 
+
+bool LAN::DiscoveryData::Fast() const
+{
+    return Version == kFastProtocolVersion;
+}
+
+u32 LAN::Protocol() const
+{
+    return Fast ? kFastProtocolVersion : kProtocolVersion;
+}
 
 std::map<u32, LAN::DiscoveryData> LAN::GetDiscoveryList()
 {
@@ -221,10 +256,11 @@ void LAN::EndDiscovery()
         Active = false;
 }
 
-bool LAN::StartHost(const char* playername, int numplayers)
+bool LAN::StartHost(const char* playername, int numplayers, bool fast)
 {
     if (!Inited) return false;
     if (numplayers > 16) return false;
+    if (fast && numplayers < 2) return false;
 
     ENetAddress addr;
     addr.host = ENET_HOST_ANY;
@@ -244,6 +280,7 @@ bool LAN::StartHost(const char* playername, int numplayers)
     strncpy(player->Name, playername, 31);
     player->Status = Player_Host;
     player->Address = kLocalhost;
+    if (fast) player->Port = kLANPort;
     NumPlayers = 1;
     MaxPlayers = numplayers;
     memcpy(&MyPlayer, player, sizeof(Player));
@@ -254,6 +291,14 @@ bool LAN::StartHost(const char* playername, int numplayers)
     LastHostID = -1;
     LastHostPeer = nullptr;
 
+    Fast = fast;
+    if (Fast)
+    {
+        WMSession = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count() | 1;
+        SetTrafficPriority();
+    }
+
     Active = true;
     IsHost = true;
 
@@ -261,7 +306,7 @@ bool LAN::StartHost(const char* playername, int numplayers)
     return true;
 }
 
-bool LAN::StartClient(const char* playername, const char* host)
+bool LAN::StartClient(const char* playername, const char* host, bool fast)
 {
     if (!Inited) return false;
 
@@ -289,8 +334,15 @@ bool LAN::StartClient(const char* playername, const char* host)
     player->ID = 0;
     strncpy(player->Name, playername, 31);
     player->Status = Player_Connecting;
+    if (fast) player->Port = Host->address.port;
 
     Platform::Mutex_Unlock(PlayersMutex);
+
+    Fast = fast;
+    OtherKind = false;
+    u64 session = 0;
+    const int initlen = fast ? 11 + kFastInfoLength : 11;
+    const int infolen = fast ? kFastInfoLength : 0;
 
     ENetEvent event;
     int conn = 0;
@@ -313,30 +365,41 @@ bool LAN::StartClient(const char* playername, const char* host)
                 u8* data = event.packet->data;
                 if (event.channelID != Chan_Cmd) continue;
                 if (data[0] != Cmd_ClientInit) continue;
-                if (event.packet->dataLength != 11) continue;
+                if (event.packet->dataLength < 11) continue;
 
                 u32 magic = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24);
                 u32 version = data[5] | (data[6] << 8) | (data[7] << 16) | (data[8] << 24);
                 if (magic != kLANMagic) continue;
-                if (version != kProtocolVersion) continue;
+                if (version != Protocol())
+                {
+                    OtherKind = (version == kProtocolVersion) || (version == kFastProtocolVersion);
+                    break;
+                }
                 if (data[10] > 16) continue;
+                if (event.packet->dataLength != initlen) continue;
+                if (fast)
+                {
+                    if (!data[9] || data[9] >= data[10]) continue;
+                    if (!ReadFastInfo(&data[11], session)) continue;
+                }
 
                 MaxPlayers = data[10];
 
                 // send player information
                 MyPlayer.ID = data[9];
-                u8 cmd[9+sizeof(Player)];
+                u8 cmd[9+kFastInfoLength+sizeof(Player)];
                 cmd[0] = Cmd_PlayerInfo;
                 cmd[1] = (u8)kLANMagic;
                 cmd[2] = (u8)(kLANMagic >> 8);
                 cmd[3] = (u8)(kLANMagic >> 16);
                 cmd[4] = (u8)(kLANMagic >> 24);
-                cmd[5] = (u8)kProtocolVersion;
-                cmd[6] = (u8)(kProtocolVersion >> 8);
-                cmd[7] = (u8)(kProtocolVersion >> 16);
-                cmd[8] = (u8)(kProtocolVersion >> 24);
-                memcpy(&cmd[9], &MyPlayer, sizeof(Player));
-                ENetPacket* pkt = enet_packet_create(cmd, 9+sizeof(Player), ENET_PACKET_FLAG_RELIABLE);
+                cmd[5] = (u8)Protocol();
+                cmd[6] = (u8)(Protocol() >> 8);
+                cmd[7] = (u8)(Protocol() >> 16);
+                cmd[8] = (u8)(Protocol() >> 24);
+                if (fast) WriteFastInfo(&cmd[9], session);
+                memcpy(&cmd[9+infolen], &MyPlayer, sizeof(Player));
+                ENetPacket* pkt = enet_packet_create(cmd, 9+infolen+sizeof(Player), ENET_PACKET_FLAG_RELIABLE);
                 enet_peer_send(event.peer, Chan_Cmd, pkt);
 
                 conn = 2;
@@ -354,9 +417,13 @@ bool LAN::StartClient(const char* playername, const char* host)
 
     if (conn != 2)
     {
-        enet_peer_reset(peer);
+        if (OtherKind)
+            enet_peer_disconnect_now(peer, 0); // or our place there stays taken
+        else
+            enet_peer_reset(peer);
         enet_host_destroy(Host);
         Host = nullptr;
+        Fast = false;
         return false;
     }
 
@@ -365,6 +432,14 @@ bool LAN::StartClient(const char* playername, const char* host)
     LastHostPeer = nullptr;
     RemotePeers[0] = peer;
     peer->data = &Players[0];
+
+    if (Fast)
+    {
+        WMSession = session;
+        SetTrafficPriority();
+        NewWMConnection(0);
+        SendWMCapability(peer);
+    }
 
     Active = true;
     IsHost = false;
@@ -395,9 +470,17 @@ void LAN::EndSession()
         RemotePeers[i] = nullptr;
     }
 
+    // what the players sent last (that their games have left) should go out
+    if (Fast && Host) enet_host_flush(Host);
+
     enet_host_destroy(Host);
     Host = nullptr;
     IsHost = false;
+
+    ResetWMService();
+    Fast = false;
+    WMSession = 0;
+    WMCapable = 0;
 }
 
 
@@ -419,7 +502,7 @@ void LAN::ProcessDiscovery()
         DiscoveryData beacon;
         memset(&beacon, 0, sizeof(beacon));
         beacon.Magic = kDiscoveryMagic;
-        beacon.Version = kProtocolVersion;
+        beacon.Version = Protocol();
         beacon.Tick = tick;
         snprintf(beacon.SessionName, 64, "%s's game", MyPlayer.Name);
         beacon.NumPlayers = NumPlayers;
@@ -461,7 +544,7 @@ void LAN::ProcessDiscovery()
             int rlen = recvfrom(DiscoverySocket, (char*)&beacon, sizeof(beacon), 0, (sockaddr_t*)&raddr, &ralen);
             if (rlen < sizeof(beacon)) continue;
             if (beacon.Magic != kDiscoveryMagic) continue;
-            if (beacon.Version != kProtocolVersion) continue;
+            if ((beacon.Version != kProtocolVersion) && (beacon.Version != kFastProtocolVersion)) continue;
             if (beacon.MaxPlayers > 16) continue;
             if (beacon.NumPlayers > beacon.MaxPlayers) continue;
 
@@ -546,19 +629,21 @@ void LAN::ProcessHostEvent(ENetEvent& event)
 
             if (id < 16)
             {
-                u8 cmd[11];
+                const int len = Fast ? 11 + kFastInfoLength : 11;
+                u8 cmd[11+kFastInfoLength];
                 cmd[0] = Cmd_ClientInit;
                 cmd[1] = (u8)kLANMagic;
                 cmd[2] = (u8)(kLANMagic >> 8);
                 cmd[3] = (u8)(kLANMagic >> 16);
                 cmd[4] = (u8)(kLANMagic >> 24);
-                cmd[5] = (u8)kProtocolVersion;
-                cmd[6] = (u8)(kProtocolVersion >> 8);
-                cmd[7] = (u8)(kProtocolVersion >> 16);
-                cmd[8] = (u8)(kProtocolVersion >> 24);
+                cmd[5] = (u8)Protocol();
+                cmd[6] = (u8)(Protocol() >> 8);
+                cmd[7] = (u8)(Protocol() >> 16);
+                cmd[8] = (u8)(Protocol() >> 24);
                 cmd[9] = (u8)id;
                 cmd[10] = MaxPlayers;
-                ENetPacket* pkt = enet_packet_create(cmd, 11, ENET_PACKET_FLAG_RELIABLE);
+                if (Fast) WriteFastInfo(&cmd[11], WMSession);
+                ENetPacket* pkt = enet_packet_create(cmd, len, ENET_PACKET_FLAG_RELIABLE);
                 enet_peer_send(event.peer, Chan_Cmd, pkt);
 
                 Platform::Mutex_Lock(PlayersMutex);
@@ -566,12 +651,14 @@ void LAN::ProcessHostEvent(ENetEvent& event)
                 Players[id].ID = id;
                 Players[id].Status = Player_Connecting;
                 Players[id].Address = event.peer->address.host;
+                if (Fast) Players[id].Port = event.peer->address.port;
                 event.peer->data = &Players[id];
                 NumPlayers++;
 
                 Platform::Mutex_Unlock(PlayersMutex);
 
                 RemotePeers[id] = event.peer;
+                NewWMConnection(id);
             }
             else
             {
@@ -590,6 +677,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
 
             int id = player->ID;
             RemotePeers[id] = nullptr;
+            ForgetWMConnection(id);
 
             player->ID = 0;
             player->Status = Player_None;
@@ -609,18 +697,21 @@ void LAN::ProcessHostEvent(ENetEvent& event)
             {
             case Cmd_PlayerInfo: // client sending player info
                 {
-                    if (event.packet->dataLength != (9+sizeof(Player))) break;
+                    const int infolen = Fast ? kFastInfoLength : 0;
+                    if (event.packet->dataLength != (9+infolen+sizeof(Player))) break;
 
                     u32 magic = data[1] | (data[2] << 8) | (data[3] << 16) | (data[4] << 24);
                     u32 version = data[5] | (data[6] << 8) | (data[7] << 16) | (data[8] << 24);
-                    if ((magic != kLANMagic) || (version != kProtocolVersion))
+                    u64 session = WMSession;
+                    if ((magic != kLANMagic) || (version != Protocol()) ||
+                        (Fast && (!ReadFastInfo(&data[9], session) || session != WMSession)))
                     {
                         enet_peer_disconnect(event.peer, 0);
                         break;
                     }
 
                     Player player;
-                    memcpy(&player, &data[9], sizeof(Player));
+                    memcpy(&player, &data[9+infolen], sizeof(Player));
                     player.Name[31] = '\0';
 
                     Player* hostside = (Player*)event.peer->data;
@@ -634,6 +725,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
 
                     player.Status = Player_Client;
                     player.Address = event.peer->address.host;
+                    if (Fast) player.Port = event.peer->address.port;
                     memcpy(hostside, &player, sizeof(Player));
 
                     Platform::Mutex_Unlock(PlayersMutex);
@@ -641,6 +733,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
                     // broadcast updated player list
                     HostUpdatePlayerList();
                     TellConnected(event.peer);
+                    if (Fast) SendWMCapability(event.peer);
                 }
                 break;
 
@@ -688,6 +781,8 @@ void LAN::ProcessClientEvent(ENetEvent& event)
                 if (i == MyPlayer.ID) continue;
                 if (player->Status != Player_Client) continue;
 
+                if (Fast && player->Port != event.peer->address.port) continue;
+
                 if (player->Address == event.peer->address.host)
                 {
                     playerid = i;
@@ -704,6 +799,11 @@ void LAN::ProcessClientEvent(ENetEvent& event)
             RemotePeers[playerid] = event.peer;
             event.peer->data = &Players[playerid];
             TellConnected(event.peer);
+            if (Fast)
+            {
+                NewWMConnection(playerid);
+                SendWMCapability(event.peer);
+            }
         }
         break;
 
@@ -712,10 +812,13 @@ void LAN::ProcessClientEvent(ENetEvent& event)
             Player* player = (Player*)event.peer->data;
             if (!player) break;
 
+            if (Fast && FindPeerID(event.peer) != player->ID) break; // replaced already
+
             ConnectedBitmask &= ~(1 << player->ID);
 
             int id = player->ID;
             RemotePeers[id] = nullptr;
+            ForgetWMConnection(id);
 
             Platform::Mutex_Lock(PlayersMutex);
             player->Status = Player_Disconnected;
@@ -737,16 +840,22 @@ void LAN::ProcessClientEvent(ENetEvent& event)
                     if (event.packet->dataLength != (2+sizeof(Players))) break;
                     if (data[1] > 16) break;
 
+                    Player list[16];
+                    memcpy(list, &data[2], sizeof(list));
+                    if (Fast && !CheckFastPlayerList(event.peer, list)) break;
+
                     Platform::Mutex_Lock(PlayersMutex);
 
                     NumPlayers = data[1];
-                    memcpy(Players, &data[2], sizeof(Players));
+                    memcpy(Players, list, sizeof(Players));
                     for (int i = 0; i < 16; i++)
                     {
                         Players[i].Name[31] = '\0';
                     }
 
                     Platform::Mutex_Unlock(PlayersMutex);
+
+                    if (Fast) DropReplacedPeers();
 
                     // establish connections to any new clients
                     for (int i = 0; i < 16; i++)
@@ -755,16 +864,25 @@ void LAN::ProcessClientEvent(ENetEvent& event)
                         if (i == MyPlayer.ID) continue;
                         if (player->Status != Player_Client) continue;
 
+                        // in fast rooms the one who came later connects
+                        if (Fast && i > MyPlayer.ID) continue;
+
                         if (!RemotePeers[i])
                         {
                             ENetAddress peeraddr;
                             peeraddr.host = player->Address;
-                            peeraddr.port = kLANPort;
+                            peeraddr.port = Fast ? player->Port : kLANPort;
                             ENetPeer* peer = enet_host_connect(Host, &peeraddr, 2, 0);
                             if (!peer)
                             {
                                 // TODO deal with this
                                 continue;
+                            }
+                            if (Fast)
+                            {
+                                RemotePeers[i] = peer;
+                                peer->data = player;
+                                NewWMConnection(i);
                             }
                         }
                     }
@@ -802,6 +920,14 @@ void LAN::ProcessClientEvent(ENetEvent& event)
 
 void LAN::ProcessEvent(ENetEvent& event)
 {
+    if (Fast && event.type == ENET_EVENT_TYPE_RECEIVE && event.packet->dataLength > 0 &&
+        (event.packet->data[0] == Cmd_WMCapability || event.packet->data[0] == Cmd_WMData))
+    {
+        ProcessWMEvent(event);
+        enet_packet_destroy(event.packet);
+        return;
+    }
+
     if (IsHost)
         ProcessHostEvent(event);
     else
@@ -867,6 +993,12 @@ void LAN::ProcessLAN(int type)
                 good = false;
             else if (header->SenderID == MyPlayer.ID)
                 good = false;
+            else if (Fast)
+            {
+                // The sender's game runs on the DS's wireless hardware: it
+                // does not take part. (Only WatermelonDS sends these here.)
+                good = false;
+            }
 
             if (!good)
             {
@@ -887,7 +1019,9 @@ void LAN::ProcessLAN(int type)
         }
         else
         {
+            const size_t wmqueued = WMQueue.size();
             ProcessEvent(event);
+            if (WMQueue.size() != wmqueued) return; // it is waited for
         }
 
         if (type == 2)
@@ -929,6 +1063,192 @@ void LAN::Process()
 }
 
 
+// ---- fast rooms (WMService) ----
+// After WatermelonDS's LAN.cpp, whose rooms understand all of this.
+
+// Asks the network to pass these packets on before others (Wi-Fi: voice).
+void LAN::SetTrafficPriority()
+{
+#if defined(IP_TOS) && !defined(__WIN32__)
+    const int tos = 0xC0;
+    if (setsockopt(Host->socket, IPPROTO_IP, IP_TOS, &tos, sizeof(tos)) < 0)
+        Platform::Log(Platform::LogLevel::Warn, "LAN: no traffic priority\n");
+#endif
+}
+
+void LAN::NewWMConnection(int id)
+{
+    WMConnection[id] = ++WMConnectionCount;
+    WMCapable &= ~(1 << id);
+}
+
+void LAN::ForgetWMConnection(int id)
+{
+    WMCapable &= ~(1 << id);
+}
+
+int LAN::FindPeerID(const ENetPeer* peer) const
+{
+    for (int i = 0; i < 16; i++)
+        if (RemotePeers[i] == peer) return i;
+    return -1;
+}
+
+void LAN::SendWMCapability(ENetPeer* peer)
+{
+    u8 cmd[1+kFastInfoLength];
+    cmd[0] = Cmd_WMCapability;
+    WriteFastInfo(&cmd[1], WMSession);
+    ENetPacket* pkt = enet_packet_create(cmd, sizeof(cmd), ENET_PACKET_FLAG_RELIABLE);
+    if (enet_peer_send(peer, Chan_Cmd, pkt) != 0)
+        enet_packet_destroy(pkt);
+}
+
+bool LAN::CheckFastPlayerList(const ENetPeer* from, Player* list) const
+{
+    if (from != RemotePeers[0]) return false;
+    for (int i = 0; i < 16; i++)
+    {
+        const int status = (int)list[i].Status;
+        if (status < Player_None || status > Player_Disconnected) return false;
+        if (status != Player_None && (list[i].ID != i || !list[i].Port)) return false;
+        list[i].IsLocalPlayer = false;
+    }
+    return true;
+}
+
+// Players who left and whose number somebody else has now.
+void LAN::DropReplacedPeers()
+{
+    for (int i = 1; i < 16; i++)
+    {
+        ENetPeer* peer = RemotePeers[i];
+        if (!peer || i == MyPlayer.ID) continue;
+        const Player& player = Players[i];
+        if (player.Status == Player_Client && peer->address.host == player.Address &&
+            peer->address.port == player.Port) continue;
+
+        ConnectedBitmask &= ~(1 << i);
+        ForgetWMConnection(i);
+        RemotePeers[i] = nullptr;
+        enet_peer_disconnect_now(peer, 0);
+    }
+}
+
+void LAN::ProcessWMEvent(const ENetEvent& event)
+{
+    const int id = FindPeerID(event.peer);
+    if (event.channelID != Chan_Cmd || id < 0 || id == MyPlayer.ID) return;
+    if (Players[id].Status != Player_Client && Players[id].Status != Player_Host) return;
+
+    const u8* data = event.packet->data;
+    const size_t len = event.packet->dataLength;
+
+    if (data[0] == Cmd_WMCapability)
+    {
+        u64 session;
+        if (len != 1+kFastInfoLength || !ReadFastInfo(&data[1], session) || session != WMSession)
+        {
+            ForgetWMConnection(id);
+            enet_peer_disconnect(event.peer, 0);
+            return;
+        }
+        WMCapable |= (1 << id);
+        return;
+    }
+
+    // Cmd_WMData: version, sender, 0, length, 0, 0, then the packet
+    if (WMReceiveFailed || !(WMCapable & (1 << id))) return;
+    if (len < 8 || data[1] != WMServiceVersion || data[2] != id || data[3] || data[6] || data[7]) return;
+    WMServicePacket packet;
+    packet.SenderID = (u8)id;
+    packet.Connection = WMConnection[id];
+    packet.Length = data[4] | (data[5] << 8);
+    if (packet.Length != len - 8 || packet.Length > packet.Data.size()) return;
+    memcpy(packet.Data.data(), &data[8], packet.Length);
+    if (WMQueue.size() >= 256)
+    {
+        WMReceiveFailed = true;
+        Platform::Log(Platform::LogLevel::Error, "LAN: too many WMService packets waiting\n");
+        return;
+    }
+    WMQueue.push(packet);
+}
+
+u16 LAN::WMPeers() const
+{
+    u16 ret = 0;
+    for (int i = 0; i < 16; i++)
+    {
+        if (i == MyPlayer.ID || !(WMCapable & (1 << i))) continue;
+        if (!RemotePeers[i] || RemotePeers[i]->state != ENET_PEER_STATE_CONNECTED) continue;
+        if (Players[i].Status != Player_Client && Players[i].Status != Player_Host) continue;
+        ret |= (1 << i);
+    }
+    return ret;
+}
+
+WMServiceInfo LAN::GetWMServiceInfo() const
+{
+    if (!Host || !Active || !Fast) return {};
+    WMServiceInfo ret;
+    ret.Session = WMSession;
+    ret.LocalID = MyPlayer.ID;
+    ret.Peers = WMPeers();
+    return ret;
+}
+
+// Returns whom it was sent to.
+u16 LAN::SendWMService(u16 peers, const u8* data, u16 length)
+{
+    if (!Host || !Active || !Fast || WMReceiveFailed || length > 2048) return 0;
+
+    u16 ret = 0;
+    peers &= WMPeers();
+    for (int i = 0; i < 16; i++)
+    {
+        if (!(peers & (1 << i))) continue;
+        ENetPacket* pkt = enet_packet_create(nullptr, 8+length, ENET_PACKET_FLAG_RELIABLE);
+        if (!pkt) continue;
+        const u8 header[8] = {Cmd_WMData, WMServiceVersion, (u8)MyPlayer.ID, 0,
+                              (u8)length, (u8)(length >> 8), 0, 0};
+        memcpy(pkt->data, header, sizeof(header));
+        if (length) memcpy(pkt->data + sizeof(header), data, length);
+        if (enet_peer_send(RemotePeers[i], Chan_Cmd, pkt) != 0)
+        {
+            enet_packet_destroy(pkt);
+            continue;
+        }
+        ret |= (1 << i);
+    }
+    if (ret) enet_host_flush(Host);
+    return ret;
+}
+
+int LAN::ReceiveWMService(WMServicePacket& packet)
+{
+    if (!Host || !Active || !Fast) return 0;
+    if (WMQueue.empty()) ProcessLAN(0);
+    if (WMReceiveFailed) return -1;
+
+    while (!WMQueue.empty())
+    {
+        packet = WMQueue.front();
+        WMQueue.pop();
+        // not from somebody who has left since
+        if (packet.Connection == WMConnection[packet.SenderID] && (WMPeers() & (1 << packet.SenderID)))
+            return 1;
+    }
+    return 0;
+}
+
+void LAN::ResetWMService()
+{
+    std::queue<WMServicePacket>().swap(WMQueue);
+    WMReceiveFailed = false;
+}
+
+
 void LAN::Begin(int inst)
 {
     if (!Host) return;
@@ -957,6 +1277,13 @@ void LAN::End(int inst)
 int LAN::SendPacketGeneric(u32 type, u8* packet, int len, u64 timestamp)
 {
     if (!Host) return 0;
+    if (Fast)
+    {
+        // The game runs on the DS's wireless hardware: WMService did not take
+        // it (its library is unknown, or DSi mode). Nobody here would answer,
+        // and to WatermelonDS it would end everybody's wireless.
+        return 0;
+    }
 
     // TODO make the reliable part optional?
     //u32 flags = ENET_PACKET_FLAG_RELIABLE;
@@ -1056,6 +1383,7 @@ int LAN::RecvHostPacket(int inst, u8* packet, u64* timestamp)
 u16 LAN::RecvReplies(int inst, u8* packets, u64 timestamp, u16 aidmask)
 {
     if (!Host) return 0;
+    if (Fast) return 0; // nothing was sent, see SendPacketGeneric
 
     u16 ret = 0;
     u16 myinstmask = 1 << MyPlayer.ID;

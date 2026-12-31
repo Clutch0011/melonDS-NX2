@@ -93,6 +93,9 @@ struct BootOptions
     UserInfo User;
     // The GBA slot (a DS only: the DSi has none).
     GbaSlotOptions Gba;
+    // In a fast room, whose games play as on a DS (WMService): a DS for a
+    // game that is not for the DSi only.
+    bool FastRoom = false;
 };
 
 // Where the OpenGL renderer's time on the emulation thread went since the
@@ -229,7 +232,19 @@ public:
 
     // keyMask is active-low, in melonDS's order (bit 0 = A ... bit 11 = Y).
     void SetInput(u32 keyMask, bool touching, int touchX, int touchY);
-    void RunFrame();
+    // waitUS: in a fast room, until how long from now the frame may wait for
+    // the other players (0: not at all).
+    void RunFrame(melonDS::u64 waitUS = 0);
+    // In a fast room, while the loop waits for the screen: what the other
+    // players sent is taken, and the game's next round goes out. Can: there
+    // is something for it to do.
+    bool CanPollWireless() const;
+    void PollWireless();
+    // The game plays in a fast room now: no states are made or loaded then,
+    // as the others have a part of it.
+    bool WirelessOn() const;
+    // The game's wireless library is not one that a fast room knows.
+    bool WirelessRefused() const;
 
     // Time the renderer spent on this thread since the last call, in system
     // ticks: for the software renderer, drawing scanlines without its waits
@@ -392,6 +407,8 @@ public:
     // Why, when it was the game choosing the GBA mode in the DS menu (which
     // melonDS does not emulate).
     bool StoppedForGbaMode() const { return StopReasonGba; }
+    // Or its wireless play in a fast room, which could not go on.
+    bool StoppedForWireless() const { return StopReasonWireless; }
 
     void OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength);
     // The GBA slot's add-ons and save (Platform::WriteGBASave, Addon_*).
@@ -474,6 +491,7 @@ private:
     bool MotionRead = false; // the game has read the pak since it was put in
     bool RumbleMoved = false;
     bool StopReasonGba = false;
+    bool StopReasonWireless = false;
     // Made at the first firmware write of a console (few games write).
     std::unique_ptr<SaveManager> FirmwareSave;
     std::string FirmwarePath; // where the console's firmware is kept

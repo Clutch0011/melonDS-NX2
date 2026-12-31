@@ -555,6 +555,34 @@ u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata)
     return got;
 }
 
+// WMService (fast rooms): what the games' wireless libraries exchange. The
+// interface answers "no such room" outside of one, and the DS's own wireless
+// hardware is used.
+WMServiceInfo MP_WMInfo(void* userdata)
+{
+    return MPInterface::Get().GetWMServiceInfo();
+}
+
+// The core stops the game right after this, and OnStop says why. The room
+// stays: another game can be started in it.
+void MP_WMAbort(void* userdata) {}
+
+u16 MP_WMSend(u16 peers, const u8* data, u16 length, void* userdata)
+{
+    return TimedMP(Switch2::Network::MPCall::Send,
+                   [&] { return MPInterface::Get().SendWMService(peers, data, length); });
+}
+
+int MP_WMReceive(WMServicePacket& packet, void* userdata)
+{
+    return TimedMP(Switch2::Network::MPCall::Receive, [&] { return MPInterface::Get().ReceiveWMService(packet); });
+}
+
+void MP_WMReset(void* userdata)
+{
+    MPInterface::Get().ResetWMService();
+}
+
 // The DS's traffic through melonAP: to the internet through libslirp, as on
 // PC. The first frame starts it (most games never send one); if it cannot
 // start, the frames go nowhere (an access point without a network).

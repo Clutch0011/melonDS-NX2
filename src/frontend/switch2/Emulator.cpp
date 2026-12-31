@@ -19,6 +19,7 @@
 #include "Emulator.h"
 
 #include <algorithm>
+#include <chrono>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -928,10 +929,18 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
         return false;
     }
 
+    // A fast room plays on a DS, but for what only a DSi runs (unit code 3).
+    BootOptions o = options;
+    if (o.FastRoom && o.DSi && romLength > 0x12 && romData[0x12] != 0x03)
+    {
+        Log(LogLevel::Info, "ROM: on a DS instead of a DSi, for the fast room\n");
+        o.DSi = false;
+    }
+
     // Before ParseROM, which encrypts the secure area of a decrypted dump.
     std::vector<std::string> hashes;
     bool encryptedDump = false;
-    if (!options.DSi)
+    if (!o.DSi)
     {
         const u64 start = TimeUS();
         if (std::string hash = Achievements::HashROM(romData.get(), romLength); !hash.empty())
@@ -980,7 +989,6 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
 
     // Without the files for the firmware's menu, the game starts directly
     // (the settings screen says so).
-    BootOptions o = options;
     if (!CheckBios().CanBootFirmware(o.DSi))
         o.DirectBoot = true;
     if (!CreateConsole(audioSampleRate, o, std::move(cart), err))
@@ -1009,7 +1017,7 @@ bool Emulator::LoadROM(const std::string& path, double audioSampleRate, const Bo
     // save write the core reports during setup only repeats the loaded file.
     Save = std::make_unique<SaveManager>(savePath);
     Stopped = false;
-    StopReasonGba = false;
+    StopReasonGba = StopReasonWireless = false;
 
     Log(LogLevel::Info, "Started %s\n", path.c_str());
     return true;
@@ -1089,7 +1097,7 @@ bool Emulator::BootFirmware(double audioSampleRate, const BootOptions& options, 
     SyncRTC(true);
     NDS->Start();
     Stopped = false;
-    StopReasonGba = false;
+    StopReasonGba = StopReasonWireless = false;
     Log(LogLevel::Info, "Started the %s firmware\n", options.DSi ? "DSi" : "DS");
     return true;
 }
@@ -1163,14 +1171,22 @@ void Emulator::SetInput(u32 keyMask, bool touching, int touchX, int touchY)
         NDS->ReleaseScreen();
 }
 
-void Emulator::RunFrame()
+void Emulator::RunFrame(u64 waitUS)
 {
     if (NDS && !Stopped)
     {
         SyncRTC(false);
-        NDS->RunFrame();
+        // The core's clock for it is steady_clock.
+        NDS->RunFrame(waitUS ? (u64)std::chrono::duration_cast<std::chrono::microseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch()).count() + waitUS
+                             : 0);
     }
 }
+
+bool Emulator::CanPollWireless() const { return NDS && !Stopped && NDS->CanPollWMHost(); }
+void Emulator::PollWireless() { NDS->PollWMHost(); }
+bool Emulator::WirelessOn() const { return NDS && NDS->IsWMActive(); }
+bool Emulator::WirelessRefused() const { return NDS && NDS->IsWMRefused(); }
 
 void Emulator::CheckSaveFlush()
 {
@@ -1341,7 +1357,7 @@ bool Emulator::SaveStateFile(const std::string& path, std::string& err)
     const auto state = MakeState();
     if (!state)
     {
-        err = T("The state could not be made");
+        err = T(WirelessOn() ? "Not during wireless play" : "The state could not be made");
         return false;
     }
     Log(LogLevel::Info, "save state: made in %.1f ms\n", (TimeUS() - start) / 1000.0);
@@ -1352,6 +1368,11 @@ bool Emulator::LoadStateFile(const std::string& path, std::string& err)
 {
     if (!NDS)
         return false;
+    if (WirelessOn())
+    {
+        err = T("Not during wireless play");
+        return false;
+    }
     LogImmediateScope immediate; // a crash in here leaves the log up to it (Log.h)
     const u64 start = TimeUS();
     FILE* f = fopen(path.c_str(), "rb");
@@ -1441,7 +1462,7 @@ void Emulator::Reset()
     SyncRTC(true);
     NDS->Start();
     Stopped = false;
-    StopReasonGba = false;
+    StopReasonGba = StopReasonWireless = false;
     ApplyCheats();
     Log(LogLevel::Info, "reset\n");
 }
@@ -1683,6 +1704,7 @@ void Emulator::OnStop(Platform::StopReason reason)
 {
     Log(LogLevel::Info, "Console stopped (reason %d)\n", (int)reason);
     StopReasonGba = reason == Platform::StopReason::GBAModeNotSupported;
+    StopReasonWireless = reason == Platform::StopReason::WirelessUnsupported;
     Stopped = true;
 }
 

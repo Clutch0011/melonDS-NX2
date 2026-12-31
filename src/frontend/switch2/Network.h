@@ -98,6 +98,13 @@ bool LanOn();
 // asked of nifm; broadcast gets the subnet's broadcast address.
 u32 QueryLocalIp(u32* broadcast = nullptr);
 
+// The two kinds of rooms (docs/wmservice/README.md). PC: the DS's wireless
+// frames as they are, with melonDS on PC (1.1); the host waits for every
+// reply. Fast: the games' wireless library is played by WMService instead,
+// which does not wait; between this app's players and WatermelonDS's, DS
+// mode only, and only games whose library it knows.
+enum class RoomKind { Fast, PC };
+
 // Looking for games hosted on the network (LAN discovery, UDP 7063).
 bool StartBrowsing();
 void StopBrowsing();
@@ -108,15 +115,18 @@ struct FoundGame
     std::string Name;
     int Players, MaxPlayers;
     bool Playing;
+    RoomKind Kind;
 };
 std::vector<FoundGame> FoundGames();
 
 // A session: hosting for 2 to 16 players, or joining the game at an IPv4
-// address (waits up to 5 s for the host, as upstream's StartClient).
-bool HostSession(const std::string& player, int maxPlayers);
-bool JoinSession(const std::string& player, const std::string& address);
+// address (waits up to 5 s for the host, as upstream's StartClient). A room
+// of the other kind than asked for is joined as what it is.
+bool HostSession(const std::string& player, int maxPlayers, RoomKind kind);
+bool JoinSession(const std::string& player, const std::string& address, RoomKind kind);
 void LeaveSession();
 bool InSession();
+bool InFastSession();
 bool IsHost();
 enum class PlayerState { Host, Client, Connecting, Disconnected };
 struct SessionPlayer

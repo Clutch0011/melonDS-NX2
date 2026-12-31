@@ -69,6 +69,7 @@ public:
         u32 Address;
 
         bool IsLocalPlayer;
+        u16 Port;   // [NX2] fast rooms only; where the padding was
         u32 Ping;
     };
 
@@ -81,12 +82,22 @@ public:
         u8 NumPlayers;
         u8 MaxPlayers;
         u8 Status; // 0=idle 1=playing
+
+        // [NX2] A fast room (see StartHost).
+        bool Fast() const;
     };
 
     bool StartDiscovery();
     void EndDiscovery();
-    bool StartHost(const char* player, int numplayers);
-    bool StartClient(const char* player, const char* host);
+
+    // [NX2] fast: a room for WMService in place of the DS's wireless frames,
+    // with WatermelonDS's protocol, which its rooms understand. The other
+    // kind is upstream's, unchanged. Neither lets the other's players in.
+    bool StartHost(const char* player, int numplayers, bool fast = false);
+    bool StartClient(const char* player, const char* host, bool fast = false);
+    bool IsFast() const { return Fast; }
+    // After StartClient failed: that room is of the other kind.
+    bool IsOtherKind() const { return OtherKind; }
     void EndSession();
 
     // Where host beacons also go besides 255.255.255.255 (network order, 0:
@@ -111,6 +122,11 @@ public:
     int SendAck(int inst, u8* data, int len, u64 timestamp) override;
     int RecvHostPacket(int inst, u8* data, u64* timestamp) override;
     u16 RecvReplies(int inst, u8* data, u64 timestamp, u16 aidmask) override;
+
+    WMServiceInfo GetWMServiceInfo() const override;
+    u16 SendWMService(u16 peers, const u8* data, u16 length) override;
+    int ReceiveWMService(WMServicePacket& packet) override;
+    void ResetWMService() override;
 
 private:
     bool Inited;
@@ -143,6 +159,16 @@ private:
 
     u32 FrameCount;
 
+    // Fast rooms.
+    bool Fast = false;
+    bool OtherKind = false;
+    u64 WMSession = 0;          // made by the host, the same for all
+    u16 WMCapable = 0;          // who has said that they have WMService
+    u64 WMConnection[16] {};    // told apart from earlier players of the same number
+    u64 WMConnectionCount = 0;
+    bool WMReceiveFailed = false;
+    std::queue<WMServicePacket> WMQueue;
+
     void ProcessDiscovery();
 
     void HostUpdatePlayerList();
@@ -151,6 +177,17 @@ private:
     // Tells a player who has just come in that this one's wifi is on already:
     // Begin() told only those who were there.
     void TellConnected(ENetPeer* peer);
+
+    u32 Protocol() const;
+    void SetTrafficPriority();
+    void NewWMConnection(int id);
+    void ForgetWMConnection(int id);
+    void SendWMCapability(ENetPeer* peer);
+    void ProcessWMEvent(const ENetEvent& event);
+    bool CheckFastPlayerList(const ENetPeer* from, Player* list) const;
+    void DropReplacedPeers();
+    int FindPeerID(const ENetPeer* peer) const;
+    u16 WMPeers() const;
 
     void ProcessHostEvent(ENetEvent& event);
     void ProcessClientEvent(ENetEvent& event);

@@ -237,6 +237,7 @@ enum
     GBAAddon_GuitarGrip = 8,
 };
 
+class WMService;
 class SPU;
 class SPIHost;
 class RTC;
@@ -248,6 +249,7 @@ class ARMJIT;
 
 class NDS
 {
+    friend class WMService; // [NX2]
 private:
 #ifdef JIT_ENABLED
     bool EnableJIT;
@@ -413,7 +415,19 @@ public: // TODO: Encapsulate the rest of these members
 
     std::unique_ptr<GBACart::CartCommon> EjectGBACart() { return GBACartSlot.EjectCart(); }
 
-    u32 RunFrame();
+    // [NX2] wmFrameDeadline: until when WMService may wait for the other
+    // players in this frame (steady_clock's microseconds, 0: not at all).
+    u32 RunFrame(u64 wmFrameDeadline = 0);
+
+    // [NX2] WMService while the frontend waits between frames.
+    void PollWMHost();
+    bool CanPollWMHost() const;
+    bool DeferWMFrameWait(u64 delay);
+    // While it plays the game's wireless there are no savestates.
+    bool IsWMActive() const;
+    // The game's wireless library is one it does not know: in a fast room the
+    // game finds nobody.
+    bool IsWMRefused() const;
 
     bool IsRunning() const noexcept { return Running; }
 
@@ -527,6 +541,7 @@ protected:
     u16 IPCFIFOCnt9, IPCFIFOCnt7;
     FIFO<u32, 16> IPCFIFO9; // FIFO in which the ARM9 writes
     FIFO<u32, 16> IPCFIFO7;
+    std::unique_ptr<WMService> WM; // [NX2]
     u16 DivCnt;
     alignas(u64) u32 DivNumerator[2];
     alignas(u64) u32 DivDenominator[2];

@@ -38,7 +38,7 @@ namespace
 
 constexpr float kRowH = 64;
 constexpr float kRowStep = 72;
-constexpr float kValueW = 150; // of a row whose value has arrows
+constexpr float kValueW = 260; // of a row whose value has arrows
 constexpr u64 kUp = HidNpadButton_Up | HidNpadButton_StickLUp;
 constexpr u64 kDown = HidNpadButton_Down | HidNpadButton_StickLDown;
 constexpr u64 kLeft = HidNpadButton_Left | HidNpadButton_StickLLeft;
@@ -63,6 +63,11 @@ bool ParseIp(const std::string& text, u8 out[4])
     out[2] = (u8)c;
     out[3] = (u8)d;
     return true;
+}
+
+const char* KindName(Network::RoomKind kind)
+{
+    return kind == Network::RoomKind::Fast ? "Fast room" : "PC-compatible room";
 }
 
 const char* StateName(Network::PlayerState state)
@@ -97,6 +102,7 @@ std::string WirelessUi::PlayerName() const
 void WirelessUi::Show()
 {
     Name = PlayerName();
+    HostKind = Cfg.Extra("wifi.room") == "pc" ? Network::RoomKind::PC : Network::RoomKind::Fast;
     LocalIp = Network::QueryLocalIp();
     // The address to join: the last one, else this network's .1.
     if (!ParseIp(Cfg.Extra("wifi.last_address"), Address) && LocalIp)
@@ -149,8 +155,8 @@ void WirelessUi::Refresh()
 int WirelessUi::MenuState() const
 {
     u32 state = (u32)Current;
-    for (const int part : {Selected, HostPlayers, AddressPart, (int)Address[0], (int)Address[1], (int)Address[2],
-                           (int)Address[3]})
+    for (const int part : {Selected, (int)HostKind, HostPlayers, AddressPart, (int)Address[0], (int)Address[1],
+                           (int)Address[2], (int)Address[3]})
         state = state * 257 + (u32)part;
     return (int)state;
 }
@@ -160,6 +166,7 @@ int WirelessUi::RowCount() const
     switch (Current)
     {
     case Mode::Menu: return 3;
+    case Mode::Host: return 2;
     case Mode::Browse: return (int)Games.size() + 1;
     case Mode::Session: return 1;
     default: return 0;
@@ -173,9 +180,19 @@ void WirelessUi::OpenAddress(Mode back)
     Current = Mode::Address;
 }
 
-void WirelessUi::StartJoin(const std::string& address, Mode back)
+// The Host screen's rows: the kind of room, the number of players.
+void WirelessUi::ChangeHost(int by)
+{
+    if (Selected == 0)
+        HostKind = by < 0 ? Network::RoomKind::Fast : Network::RoomKind::PC;
+    else
+        HostPlayers = std::clamp(HostPlayers + by, 2, 16);
+}
+
+void WirelessUi::StartJoin(const std::string& address, Mode back, Network::RoomKind kind)
 {
     JoinTarget = address;
+    JoinKind = kind;
     JoinBack = back;
     Current = Mode::Connecting;
     ConnectingShown = false;
@@ -187,7 +204,7 @@ void WirelessUi::Activate()
     {
     case Mode::Menu:
         if (Selected == 0)
-            Current = Mode::Host;
+            Current = Mode::Host; // on its first row
         else if (Selected == 1)
         {
             if (Network::StartBrowsing())
@@ -203,8 +220,10 @@ void WirelessUi::Activate()
             OpenAddress(Mode::Menu);
         break;
     case Mode::Host:
-        if (Network::HostSession(Name, HostPlayers))
+        if (Network::HostSession(Name, HostPlayers, HostKind))
         {
+            Cfg.SetExtra("wifi.room", HostKind == Network::RoomKind::PC ? "pc" : "fast");
+            Cfg.Save();
             Current = Mode::Session;
             Selected = 0;
         }
@@ -213,13 +232,13 @@ void WirelessUi::Activate()
         break;
     case Mode::Browse:
         if (Selected < (int)Games.size())
-            StartJoin(IpText(Games[Selected].Ip), Mode::Browse);
+            StartJoin(IpText(Games[Selected].Ip), Mode::Browse, Games[Selected].Kind);
         else
             OpenAddress(Mode::Browse);
         break;
     case Mode::Address:
         StartJoin(IpText(Address[0] | (Address[1] << 8) | (Address[2] << 16) | ((u32)Address[3] << 24)),
-                  Mode::Address);
+                  Mode::Address, HostKind);
         break;
     case Mode::Session:
         Network::LeaveSession();
@@ -264,7 +283,7 @@ bool WirelessUi::Update(u64 down, u64 nav, bool tall)
         if (ConnectingShown)
         {
             ConnectingShown = false;
-            if (Network::JoinSession(Name, JoinTarget))
+            if (Network::JoinSession(Name, JoinTarget, JoinKind))
             {
                 Cfg.SetExtra("wifi.last_address", JoinTarget);
                 Cfg.Save();
@@ -306,10 +325,14 @@ bool WirelessUi::Update(u64 down, u64 nav, bool tall)
 
     if (Current == Mode::Host)
     {
-        if (down & kLeft)
-            HostPlayers = std::max(2, HostPlayers - 1);
+        if (nav & kUp)
+            Selected = 0;
+        else if (nav & kDown)
+            Selected = 1;
+        else if (down & kLeft)
+            ChangeHost(-1);
         else if (down & kRight)
-            HostPlayers = std::min(16, HostPlayers + 1);
+            ChangeHost(1);
         if (down & HidNpadButton_A)
             Activate();
         else if (down & HidNpadButton_B)
@@ -348,12 +371,13 @@ void WirelessUi::Tap(float x, float y, bool focused)
             AddressPart = t.Index;
         else if (Current == Mode::Host)
         {
-            // The arrows beside the number; the footer's button starts it.
+            // The arrows beside the value; the footer's button starts it.
+            Selected = t.Index;
             const float more = r.X + r.W - kValueW / 2;
             if (x >= more)
-                HostPlayers = std::min(16, HostPlayers + 1);
+                ChangeHost(1);
             else if (x >= more - kValueW / 2)
-                HostPlayers = std::max(2, HostPlayers - 1);
+                ChangeHost(-1);
         }
         else if (focused && t.Index == Selected)
             Activate();
@@ -467,20 +491,36 @@ void WirelessUi::Render(UiRender& ui, const Area& list, float titleY, bool focus
     case Mode::Host:
     {
         title = "Host a game";
-        row(0, T("Players"), "");
-        const Area& r = Targets.back().Box;
-        const float middle = r.Y + r.H / 2, vx = r.X + r.W - kValueW / 2;
-        char value[8];
-        snprintf(value, sizeof(value), "%d", HostPlayers);
-        Font.DrawCentered(ui, vx - 44, middle, UiIcons::ArrowLeft, 20, HostPlayers > 2 ? c.Accent : c.Faint);
-        Font.DrawCentered(ui, vx + 44, middle, UiIcons::ArrowRight, 20, HostPlayers < 16 ? c.Accent : c.Faint);
-        Font.Draw(ui, vx - Font.Measure(value, 20, FontWeight::Medium) / 2, r.Y + 20, value, 20, c.Ink,
-                  FontWeight::Medium);
+        auto value = [&](const char* text, bool less, bool more) {
+            const Area& r = Targets.back().Box;
+            const float middle = r.Y + r.H / 2, vx = r.X + r.W - kValueW / 2, arrow = kValueW / 2 - 18;
+            Font.DrawCentered(ui, vx - arrow, middle, UiIcons::ArrowLeft, 20, less ? c.Accent : c.Faint);
+            Font.DrawCentered(ui, vx + arrow, middle, UiIcons::ArrowRight, 20, more ? c.Accent : c.Faint);
+            Font.Draw(ui, vx - Font.Measure(text, 18, FontWeight::Medium) / 2, r.Y + 21, text, 18, c.Ink,
+                      FontWeight::Medium);
+        };
+        const bool fast = HostKind == Network::RoomKind::Fast;
+        row(0, T("Room"), "");
+        value(T(KindName(HostKind)), !fast, fast);
+        row(1, T("Players"), "");
+        value(std::to_string(HostPlayers).c_str(), HostPlayers > 2, HostPlayers < 16);
         y += 8;
         line(TF("Name: %s", Name.c_str()), c.Dim);
         line(where, LocalIp ? c.Dim : c.Warn);
-        HelpTitle = T("Players");
-        HelpText = T("How many consoles may take part, this one included. Left and right change it.");
+        if (Selected == 1)
+        {
+            HelpTitle = T("Players");
+            HelpText = T("How many consoles may take part, this one included. Left and right change it.");
+        }
+        else
+        {
+            HelpTitle = T(KindName(HostKind));
+            HelpText = fast ? T("For Switches with this app. The game does not wait for every reply, so it keeps its "
+                                "speed. Games run as on a DS, and DS Download Play does not work. If a game finds "
+                                "nobody here, use a PC-compatible room.")
+                            : T("melonDS 1.1 on a PC can join this one too. The game waits for the reply to every "
+                                "wireless packet, which can slow it down, the more so on a slow network.");
+        }
         break;
     }
 
@@ -498,7 +538,8 @@ void WirelessUi::Render(UiRender& ui, const Area& list, float titleY, bool focus
         for (int i = first; i < std::min((int)Games.size(), first + fit); i++)
         {
             const Network::FoundGame& g = Games[i];
-            std::string sub = TF("%d of %d players", g.Players, g.MaxPlayers) + " \xC2\xB7 " + IpText(g.Ip);
+            std::string sub = std::string(T(KindName(g.Kind))) + " \xC2\xB7 " +
+                              TF("%d of %d players", g.Players, g.MaxPlayers) + " \xC2\xB7 " + IpText(g.Ip);
             if (g.Playing)
                 sub += std::string(" \xC2\xB7 ") + T("playing");
             row(i, g.Name, sub);
@@ -507,7 +548,8 @@ void WirelessUi::Render(UiRender& ui, const Area& list, float titleY, bool focus
         if (Selected < (int)Games.size())
         {
             HelpTitle = Games[Selected].Name;
-            HelpText = TF("%d of %d players", Games[Selected].Players, Games[Selected].MaxPlayers) + "\n" +
+            HelpText = std::string(T(KindName(Games[Selected].Kind))) + "\n" +
+                       TF("%d of %d players", Games[Selected].Players, Games[Selected].MaxPlayers) + "\n" +
                        IpText(Games[Selected].Ip);
         }
         else
@@ -556,10 +598,11 @@ void WirelessUi::Render(UiRender& ui, const Area& list, float titleY, bool focus
 
     case Mode::Session:
     {
-        const bool host = Network::IsHost();
+        const bool host = Network::IsHost(), fast = Network::InFastSession();
         title = host ? "Hosting a game" : "Joined a game";
         const std::vector<Network::SessionPlayer> players = Network::Players();
-        line(TF("%d of %d players", (int)players.size(), Network::MaxPlayers()), c.Dim);
+        line(std::string(T(KindName(fast ? Network::RoomKind::Fast : Network::RoomKind::PC))) + " \xC2\xB7 " +
+                 TF("%d of %d players", (int)players.size(), Network::MaxPlayers()), c.Dim);
         // Closer together where the button below would not fit otherwise.
         const float step = std::min(32.f, (list.Y + list.H - 12 - kRowH - y) / std::max<size_t>(1, players.size()));
         for (const Network::SessionPlayer& p : players)
@@ -583,8 +626,10 @@ void WirelessUi::Render(UiRender& ui, const Area& list, float titleY, bool focus
         y += 8;
         row(0, T("Leave the session"), "");
         HelpTitle = T(title);
-        HelpText = T("Now start the same game on every console and use its wireless menu (DS Download Play, local "
-                     "trades, battles or races).");
+        HelpText = fast ? T("Now start the same game on every console and use its wireless menu (local trades, "
+                            "battles or races). Games run as on a DS here, and DS Download Play does not work.")
+                        : T("Now start the same game on every console and use its wireless menu (DS Download Play, "
+                            "local trades, battles or races).");
         if (host && LocalIp)
             HelpText += std::string("\n\n") +
                         TF("Others can also join by this console's address: %s", IpText(LocalIp).c_str());

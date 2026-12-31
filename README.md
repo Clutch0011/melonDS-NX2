@@ -224,8 +224,9 @@ Projects studied as references while designing this port:
   remapping): default hotkeys and hotkey remapping
 - [melonDS-switch2](https://github.com/ac1dburnz/melonDS-switch2) (ac1dburnz): an earlier Switch 2 port on the
   melonDS 0.8.3 core
-- [WatermelonDS](https://github.com/SapphireRhodonite/WatermelonDS) (SapphireRhodonite): melonDS for Android, for two
-  ways to save CPU time (the scheduler's next event, clipping)
+- [WatermelonDS](https://github.com/SapphireRhodonite/WatermelonDS) (SapphireRhodonite): melonDS for Android, for local
+  wireless that does not wait for each reply (WMService) and two ways to save CPU time (the scheduler's next event,
+  clipping)
 - [moonlight-nx2](https://gitlab.com/Azkali/moonlight-nx2) (Azkali): settings screen design (categories, one-line
   descriptions, per-app overrides, confirmations that default to Cancel)
 - retroarch-s2 (RetroArch for Switch 2): 1080p output in both handheld and docked mode

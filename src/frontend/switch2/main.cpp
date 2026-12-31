@@ -32,6 +32,7 @@
 #include "MPInterface.h"
 #include "NDS.h"
 #include "Platform.h"
+#include "WMService.h"
 #include "version.h"
 
 #include "Achievements.h"
@@ -132,6 +133,32 @@ const char* PacingName(Pacing pacing)
     default: return "?";
     }
 }
+
+// In a fast room, how long a frame may wait for the other players without
+// coming late to the screen: what a refresh leaves beside the work that comes
+// after such a wait (the rest of the game's frame, about a third, as the games
+// start their rounds at the VBlank; then drawing it).
+class WirelessPace
+{
+public:
+    // sinceUS: since the frame before was on its way.
+    u64 Room(u64 sinceUS)
+    {
+        WaitedBefore = melonDS::WMService::ThreadWaitTimeUS();
+        const u64 taken = sinceUS + EmulateUS / 3 + RestUS + kMarginUS;
+        return taken < FrameDelay::kRefreshUS ? FrameDelay::kRefreshUS - taken : 0;
+    }
+    void Frame(u64 emulateUS, u64 restUS)
+    {
+        const u64 waited = melonDS::WMService::ThreadWaitTimeUS() - WaitedBefore;
+        EmulateUS = (EmulateUS * 15 + (emulateUS > waited ? emulateUS - waited : 0)) / 16;
+        RestUS = (RestUS * 15 + restUS) / 16;
+    }
+
+private:
+    static constexpr u64 kMarginUS = 1500; // the GPU's work, and what varies
+    u64 EmulateUS = 6000, RestUS = 2000, WaitedBefore = 0;
+};
 
 // The settings as the parts of the frontend take them.
 BootOptions BootFrom(const SettingValues& v)
@@ -891,9 +918,12 @@ int main(int argc, char* argv[])
             presentStartBox(T("Starting the renderer"), -1);
     };
 
+    WirelessPace wirelessPace;
+
     // Where the game to start was closed the last time.
     Resume::Place place;
     u64 gameFrames = 0;   // since it started
+    bool wirelessRefused = false; // told that a fast room does not know its wireless
     bool resumed = false; // it went on from there, or from a save state slot
 
     // resume: goes on at that place.
@@ -904,6 +934,8 @@ int main(int argc, char* argv[])
         std::string err;
         BootOptions options = WithUser(WithWifi(BootFrom(config.Effective(key)), config), config, key);
         options.Gba = GbaFor(config, key);
+        options.FastRoom = Network::InFastSession();
+        wirelessRefused = false;
         // A ROM in a zip is unzipped first: a box with its progress, at most
         // every 150 ms, then the renderer's.
         Emulator::LoadProgress progress;
@@ -947,6 +979,8 @@ int main(int argc, char* argv[])
 
         gameFrames = 0;
         resumed = false;
+        if (options.DSi && !emu.IsDSi())
+            showToast(T("Fast room: the game runs as on a DS"));
         if (!resume)
             return;
         // Before the first frame. What does not load leaves the game at its
@@ -1013,6 +1047,7 @@ int main(int argc, char* argv[])
         const std::string rom = emu.ROMPath();
         const bool keeps = closed && !rom.empty() && config.Get(SettingId::Resume, currentGame) != kResumeOff;
         std::unique_ptr<melonDS::Savestate> state;
+        const bool inWireless = emu.WirelessOn();
         place = Resume::Place();
         if (keeps)
         {
@@ -1056,7 +1091,7 @@ int main(int argc, char* argv[])
         else if (!rom.empty())
             Resume::Forget(rom);
         if (keeps && !state)
-            placeError = T("The state could not be made");
+            placeError = T(inWireless ? "Not during wireless play" : "The state could not be made");
         playTimes.Stop();
         if (!rom.empty())
             playTimes.Save();
@@ -1383,10 +1418,17 @@ int main(int argc, char* argv[])
         // fresh as the frame queue allows (see Video::WaitPrevious), and
         // fresher still by the frame delay (see FrameDelay).
         const bool running = inGame && !inMenu;
-        const u64 gpuWaitUS = running ? video.WaitPrevious(!fastForward) : 0;
+        // In a fast room the game answers the other players meanwhile, and
+        // the frame's spare time is for waiting for them, not for the delay.
+        const bool fastRoom = running && Network::InFastSession();
+        std::function<void()> meanwhile;
+        if (fastRoom && emu.CanPollWireless())
+            meanwhile = [&]() { if (emu.CanPollWireless()) emu.PollWireless(); };
+        const u64 gpuWaitUS = running ? video.WaitPrevious(!fastForward, meanwhile) : 0;
+        const u64 frameStartUS = TimeUS();
         if (inGame && inMenu)
             video.WaitPrevious(true); // the menu's frames keep the queue as short (PresentPaused)
-        const u64 delayUS = running ? frameDelay.Wait(gpuWaitUS, video.HeldBeforeSwap(), delayApplies() && !fastForward) : 0;
+        const u64 delayUS = running ? frameDelay.Wait(gpuWaitUS, video.HeldBeforeSwap(), delayApplies() && !fastForward && !fastRoom) : 0;
         input.Update();
         video.MarkInput();
         const u64 down = input.Down();
@@ -1759,7 +1801,7 @@ int main(int argc, char* argv[])
                     showToast(T("Load undone"));
                     continue;
                 }
-                menu.SetMessage(T("Could not undo the load"), true);
+                menu.SetMessage(T(emu.WirelessOn() ? "Not during wireless play" : "Could not undo the load"), true);
                 break;
             case GameMenu::Action::ToggleLid:
             {
@@ -1828,9 +1870,11 @@ int main(int argc, char* argv[])
         const ControlsFrame ctl = controls.Update(held);
         if (emu.StopRequested())
         {
-            const bool gbaMode = emu.StoppedForGbaMode();
+            const bool gbaMode = emu.StoppedForGbaMode(), wireless = emu.StoppedForWireless();
             stopGame(false);
-            if (gbaMode)
+            if (wireless)
+                library->SetMessage(T("The game was closed: its wireless play in the fast room failed"));
+            else if (gbaMode)
                 library->SetMessage(T("The GBA game cannot start: melonDS runs DS games only"));
             continue;
         }
@@ -1839,9 +1883,11 @@ int main(int argc, char* argv[])
             openMenu();
             continue;
         }
-        if (ctl.QuickSave)
+        if ((ctl.QuickSave || ctl.QuickLoad) && emu.WirelessOn())
+            showToast(T("Not during wireless play"));
+        else if (ctl.QuickSave)
             showToast(T(emu.QuickSave() ? "Quick save" : "Quick save failed"));
-        if (ctl.QuickLoad)
+        else if (ctl.QuickLoad)
         {
             if (!emu.HasQuickState())
                 showToast(T("Nothing quick saved yet"));
@@ -1909,7 +1955,7 @@ int main(int argc, char* argv[])
         const u64 waitBefore = MainThreadWaitTicks();
         const u64 t0 = TimeUS();
         emu.SetInput(keys, touching, touchX, touchY);
-        emu.RunFrame();
+        emu.RunFrame(fastRoom && !fastForward ? wirelessPace.Room(t0 - frameStartUS) : 0);
         achievements.Frame();
         int framesRun = 1;
         if (fastForward)
@@ -1985,6 +2031,15 @@ int main(int argc, char* argv[])
         timing.AudioWaiting = audio.Waiting();
         lastFrameEnd = t4;
         lastSwapUS = timing.Swap;
+        if (fastRoom)
+        {
+            wirelessPace.Frame(t1 - t0, t4 - t1);
+            if (emu.WirelessRefused() && !wirelessRefused)
+            {
+                wirelessRefused = true;
+                showToast(T("This game's wireless does not work in a fast room: use a PC-compatible room"), kSaveToastMS);
+            }
+        }
         gameFrames += framesRun;
         playTimes.Frame(t4);
         perf.AddFrame(timing);

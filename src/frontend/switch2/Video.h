@@ -129,7 +129,8 @@ public:
     // FrameQueue::OneFrame and wait set, waits until the previous one is
     // done. Returns the time it waited, in microseconds. Fast-forward does
     // not wait, so that the emulation is not held to the screen's refresh.
-    u64 WaitPrevious(bool wait = true);
+    // meanwhile: called about every half millisecond while it waits.
+    u64 WaitPrevious(bool wait = true, const std::function<void()>& meanwhile = nullptr);
 
     PresentStats TakePresentStats();
 

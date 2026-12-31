@@ -36,6 +36,7 @@
 #include "Platform.h"
 #include "FreeBIOS.h"
 #include "Args.h"
+#include "WMService.h"
 #include "version.h"
 
 #include "DSi.h"
@@ -133,6 +134,7 @@ NDS::NDS(NDSArgs&& args, int type, void* userdata) noexcept :
     MainRAM = JIT.Memory.GetMainRAM();
     SharedWRAM = JIT.Memory.GetSharedWRAM();
     ARM7WRAM = JIT.Memory.GetARM7WRAM();
+    WM = std::make_unique<WMService>(*this);
 }
 
 NDS::~NDS() noexcept
@@ -462,6 +464,8 @@ void NDS::SetupDirectBoot(const std::string& romname)
 
 void NDS::Reset()
 {
+    WM->Reset();
+
     Platform::FileHandle* f;
     u32 i;
 
@@ -613,6 +617,8 @@ static const char* StopReasonName(Platform::StopReason reason)
             return "GBAModeNotSupported";
         case Platform::StopReason::BadExceptionRegion:
             return "BadExceptionRegion";
+        case Platform::StopReason::WirelessUnsupported:
+            return "WirelessUnsupported";
         default:
             return "Unknown";
     }
@@ -629,6 +635,7 @@ void NDS::Stop(Platform::StopReason reason)
             break;
         case Platform::StopReason::GBAModeNotSupported:
         case Platform::StopReason::BadExceptionRegion:
+        case Platform::StopReason::WirelessUnsupported:
             level = LogLevel::Error;
             break;
         default:
@@ -638,6 +645,7 @@ void NDS::Stop(Platform::StopReason reason)
 
     Log(level, "Stopping emulated console (Reason: %s)\n", StopReasonName(reason));
     Running = false;
+    WM->Reset();
     Platform::SignalStop(reason, UserData);
     GPU.Stop();
     SPU.Stop();
@@ -656,6 +664,14 @@ u32 NDS::GetSavestateConfig()
 
 bool NDS::DoSavestate(Savestate* file)
 {
+    // [NX2] What the other players have of it cannot be saved or put back.
+    if (WM->Active())
+    {
+        Log(LogLevel::Error, "savestate: not while WMService plays the game's wireless\n");
+        return false;
+    }
+    if (!file->Saving) WM->Reset(); // its times are of the clock that changes here
+
     GPU.FinishCaptureCopy(); // Switch 2: it writes to main RAM
 
     file->Section("NDSG");
@@ -960,6 +976,7 @@ template <CPUExecuteMode cpuMode>
 u32 NDS::RunFrame()
 {
     Current = this;
+    WM->Poll(); // [NX2]
 
     FrameStartTimestamp = SysTimestamp;
 
@@ -1013,6 +1030,7 @@ u32 NDS::RunFrame()
 
             while (Running && GPU.TotalScanlines==0)
             {
+                if (WM->InRoom()) WM->Poll(); // [NX2]
                 u64 target = NextTarget();
                 ARM9Target = target << ARM9ClockShift;
                 CurCPU = 0;
@@ -1108,8 +1126,19 @@ u32 NDS::RunFrame()
         return 263;
 }
 
-u32 NDS::RunFrame()
+u32 NDS::RunFrame(u64 wmFrameDeadline)
 {
+    WM->SetFrameDeadline(wmFrameDeadline);
+    struct WMDeadlineScope
+    {
+        WMService& Service;
+        ~WMDeadlineScope()
+        {
+            Service.FinishFrameWait();
+            Service.SetFrameDeadline(0);
+        }
+    } wmDeadlineScope{*WM};
+
 #ifdef JIT_ENABLED
     if (EnableJIT)
         return RunFrame<CPUExecuteMode::JIT>();
@@ -1124,6 +1153,31 @@ u32 NDS::RunFrame()
     {
         return RunFrame<CPUExecuteMode::Interpreter>();
     }
+}
+
+void NDS::PollWMHost()
+{
+    WM->PollHost();
+}
+
+bool NDS::CanPollWMHost() const
+{
+    return WM->CanPollHost();
+}
+
+bool NDS::IsWMActive() const
+{
+    return WM->Active();
+}
+
+bool NDS::IsWMRefused() const
+{
+    return WM->Refused();
+}
+
+bool NDS::DeferWMFrameWait(u64 delay)
+{
+    return WM->DeferFrameWait(delay);
 }
 
 void NDS::Reschedule(u64 target)
@@ -3384,7 +3438,10 @@ void NDS::ARM9IOWrite16(u32 addr, u16 val)
 
     case 0x04000184:
         if (val & 0x0008)
+        {
             IPCFIFO9.Clear();
+            WM->ClearFIFO();
+        }
         if ((val & 0x0004) && (!(IPCFIFOCnt9 & 0x0004)) && IPCFIFO9.IsEmpty())
             SetIRQ(0, IRQ_IPCSendDone);
         if ((val & 0x0400) && (!(IPCFIFOCnt9 & 0x0400)) && (!IPCFIFO7.IsEmpty()))
@@ -3569,7 +3626,8 @@ void NDS::ARM9IOWrite32(u32 addr, u32 val)
             {
                 bool wasempty = IPCFIFO9.IsEmpty();
                 IPCFIFO9.Write(val);
-                if ((IPCFIFOCnt7 & 0x0400) && wasempty)
+                WM->Capture(val);
+                if ((IPCFIFOCnt7 & 0x0400) && wasempty && !WM->BlocksARM7())
                     SetIRQ(1, IRQ_IPCRecv);
             }
         }
@@ -3782,7 +3840,7 @@ u16 NDS::ARM7IORead16(u32 addr)
             u16 val = IPCFIFOCnt7;
             if (IPCFIFO7.IsEmpty())     val |= 0x0001;
             else if (IPCFIFO7.IsFull()) val |= 0x0002;
-            if (IPCFIFO9.IsEmpty())     val |= 0x0100;
+            if (IPCFIFO9.IsEmpty() || WM->BlocksARM7()) val |= 0x0100;
             else if (IPCFIFO9.IsFull()) val |= 0x0200;
             return val;
         }
@@ -3864,6 +3922,16 @@ u32 NDS::ARM7IORead32(u32 addr)
     case 0x04000308: return ARM7BIOSProt;
 
     case 0x04100000:
+        if (WM->InRoom())
+        {
+            // [NX2] A wireless request is WMService's, not the ARM7's.
+            WM->Poll();
+            if (WM->BlocksARM7())
+            {
+                if (IPCFIFOCnt7 & 0x8000) IPCFIFOCnt7 |= 0x4000;
+                return 0;
+            }
+        }
         if (IPCFIFOCnt7 & 0x8000)
         {
             u32 ret;
@@ -3878,6 +3946,7 @@ u32 NDS::ARM7IORead32(u32 addr)
 
                 if (IPCFIFO9.IsEmpty() && (IPCFIFOCnt9 & 0x0004))
                     SetIRQ(0, IRQ_IPCSendDone);
+                if (WM->InRoom()) WM->Poll(); // [NX2]
             }
             return ret;
         }
@@ -4045,7 +4114,7 @@ void NDS::ARM7IOWrite16(u32 addr, u16 val)
             IPCFIFO7.Clear();
         if ((val & 0x0004) && (!(IPCFIFOCnt7 & 0x0004)) && IPCFIFO7.IsEmpty())
             SetIRQ(1, IRQ_IPCSendDone);
-        if ((val & 0x0400) && (!(IPCFIFOCnt7 & 0x0400)) && (!IPCFIFO9.IsEmpty()))
+        if ((val & 0x0400) && (!(IPCFIFOCnt7 & 0x0400)) && (!IPCFIFO9.IsEmpty()) && !WM->BlocksARM7())
             SetIRQ(1, IRQ_IPCRecv);
         if (val & 0x4000)
             IPCFIFOCnt7 &= ~0x4000;

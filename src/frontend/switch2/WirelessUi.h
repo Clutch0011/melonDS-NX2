@@ -85,7 +85,8 @@ private:
     void Activate();
     void Back();
     void OpenAddress(Mode back);
-    void StartJoin(const std::string& address, Mode back);
+    void StartJoin(const std::string& address, Mode back, Network::RoomKind kind);
+    void ChangeHost(int by);
     std::string PlayerName() const;
 
     UiFont& Font;
@@ -93,12 +94,14 @@ private:
 
     Mode Current = Mode::Menu;
     int Selected = 0;
+    Network::RoomKind HostKind = Network::RoomKind::Fast; // config wifi.room
     int HostPlayers = 4;
     u8 Address[4] = {192, 168, 0, 1};
     int AddressPart = 3;
     Mode AddressBack = Mode::Menu; // where B leads from the address
 
     std::string JoinTarget; // while connecting
+    Network::RoomKind JoinKind = Network::RoomKind::Fast;
     Mode JoinBack = Mode::Menu;
     bool ConnectingShown = false;
 

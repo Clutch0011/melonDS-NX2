@@ -511,6 +511,13 @@ u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata)
     return MPInterface::Get().RecvReplies(inst, data, timestamp, aidmask);
 }
 
+// WMService (fast rooms): not offered by this frontend.
+WMServiceInfo MP_WMInfo(void* userdata) { return {}; }
+void MP_WMAbort(void* userdata) {}
+u16 MP_WMSend(u16 peers, const u8* data, u16 length, void* userdata) { return 0; }
+int MP_WMReceive(WMServicePacket& packet, void* userdata) { return 0; }
+void MP_WMReset(void* userdata) {}
+
 
 int Net_SendPacket(u8* data, int len, void* userdata)
 {

@@ -173,6 +173,9 @@ public:
     const u8* GetMAC() const;
     const u8* GetBSSID() const;
 
+    // [NX2] Taking part in someone else's session (WMService asks).
+    bool IsClient() const { return PowerOn && IsMPClient; }
+
 private:
     melonDS::NDS& NDS;
     u8 RAM[0x2000];
