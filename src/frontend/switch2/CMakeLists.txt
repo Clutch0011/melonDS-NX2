@@ -66,6 +66,7 @@ set(SOURCES_SWITCH2
     NetProbe.cpp
     Network.cpp
     OnlineProbe.cpp
+    WirelessUi.cpp
     Perf.cpp
     RomFinder.cpp
     RomHash.cpp

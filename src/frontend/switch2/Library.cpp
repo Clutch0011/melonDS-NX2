@@ -38,6 +38,7 @@
 #include "GbaAuto.h"
 #include "Log.h"
 #include "Lang.h"
+#include "Network.h"
 #include "SaveStates.h"
 #include "SettingsUi.h"
 #include "Theme.h"
@@ -93,7 +94,7 @@ constexpr u64 kToastFadeMS = 300;
 // UiIcons::ArrowLeft and ArrowRight, as the key of a hint.
 const char* kSideways = "\xEF\xA3\x81\xEF\xA2\xBF"; // U+F8C1, U+F8BF
 
-const char* kPageNames[] = {"Recent", "Favorites", "Games", "Boot firmware", "Settings", "About"};
+const char* kPageNames[] = {"Recent", "Favorites", "Games", "Boot firmware", "Wireless", "Settings", "About"};
 
 // A ROM's file still there (for a ROM in a zip, the zip).
 bool RomExists(const std::string& path)
@@ -176,7 +177,7 @@ bool StatFile(const std::string& path, u64& size, u64& mtime)
 Library::Library(RomInfoCache& roms, UiFont& font, Config& config, ReleaseFeed& releases, Updater& updater,
                  const std::string& startDir)
     : Roms(roms), Font(font), Cfg(config), Marked(DataPath("favorites.txt")), Feed(releases), Installer(updater),
-      Notes(font, releases), AchList(font)
+      Notes(font, releases), AchList(font), Wireless(font, config)
 {
     PsmReady = R_SUCCEEDED(psmInitialize());
     Marked.Load();
@@ -658,9 +659,14 @@ void Library::NoteLaunched(const std::string& path)
 void Library::SetSidebar(int index)
 {
     SidebarIndex = std::clamp(index, 0, (int)Page::Count - 1);
+    const Page before = CurrentPage;
     CurrentPage = (Page)SidebarIndex;
     HaveBackPage = false;
     CloseAchievements();
+    if (before == Page::Wireless && CurrentPage != Page::Wireless)
+        Wireless.Hide();
+    else if (before != Page::Wireless && CurrentPage == Page::Wireless)
+        Wireless.Show();
     if (CurrentPage == Page::Recent)
         BuildRecentItems();
     if (CurrentPage == Page::Favorites)
@@ -1155,7 +1161,7 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     // button does something (an action, or a change on screen); a tapped
     // hint counts as its button. Not for other taps.
     const u64 pressed = down | PendingDown;
-    const std::array<int, 14> before = MenuState();
+    const std::array<int, 15> before = MenuState();
     const Action action = UpdateInput(down, held, touching, touchX, touchY);
     // Something else comes over the list now. A finger that is down is lifted
     // unseen there, or belongs to that when it is back here.
@@ -1175,12 +1181,12 @@ Library::Action Library::Update(u64 down, u64 held, bool touching, float touchX,
     return action;
 }
 
-std::array<int, 14> Library::MenuState() const
+std::array<int, 15> Library::MenuState() const
 {
     return {(int)FocusOn, SidebarIndex, ListIndex(), Selected[ListIndex()], (int)std::hash<std::string>()(Dir),
             Cfg.Get(SettingId::FileNames), CategoryIndex, (int)Prompt.Open, Prompt.Choice,
             (int)AtAchievements(), AchList.Selected(), (int)std::hash<std::string>()(Query),
-            (int)Marked.All().size(), (int)Prompt.Checked};
+            (int)Marked.All().size(), (int)Prompt.Checked, Wireless.MenuState()};
 }
 
 Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY)
@@ -1288,6 +1294,22 @@ Library::Action Library::UpdateInput(u64 down, u64 held, bool touching, float to
             else if (CurrentPage == Page::Settings)
                 OpenAllSettings(action);
         }
+        return action;
+    }
+
+    if (CurrentPage == Page::Wireless)
+    {
+        // Its own buttons: the directions change values on some of its
+        // screens, and lead to the pages from the others.
+        if (down & (HidNpadButton_A | HidNpadButton_B))
+            Message.clear();
+        if (Wireless.Update(down, nav, tall))
+        {
+            FocusOn = Focus::Sidebar;
+            HaveBackPage = false;
+        }
+        if (std::string m = Wireless.TakeMessage(); !m.empty())
+            Message = m;
         return action;
     }
 
@@ -1485,6 +1507,15 @@ void Library::Tap(float x, float y, Action& action)
     if (PageButton.Contains(x, y) && !IsListPage())
     {
         ActivatePage(action);
+        return;
+    }
+
+    if (CurrentPage == Page::Wireless && g.Rows.Contains(x, y))
+    {
+        Wireless.Tap(x, y, FocusOn == Focus::Content);
+        FocusOn = Focus::Content;
+        if (std::string m = Wireless.TakeMessage(); !m.empty())
+            Message = m;
         return;
     }
 
@@ -1739,6 +1770,10 @@ void Library::Render(UiRender& ui)
     case Page::Firmware:
         DrawFirmware(ui);
         break;
+    case Page::Wireless:
+        Wireless.Render(ui, {g.Rows.X, g.Rows.Y, g.Rows.W, g.Rows.H}, g.TitleY, FocusOn == Focus::Content);
+        DrawNote(ui, Wireless.NoteTitle().c_str(), Wireless.NoteText().c_str());
+        break;
     case Page::Settings:
         if (g.Tall)
             DrawCategories(ui);
@@ -1865,6 +1900,15 @@ void Library::DrawPageMark(UiRender& ui, Page page, float x, float y, u32 ink, u
         ui.Rect(x + 17, y + 6, 3, 2, ink);
         ui.Rect(x + 17, y + 12, 3, 2, ink);
         break;
+    case Page::Wireless:
+    {
+        // Signal bars, in the accent color during a session.
+        const u32 bars = Network::InSession() ? c.Accent : ink;
+        ui.Rect(x + 1, y + 13, 4, 7, bars, 1);
+        ui.Rect(x + 8, y + 8, 4, 12, bars, 1);
+        ui.Rect(x + 15, y + 2, 4, 18, bars, 1);
+        break;
+    }
     case Page::Settings:
         ui.Outline(x + 2, y + 2, 16, 16, ink, 8, 4);
         ui.Rect(x + 8, y - 1, 4, 22, ink, 1);
@@ -2419,7 +2463,7 @@ void Library::DrawNote(UiRender& ui, const char* title, const char* text)
     const bool tall = Layout().Tall;
     const float margin = tall ? 28 : 32, y = panel.Y + (tall ? kTallWhereH + 16 : 40);
     ui.Rect(panel.X, panel.Y, panel.W, panel.H, c.Panel);
-    Font.Draw(ui, panel.X + margin, y, title, 22, c.Ink, FontWeight::Medium);
+    Font.Draw(ui, panel.X + margin, y, title, 22, c.Ink, FontWeight::Medium, panel.W - 2 * margin);
     Font.DrawWrapped(ui, panel.X + margin, y + 44, panel.W - 2 * margin, text, 16, c.Dim);
 }
 
@@ -2628,6 +2672,11 @@ void Library::DrawFooter(UiRender& ui)
         add("\xE2\x88\x92", Cfg.Get(SettingId::FileNames) ? "Titles" : "File names", HidNpadButton_Minus);
         add("+", "Exit", HidNpadButton_Plus);
     }
+    else if (CurrentPage == Page::Wireless)
+    {
+        Wireless.Hints(add);
+        add("+", "Exit", HidNpadButton_Plus);
+    }
     else
     {
         // The release notes.
@@ -2641,7 +2690,8 @@ void Library::DrawFooter(UiRender& ui)
 
     // In portrait the pages are below the list: that sideways leads to them
     // from any row, at the left.
-    const bool toPages = g.Tall && !Prompt.Open && update.Now == Updater::Step::None && FocusOn == Focus::Content && HasContent();
+    const bool toPages = g.Tall && !Prompt.Open && update.Now == Updater::Step::None && FocusOn == Focus::Content &&
+                         HasContent() && (CurrentPage != Page::Wireless || Wireless.InList());
     if (toPages)
         Hints.insert(Hints.begin(), {kSideways, T("Menu"), HidNpadButton_Left, 0, 0, 0, 0});
 
@@ -2728,6 +2778,8 @@ void Library::DrawWhere(UiRender& ui, float w)
         text = T("Settings for every game");
     else if (CurrentPage == Page::Firmware)
         text = T("The console's own menu, without a game");
+    else if (CurrentPage == Page::Wireless)
+        text = Wireless.Status();
     Font.Draw(ui, 28, g.WhereY, text.c_str(), 16, color, FontWeight::Regular, w);
 }
 

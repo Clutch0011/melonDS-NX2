@@ -83,11 +83,12 @@ struct BootOptions
     int RenderScale = 1;         // OpenGL: 1 to 4 times the DS's resolution
     bool BetterPolygons = false; // OpenGL: improved polygon splitting
     bool EdgeMarking = false;    // OpenGL: the outlines a game asks for
-    // Wi-Fi: the MAC address of the built-in firmware (config wifi.mac,
-    // made once per console), and of a dumped one too with MacOverride
-    // (config wifi.mac_override = on); otherwise a dump keeps its own.
+    // Wi-Fi: this console's MAC address (config wifi.mac, made once per
+    // console), for the built-in firmware and for a dumped one too, so that
+    // the same firmware.bin on a PC and here gives two MACs; a dump keeps its
+    // own with DumpMac (config wifi.dump_mac = on).
     std::array<u8, 6> Mac = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33};
-    bool MacOverride = false;
+    bool DumpMac = false;
     // The DS's user: a firmware file keeps its own for what is left open.
     UserInfo User;
     // The GBA slot (a DS only: the DSi has none).
@@ -204,6 +205,8 @@ public:
     // Once at startup, before CheckBios(): puts back a firmware file whose last
     // write was cut off (RecoverFile).
     static void RecoverFirmwareFiles();
+    // The nickname in firmware.bin's user settings (UTF-8), "" without one.
+    static std::string FirmwareNickname();
 
     // Writes the save and destroys the console.
     void Unload();
@@ -419,9 +422,9 @@ private:
     // The hash of the cartridge's ROM with its secure area decrypted.
     std::string HashDecrypted();
 
-    // The user of the DS (BootOptions::User), into the firmware the console
-    // is made with.
-    void SetUser(melonDS::Firmware& firmware, const UserInfo& user, bool generated);
+    // The MAC address, the Wi-Fi settings and the user of the DS (BootOptions)
+    // into the firmware the console is made with.
+    void PrepareFirmware(melonDS::Firmware& firmware, bool generated, const BootOptions& options);
     // Makes the console (and puts the cartridge in, when there is one).
     bool CreateConsole(double audioSampleRate, const BootOptions& options,
                        std::unique_ptr<melonDS::NDSCart::CartCommon> cart, std::string& err);
@@ -474,8 +477,7 @@ private:
     // Made at the first firmware write of a console (few games write).
     std::unique_ptr<SaveManager> FirmwareSave;
     std::string FirmwarePath; // where the console's firmware is kept
-    bool FirmwareGenerated = false;
-    std::unique_ptr<OwnUserData> FileUserData; // of a firmware file, while options.User is in the console's
+    std::unique_ptr<OwnFirmwareData> FileOwn; // of a firmware file; null with the built-in one
 
     bool Stopped = false;
     std::string RomPath;

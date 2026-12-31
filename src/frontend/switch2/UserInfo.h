@@ -19,6 +19,7 @@
 #ifndef SWITCH2_USERINFO_H
 #define SWITCH2_USERINFO_H
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -56,20 +57,23 @@ bool ApplyUserInfo(melonDS::Firmware& firmware, const UserInfo& user, bool built
 
 // A firmware file is written back whole when a game or the DS menu changes
 // something in it (Emulator::OnFirmwareWrite). What ApplyUserInfo put in must
-// not come along: it is for the running console only.
-class OwnUserData
+// not come along, nor this Switch's MAC address: they are for the running
+// console only.
+class OwnFirmwareData
 {
 public:
-    // Before ApplyUserInfo, and once the console with it has been reset.
-    explicit OwnUserData(const melonDS::Firmware& file);
+    // As it was read, and once the console with it has been reset.
+    explicit OwnFirmwareData(const melonDS::Firmware& file);
     void Given(const melonDS::Firmware& firmware);
-    // The firmware as it goes into the file: with the user data the file had,
-    // unless that was changed in the DS menu since, and always as the console
-    // the file is of.
+    // The firmware as it goes into the file: with the user data and the MAC
+    // address the file had, unless they were changed in the DS since, and
+    // always as the console the file is of.
     std::vector<u8> ForFile(const melonDS::Firmware& firmware) const;
 
 private:
     std::vector<u8> Own, Now;
+    std::array<u8, 6> OwnMac {}, NowMac {};
+    u16 OwnMacChecksum = 0; // WifiConfigChecksum
     u8 OwnType = 0;
 };
 

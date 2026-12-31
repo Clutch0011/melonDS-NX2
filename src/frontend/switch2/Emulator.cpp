@@ -461,12 +461,13 @@ static bool LoadDSBios(NDSArgs& args, const BiosStatus& st)
     return true;
 }
 
-// The Wi-Fi settings and the MAC address of the console's firmware. The
-// built-in (generated) firmware keeps only its access points between
+// The Wi-Fi settings, the MAC address and the user of the console's firmware.
+// The built-in (generated) firmware keeps only its access points between
 // sessions, in wfcsettings.bin; a dump keeps its own, written back whole
 // (OnFirmwareWrite). As the Qt frontend's generateFirmware/customizeFirmware.
-static void PrepareFirmware(Firmware& firmware, bool generated, const BootOptions& o)
+void Emulator::PrepareFirmware(Firmware& firmware, bool generated, const BootOptions& o)
 {
+    FileOwn = generated ? nullptr : std::make_unique<OwnFirmwareData>(firmware);
     if (generated)
     {
         constexpr size_t kSize = 3 * (sizeof(Firmware::WifiAccessPoint) + sizeof(Firmware::ExtendedWifiAccessPoint));
@@ -489,7 +490,8 @@ static void PrepareFirmware(Firmware& firmware, bool generated, const BootOption
     }
 
     auto& header = firmware.GetHeader();
-    const bool replace = generated || o.MacOverride;
+    const MacAddress own = header.MacAddr;
+    const bool replace = generated || !o.DumpMac;
     if (replace)
     {
         MacAddress mac = o.Mac;
@@ -497,12 +499,51 @@ static void PrepareFirmware(Firmware& firmware, bool generated, const BootOption
         header.MacAddr = mac;
         header.UpdateChecksum();
     }
-    if (generated || replace)
+    if (generated)
         firmware.UpdateChecksums();
     const MacAddress& m = header.MacAddr;
-    Log(LogLevel::Info, "firmware: MAC %02X:%02X:%02X:%02X:%02X:%02X, %s\n", m[0], m[1], m[2], m[3], m[4], m[5],
-        generated ? "the built-in firmware's (config wifi.mac)"
-                  : (o.MacOverride ? "config wifi.mac over the dump's" : "the dump's own"));
+    char dump[96] = "";
+    if (!generated)
+        snprintf(dump, sizeof(dump), replace ? "; the file keeps its own %02X:%02X:%02X:%02X:%02X:%02X"
+                                             : " (config wifi.dump_mac)",
+                 own[0], own[1], own[2], own[3], own[4], own[5]);
+    Log(LogLevel::Info, "firmware: MAC %02X:%02X:%02X:%02X:%02X:%02X, %s%s\n", m[0], m[1], m[2], m[3], m[4], m[5],
+        replace ? "this console's (config wifi.mac)" : "the dump's own", dump);
+
+    if (ApplyUserInfo(firmware, o.User, generated))
+        Log(LogLevel::Info, "firmware: user data from the settings, language %d\n",
+            firmware.GetEffectiveUserData().Settings & 7);
+}
+
+std::string Emulator::FirmwareNickname()
+{
+    std::unique_ptr<u8[]> data;
+    u32 length = 0;
+    if (!ReadWholeFile(DataPath(kFirmware), data, length) || !IsFirmwareSize(length))
+        return "";
+    const Firmware firmware(data.get(), length);
+    if (!firmware.Buffer())
+        return "";
+    const auto& user = firmware.GetEffectiveUserData();
+    std::string out;
+    for (int i = 0; i < std::min<int>(user.NameLength, 10); i++)
+    {
+        const char16_t c = user.Nickname[i];
+        if (c < 0x80)
+            out += (char)c;
+        else if (c < 0x800)
+        {
+            out += (char)(0xC0 | (c >> 6));
+            out += (char)(0x80 | (c & 0x3F));
+        }
+        else if (c < 0xD800 || c >= 0xE000) // the DS has no characters past the BMP
+        {
+            out += (char)(0xE0 | (c >> 12));
+            out += (char)(0x80 | ((c >> 6) & 0x3F));
+            out += (char)(0x80 | (c & 0x3F));
+        }
+    }
+    return out;
 }
 
 static std::unique_ptr<DSiBIOSImage> LoadDSiBiosFile(const char* name)
@@ -653,9 +694,7 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
                             : std::string("FreeBIOS")) +
                (nand ? std::string(", NAND ") + st.DSiNandFile : std::string(", no NAND"));
         PrepareFirmware(args.Firmware, !dsiExternal, options);
-        SetUser(args.Firmware, options.User, !dsiExternal);
         FirmwarePath = DataPath(dsiExternal ? st.DSiFirmwareFile : kWifiSettings);
-        FirmwareGenerated = !dsiExternal;
         DSiArgs dsiArgs {
             std::move(args),
             std::move(bios9i),
@@ -670,9 +709,7 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
     {
         what = dsExternal ? "DS, BIOS and firmware from files" : "DS, FreeBIOS and a generated firmware";
         PrepareFirmware(args.Firmware, !dsExternal, options);
-        SetUser(args.Firmware, options.User, !dsExternal);
         FirmwarePath = DataPath(dsExternal ? kFirmware : kWifiSettings);
-        FirmwareGenerated = !dsExternal;
         NDS = std::make_unique<melonDS::NDS>(std::move(args), this);
     }
     Log(LogLevel::Info, "Console: %s, JIT %s, at %p\n", what.c_str(),
@@ -696,21 +733,9 @@ bool Emulator::CreateConsole(double audioSampleRate, const BootOptions& options,
         NDS->SetNDSCart(std::move(cart));
         NDS->Reset();
     }
-    if (FileUserData)
-        FileUserData->Given(NDS->SPI.GetFirmware());
+    if (FileOwn)
+        FileOwn->Given(NDS->SPI.GetFirmware());
     return true;
-}
-
-void Emulator::SetUser(Firmware& firmware, const UserInfo& user, bool generated)
-{
-    FileUserData.reset();
-    auto own = std::make_unique<OwnUserData>(firmware);
-    if (!ApplyUserInfo(firmware, user, generated))
-        return;
-    if (!generated)
-        FileUserData = std::move(own);
-    Log(LogLevel::Info, "firmware: user data from the settings, language %d\n",
-        firmware.GetEffectiveUserData().Settings & 7);
 }
 
 void Emulator::CreateRenderer(const BootOptions& options)
@@ -1114,7 +1139,7 @@ void Emulator::Unload()
     MotionRead = false;
     FirmwareSave.reset();
     FirmwarePath.clear();
-    FileUserData.reset();
+    FileOwn.reset();
 }
 
 u64 Emulator::TakeRender2DTicks()
@@ -1194,15 +1219,12 @@ void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 wr
         Log(LogLevel::Info, "firmware: written by the game; kept in %s\n", FirmwarePath.c_str());
     }
 
-    if (!FirmwareGenerated)
+    if (FileOwn)
     {
-        // A dump: all of it back to its file (as on PC), but for what the
-        // settings put in.
-        if (FileUserData)
-            FirmwareSave->RequestFlush(FileUserData->ForFile(firmware).data(), firmware.Length(), writeOffset,
-                                       writeLength);
-        else
-            FirmwareSave->RequestFlush(firmware.Buffer(), firmware.Length(), writeOffset, writeLength);
+        // A dump: all of it back to its file (as on PC), but for what is this
+        // console's only: its MAC address and the user data of the settings.
+        const std::vector<u8> file = FileOwn->ForFile(firmware);
+        FirmwareSave->RequestFlush(file.data(), (u32)file.size(), writeOffset, writeLength);
         return;
     }
 

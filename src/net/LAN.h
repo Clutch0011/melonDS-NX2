@@ -89,6 +89,11 @@ public:
     bool StartClient(const char* player, const char* host);
     void EndSession();
 
+    // Where host beacons also go besides 255.255.255.255 (network order, 0:
+    // nowhere else). The Switch frontend sets its subnet's broadcast
+    // address: what the Switch sends to 255.255.255.255 never arrives.
+    void SetExtraBroadcast(u32 address) { ExtraBroadcast = address; }
+
     std::map<u32, DiscoveryData> GetDiscoveryList();
     std::vector<Player> GetPlayerList();
     int GetNumPlayers() { return NumPlayers; }
@@ -117,6 +122,7 @@ private:
 
     socket_t DiscoverySocket;
     u32 DiscoveryLastTick;
+    u32 ExtraBroadcast = 0;
     std::map<u32, DiscoveryData> DiscoveryList;
     Platform::Mutex* DiscoveryMutex;
 
@@ -141,6 +147,10 @@ private:
 
     void HostUpdatePlayerList();
     void ClientUpdatePlayerList();
+
+    // Tells a player who has just come in that this one's wifi is on already:
+    // Begin() told only those who were there.
+    void TellConnected(ENetPeer* peer);
 
     void ProcessHostEvent(ENetEvent& event);
     void ProcessClientEvent(ENetEvent& event);

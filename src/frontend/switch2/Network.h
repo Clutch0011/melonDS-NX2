@@ -21,6 +21,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include <switch.h>
 
@@ -85,21 +86,66 @@ InternetNotice TakeInternetNotice();
 void NoteInternetSend(const u8* frame, int len, u64 us);
 void NoteInternetRecv(const u8* frame, int len, u64 us);
 
-// The main loop, each time: the internet's log line once a second.
-void Tick();
-
-// Local multiplayer over the LAN (upstream's LAN, ENet): the MP interface
-// the core's MP_* calls go to. Takes the sockets. Off: the dummy interface.
+// Local multiplayer over the LAN (upstream's LAN, ENet, protocol of melonDS
+// 1.1): the MP interface the core's MP_* calls go to, LAN from StartLan to
+// StopLan (it takes the sockets), otherwise upstream's dummy. StopLan ends
+// a session and the looking first. The calls below start LAN as needed.
 bool StartLan();
 void StopLan();
 bool LanOn();
+
+// The console's IPv4 address (network order, 0 when it is not connected),
+// asked of nifm; broadcast gets the subnet's broadcast address.
+u32 QueryLocalIp(u32* broadcast = nullptr);
+
+// Looking for games hosted on the network (LAN discovery, UDP 7063).
+bool StartBrowsing();
+void StopBrowsing();
+bool Browsing();
+struct FoundGame
+{
+    u32 Ip; // network order
+    std::string Name;
+    int Players, MaxPlayers;
+    bool Playing;
+};
+std::vector<FoundGame> FoundGames();
+
+// A session: hosting for 2 to 16 players, or joining the game at an IPv4
+// address (waits up to 5 s for the host, as upstream's StartClient).
+bool HostSession(const std::string& player, int maxPlayers);
+bool JoinSession(const std::string& player, const std::string& address);
+void LeaveSession();
+bool InSession();
+bool IsHost();
+enum class PlayerState { Host, Client, Connecting, Disconnected };
+struct SessionPlayer
+{
+    std::string Name;
+    PlayerState State;
+    bool Local;
+    u32 PingMS;
+};
+std::vector<SessionPlayer> Players();
+int MaxPlayers();
+
+// The main loop, each time: once a second a log line for the internet while
+// it is on ("net:") and one for a session ("lan:"), and notes for the screen
+// when players join or leave or the host goes.
+void Tick();
+bool TakeLanNotice(std::string& text);
+
+// Platform's MP_* calls, timed during a session for that log line
+// (Skipped: packet checks left out by Platform's limit).
+enum class MPCall { Send, Receive, Replies, Skipped };
+void NoteMPCall(MPCall call, u64 us, bool incomplete = false);
 
 // At exit: everything above stopped.
 void Shutdown();
 
 // MAC addresses as "00:09:BF:12:34:56". NewMac makes one with Nintendo's
 // prefix 00:09:BF (the built-in firmware's) and three random bytes, so
-// that two consoles with the built-in firmware never share one.
+// that two consoles never share one.
 bool ParseMac(const std::string& text, std::array<u8, 6>& mac);
 std::string MacText(const std::array<u8, 6>& mac);
 std::array<u8, 6> NewMac();

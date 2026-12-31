@@ -175,7 +175,7 @@ GbaSlotOptions GbaFor(const Config& config, const std::string& game)
 BootOptions WithWifi(BootOptions o, const Config& config)
 {
     Network::ParseMac(config.Extra("wifi.mac"), o.Mac);
-    o.MacOverride = config.Extra("wifi.mac_override") == "on";
+    o.DumpMac = config.Extra("wifi.dump_mac") == "on";
     return o;
 }
 
@@ -199,8 +199,8 @@ BootOptions WithUser(BootOptions o, const Config& config, const std::string& gam
     return o;
 }
 
-// The built-in firmware's MAC address: made once per console and kept in
-// config.ini (wifi.mac), so that two consoles never share one.
+// The emulated DS's MAC address: made once per console and kept in config.ini
+// (wifi.mac), so that two consoles never share one.
 void EnsureWifiMac(Config& config)
 {
     std::array<u8, 6> mac;
@@ -209,7 +209,7 @@ void EnsureWifiMac(Config& config)
     mac = Network::NewMac();
     config.SetExtra("wifi.mac", Network::MacText(mac));
     config.Save();
-    LogPrint("wifi: new MAC address %s for the built-in firmware (config wifi.mac)\n", Network::MacText(mac).c_str());
+    LogPrint("wifi: new MAC address %s for this console (config wifi.mac)\n", Network::MacText(mac).c_str());
 }
 
 // With the screens turned and Turn buttons too on, the D-pad and A, B, X, Y
@@ -1303,8 +1303,9 @@ int main(int argc, char* argv[])
         // Local multiplayer's network events, in the menus too (upstream's
         // dummy interface when no session is on: nothing).
         melonDS::MPInterface::Get().Process();
-        // The internet's log line, once a second while it is on, and what
-        // its start has to tell.
+        // The log lines of the internet and of a LAN session, once a second
+        // while they are on, and what they have to tell: the internet's start,
+        // players that join or leave.
         Network::Tick();
         switch (Network::TakeInternetNotice())
         {
@@ -1316,6 +1317,13 @@ int main(int argc, char* argv[])
             break;
         case Network::InternetNotice::None:
             break;
+        }
+        if (std::string note; Network::TakeLanNotice(note))
+        {
+            if (inGame)
+                showToast(note);
+            else
+                library->ShowToast(note);
         }
         if (emu.TakeMicFailure())
             showToast(T("The microphone did not open"));

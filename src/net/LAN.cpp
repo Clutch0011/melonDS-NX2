@@ -433,6 +433,11 @@ void LAN::ProcessDiscovery()
         saddr.sin_port = htons(kDiscoveryPort);
 
         sendto(DiscoverySocket, (const char*)&beacon, sizeof(beacon), 0, (const sockaddr_t*)&saddr, sizeof(saddr));
+        if (ExtraBroadcast)
+        {
+            saddr.sin_addr.s_addr = ExtraBroadcast;
+            sendto(DiscoverySocket, (const char*)&beacon, sizeof(beacon), 0, (const sockaddr_t*)&saddr, sizeof(saddr));
+        }
     }
     else
     {
@@ -506,6 +511,15 @@ void LAN::HostUpdatePlayerList()
 
 void LAN::ClientUpdatePlayerList()
 {
+}
+
+void LAN::TellConnected(ENetPeer* peer)
+{
+    if (!(ConnectedBitmask & (1 << MyPlayer.ID))) return;
+
+    u8 cmd = Cmd_PlayerConnect;
+    ENetPacket* pkt = enet_packet_create(&cmd, 1, ENET_PACKET_FLAG_RELIABLE);
+    enet_peer_send(peer, Chan_Cmd, pkt);
 }
 
 void LAN::ProcessHostEvent(ENetEvent& event)
@@ -626,6 +640,7 @@ void LAN::ProcessHostEvent(ENetEvent& event)
 
                     // broadcast updated player list
                     HostUpdatePlayerList();
+                    TellConnected(event.peer);
                 }
                 break;
 
@@ -688,6 +703,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
 
             RemotePeers[playerid] = event.peer;
             event.peer->data = &Players[playerid];
+            TellConnected(event.peer);
         }
         break;
 

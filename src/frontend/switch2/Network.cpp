@@ -18,13 +18,16 @@
 
 #include "Network.h"
 
+#include "Lang.h"
 #include "Log.h"
 
+#include "LAN.h"
 #include "MPInterface.h"
 #include "Net.h"
 #include "Net_Slirp.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <memory>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +49,52 @@ bool Internet = false;
 bool InternetFailed = false; // a start failed: not again before StopInternet
 InternetNotice Notice = InternetNotice::None;
 bool Lan = false;
+
+// The session (main thread).
+bool Looking = false;
+bool InLanSession = false;
+bool Hosting = false;
+u32 Broadcast = 0; // the subnet's, for host beacons (LAN::SetExtraBroadcast)
+
+// For the notes: who was there at the last Tick, by player ID.
+struct Seen
+{
+    std::string Name;
+    int Status = 0;
+    bool Local = false;
+};
+Seen Last[16];
+// The host sends the player list a moment after a join: who shows up in the
+// first seconds was there already (no notes).
+u64 QuietUntilUS = 0;
+std::vector<std::string> LanNotices;
+
+// Platform's MP_* calls since the last log line.
+struct CallStats
+{
+    u32 Count = 0;
+    u64 US = 0, MaxUS = 0;
+    u32 Incomplete = 0;
+};
+CallStats Calls[4];
+u64 LastLogUS = 0;
+
+melonDS::LAN* TheLan()
+{
+    return Lan ? static_cast<melonDS::LAN*>(&melonDS::MPInterface::Get()) : nullptr;
+}
+
+const char* StatusName(int status)
+{
+    switch (status)
+    {
+    case melonDS::LAN::Player_Client: return "client";
+    case melonDS::LAN::Player_Host: return "host";
+    case melonDS::LAN::Player_Connecting: return "connecting";
+    case melonDS::LAN::Player_Disconnected: return "disconnected";
+    default: return "none";
+    }
+}
 
 u64 NowUS()
 {
@@ -654,7 +703,7 @@ void NoteInternetRecv(const u8* frame, int len, u64 us)
     Describe(false, frame, len);
 }
 
-void Tick()
+static void TickInternet()
 {
     if (!Internet)
         return;
@@ -676,7 +725,12 @@ bool StartLan()
         return false;
     melonDS::MPInterface::Set(melonDS::MPInterface_LAN);
     Lan = true;
-    LogPrint("net: LAN interface on\n");
+    const u32 ip = QueryLocalIp(&Broadcast);
+    TheLan()->SetExtraBroadcast(Broadcast);
+    in_addr a = {ip}, b = {Broadcast};
+    char ipText[16];
+    snprintf(ipText, sizeof(ipText), "%s", inet_ntoa(a));
+    LogPrint("net: LAN on; this console %s, host beacons also to %s\n", ipText, inet_ntoa(b));
     return true;
 }
 
@@ -684,15 +738,277 @@ void StopLan()
 {
     if (!Lan)
         return;
+    LeaveSession();
+    StopBrowsing();
     melonDS::MPInterface::Set(melonDS::MPInterface_Dummy);
     Lan = false;
     ReleaseSockets("LAN");
-    LogPrint("net: LAN interface off\n");
+    LogPrint("net: LAN off\n");
 }
 
 bool LanOn()
 {
     return Lan;
+}
+
+u32 QueryLocalIp(u32* broadcast)
+{
+    u32 ip = 0, mask = 0, gateway = 0, dns1 = 0, dns2 = 0;
+    if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User)))
+    {
+        if (R_FAILED(nifmGetCurrentIpConfigInfo(&ip, &mask, &gateway, &dns1, &dns2)))
+            ip = mask = 0;
+        nifmExit();
+    }
+    if (broadcast)
+        *broadcast = (ip && mask && mask != 0xFFFFFFFF) ? (ip | ~mask) : 0;
+    return ip;
+}
+
+bool StartBrowsing()
+{
+    if (Looking || InLanSession)
+        return Looking;
+    if (!StartLan())
+        return false;
+    Looking = TheLan()->StartDiscovery();
+    LogPrint("net: looking for games %s\n", Looking ? "(UDP 7063)" : "failed: port 7063 in use?");
+    if (!Looking)
+        StopLan();
+    return Looking;
+}
+
+void StopBrowsing()
+{
+    if (!Looking)
+        return;
+    TheLan()->EndDiscovery();
+    Looking = false;
+    if (!InLanSession)
+        StopLan();
+}
+
+bool Browsing()
+{
+    return Looking;
+}
+
+std::vector<FoundGame> FoundGames()
+{
+    std::vector<FoundGame> out;
+    if (!Looking)
+        return out;
+    for (const auto& [ip, game] : TheLan()->GetDiscoveryList())
+        out.push_back({htonl(ip), game.SessionName, game.NumPlayers, game.MaxPlayers, game.Status == 1});
+    std::sort(out.begin(), out.end(), [](const FoundGame& a, const FoundGame& b) { return a.Name < b.Name; });
+    return out;
+}
+
+// What fits LAN's 31 bytes of a name, cut between UTF-8 characters.
+static std::string LanName(const std::string& name)
+{
+    size_t n = std::min<size_t>(name.size(), 31);
+    while (n > 0 && n < name.size() && ((u8)name[n] & 0xC0) == 0x80)
+        n--;
+    return name.substr(0, n);
+}
+
+static void StartSession(bool host)
+{
+    InLanSession = true;
+    Hosting = host;
+    for (Seen& s : Last)
+        s = Seen();
+    QuietUntilUS = NowUS() + 2000000;
+    for (CallStats& c : Calls)
+        c = CallStats();
+    LastLogUS = NowUS();
+}
+
+bool HostSession(const std::string& player, int maxPlayers)
+{
+    if (InLanSession)
+        return false;
+    // The host's own discovery socket (beacons) takes port 7063.
+    const bool wasLooking = Looking;
+    if (Looking)
+    {
+        TheLan()->EndDiscovery();
+        Looking = false;
+    }
+    if (!StartLan())
+        return false;
+    const std::string name = LanName(player);
+    if (!TheLan()->StartHost(name.c_str(), std::clamp(maxPlayers, 2, 16)))
+    {
+        LogPrint("net: cannot host a game (UDP 7064 in use?)\n");
+        if (wasLooking)
+            StartBrowsing();
+        else
+            StopLan();
+        return false;
+    }
+    StartSession(true);
+    LogPrint("net: hosting \"%s\" for %d players\n", name.c_str(), maxPlayers);
+    return true;
+}
+
+bool JoinSession(const std::string& player, const std::string& address)
+{
+    if (InLanSession)
+        return false;
+    const bool wasLooking = Looking;
+    if (Looking)
+    {
+        TheLan()->EndDiscovery();
+        Looking = false;
+    }
+    if (!StartLan())
+        return false;
+    const std::string name = LanName(player);
+    const u64 start = NowUS();
+    if (!TheLan()->StartClient(name.c_str(), address.c_str()))
+    {
+        LogPrint("net: cannot join the game at %s (%.1f s)\n", address.c_str(), (NowUS() - start) / 1e6);
+        if (wasLooking)
+            StartBrowsing();
+        else
+            StopLan();
+        return false;
+    }
+    StartSession(false);
+    LogPrint("net: joined the game at %s as \"%s\" in %.0f ms\n", address.c_str(), name.c_str(),
+             (NowUS() - start) / 1000.0);
+    return true;
+}
+
+void LeaveSession()
+{
+    if (!InLanSession)
+        return;
+    TheLan()->EndSession();
+    InLanSession = Hosting = false;
+    LogPrint("net: left the session\n");
+    if (!Looking)
+        StopLan();
+}
+
+bool InSession()
+{
+    return InLanSession;
+}
+
+bool IsHost()
+{
+    return InLanSession && Hosting;
+}
+
+std::vector<SessionPlayer> Players()
+{
+    std::vector<SessionPlayer> out;
+    if (!InLanSession)
+        return out;
+    for (const melonDS::LAN::Player& p : TheLan()->GetPlayerList())
+    {
+        const PlayerState state = p.Status == melonDS::LAN::Player_Host         ? PlayerState::Host
+                                  : p.Status == melonDS::LAN::Player_Client     ? PlayerState::Client
+                                  : p.Status == melonDS::LAN::Player_Connecting ? PlayerState::Connecting
+                                                                                : PlayerState::Disconnected;
+        out.push_back({std::string(p.Name, strnlen(p.Name, sizeof(p.Name))), state, p.IsLocalPlayer, p.Ping});
+    }
+    return out;
+}
+
+int MaxPlayers()
+{
+    return InLanSession ? TheLan()->GetMaxPlayers() : 0;
+}
+
+static void TickLan()
+{
+    if (!InLanSession)
+        return;
+
+    // Joins and leaves, by player ID.
+    Seen now[16];
+    for (const melonDS::LAN::Player& p : TheLan()->GetPlayerList())
+        if (p.ID >= 0 && p.ID < 16)
+            now[p.ID] = {std::string(p.Name, strnlen(p.Name, sizeof(p.Name))), (int)p.Status, p.IsLocalPlayer};
+    const bool quiet = NowUS() < QuietUntilUS;
+    for (int id = 0; id < 16; id++)
+    {
+        const bool was = Last[id].Status == melonDS::LAN::Player_Client || Last[id].Status == melonDS::LAN::Player_Host;
+        const bool is = now[id].Status == melonDS::LAN::Player_Client || now[id].Status == melonDS::LAN::Player_Host;
+        if (!was && is)
+        {
+            LogPrint("lan: %s %s (%s)\n", now[id].Name.c_str(), quiet ? "is there" : "joined", StatusName(now[id].Status));
+            if (!quiet && !now[id].Local)
+                LanNotices.push_back(TF("%s joined", now[id].Name.c_str()));
+        }
+        else if (was && !is && !Last[id].Local)
+        {
+            LogPrint("lan: %s left (%s)\n", Last[id].Name.c_str(), StatusName(now[id].Status));
+            LanNotices.push_back(id == 0 && !Hosting ? std::string(T("The host left the session"))
+                                                  : TF("%s left", Last[id].Name.c_str()));
+        }
+        Last[id] = now[id];
+    }
+
+    // The log line, once a second.
+    const u64 t = NowUS();
+    if (t - LastLogUS < 1000000)
+        return;
+    const double seconds = (t - LastLogUS) / 1e6;
+    LastLogUS = t;
+    std::string players;
+    for (const melonDS::LAN::Player& p : TheLan()->GetPlayerList())
+    {
+        char one[96];
+        if (p.IsLocalPlayer)
+            snprintf(one, sizeof(one), "%s%.31s (%s, this one)", players.empty() ? "" : ", ", p.Name,
+                     StatusName(p.Status));
+        else
+            snprintf(one, sizeof(one), "%s%.31s (%s, %u ms)", players.empty() ? "" : ", ", p.Name, StatusName(p.Status),
+                     p.Ping);
+        players += one;
+    }
+    const CallStats& s = Calls[(int)MPCall::Send];
+    const CallStats& r = Calls[(int)MPCall::Receive];
+    const CallStats& w = Calls[(int)MPCall::Replies];
+    const CallStats& k = Calls[(int)MPCall::Skipped];
+    LogPrint("lan: %s %d/%d: %s | MP calls in %.2f s: send %u (%.1f ms, max %.2f), receive %u (%.1f ms, max %.2f, "
+             "%u skipped), replies %u (%.1f ms, max %.2f, %u incomplete)\n",
+             Hosting ? "host" : "client", TheLan()->GetNumPlayers(), TheLan()->GetMaxPlayers(), players.c_str(), seconds,
+             s.Count, s.US / 1000.0, s.MaxUS / 1000.0, r.Count, r.US / 1000.0, r.MaxUS / 1000.0, k.Count, w.Count,
+             w.US / 1000.0, w.MaxUS / 1000.0, w.Incomplete);
+    for (CallStats& c : Calls)
+        c = CallStats();
+}
+
+void Tick()
+{
+    TickInternet();
+    TickLan();
+}
+
+bool TakeLanNotice(std::string& text)
+{
+    if (LanNotices.empty())
+        return false;
+    text = LanNotices.front();
+    LanNotices.erase(LanNotices.begin());
+    return true;
+}
+
+void NoteMPCall(MPCall call, u64 us, bool incomplete)
+{
+    if (!InLanSession)
+        return;
+    CallStats& c = Calls[(int)call];
+    c.Count++;
+    c.US += us;
+    c.MaxUS = std::max(c.MaxUS, us);
+    c.Incomplete += incomplete;
 }
 
 void Shutdown()
