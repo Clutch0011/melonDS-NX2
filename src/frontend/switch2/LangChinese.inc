@@ -411,6 +411,7 @@ const Entry kChinese[] = {
     {"Load", "读取"},
     {"Switch", "开/关"},
     {"Paused: the game waits while the menu is open", "已暂停：菜单打开期间游戏停止运行"},
+    {"Wireless play: the game goes on behind the menu", "无线联机中：菜单打开期间游戏继续运行"},
     {"One moment", "请稍候"},
     {"Paused", "已暂停"},
     {"%s firmware", "%s固件"},

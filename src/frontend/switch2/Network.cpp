@@ -1000,6 +1000,11 @@ static void TickLan()
              s.Count, s.US / 1000.0, s.MaxUS / 1000.0, r.Count, r.US / 1000.0, r.MaxUS / 1000.0, k.Count, w.Count,
              w.US / 1000.0, w.MaxUS / 1000.0, w.Incomplete, (waited - WaitedBefore) / 1000.0);
     WaitedBefore = waited;
+    // More than a frame: what the network did not let through.
+    u32 netCall = 0, netGap = 0;
+    TheLan()->TakeNetTimes(netCall, netGap);
+    if (netCall > 16000 || netGap > 16000)
+        LogPrint("lan: network thread: longest call %.1f ms, longest gap %.1f ms\n", netCall / 1000.0, netGap / 1000.0);
     for (CallStats& c : Calls)
         c = CallStats();
 }

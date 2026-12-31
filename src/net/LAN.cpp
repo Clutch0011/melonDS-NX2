@@ -44,6 +44,10 @@
     #define INVALID_SOCKET  (socket_t)-1
 #endif
 
+#ifdef __SWITCH__
+    #include <switch.h>
+#endif
+
 #include "LAN.h"
 
 
@@ -104,6 +108,8 @@ LAN::LAN() noexcept : Inited(false)
 {
     DiscoveryMutex = Platform::Mutex_Create();
     PlayersMutex = Platform::Mutex_Create();
+    NetLock = Platform::Mutex_Create();
+    NetWake = Platform::Semaphore_Create();
 
     DiscoverySocket = INVALID_SOCKET;
     DiscoveryLastTick = 0;
@@ -146,6 +152,8 @@ LAN::~LAN() noexcept
 
     Platform::Mutex_Free(DiscoveryMutex);
     Platform::Mutex_Free(PlayersMutex);
+    Platform::Mutex_Free(NetLock);
+    Platform::Semaphore_Free(NetWake);
 
     Platform::Log(Platform::LogLevel::Info, "LAN: enet deinitialized\n");
 }
@@ -303,6 +311,11 @@ bool LAN::StartHost(const char* playername, int numplayers, bool fast)
     IsHost = true;
 
     StartDiscovery();
+    if (Fast && !StartNetThread())
+    {
+        EndSession();
+        return false;
+    }
     return true;
 }
 
@@ -435,6 +448,7 @@ bool LAN::StartClient(const char* playername, const char* host, bool fast)
 
     if (Fast)
     {
+        LetPeerBeSilent(peer);
         WMSession = session;
         SetTrafficPriority();
         NewWMConnection(0);
@@ -443,12 +457,18 @@ bool LAN::StartClient(const char* playername, const char* host, bool fast)
 
     Active = true;
     IsHost = false;
+    if (Fast && !StartNetThread())
+    {
+        EndSession();
+        return false;
+    }
     return true;
 }
 
 void LAN::EndSession()
 {
     if (!Active) return;
+    StopNetThread(); // all is this thread's again
     if (IsHost) EndDiscovery();
 
     Active = false;
@@ -481,6 +501,7 @@ void LAN::EndSession()
     Fast = false;
     WMSession = 0;
     WMCapable = 0;
+    WMPeersNow = 0;
 }
 
 
@@ -618,6 +639,8 @@ void LAN::ProcessHostEvent(ENetEvent& event)
                 break;
             }
 
+            if (Fast) LetPeerBeSilent(event.peer);
+
             // client connected; assign player number
 
             int id;
@@ -679,9 +702,11 @@ void LAN::ProcessHostEvent(ENetEvent& event)
             RemotePeers[id] = nullptr;
             ForgetWMConnection(id);
 
+            Platform::Mutex_Lock(PlayersMutex);
             player->ID = 0;
             player->Status = Player_None;
             NumPlayers--;
+            Platform::Mutex_Unlock(PlayersMutex);
 
             // broadcast updated player list
             HostUpdatePlayerList();
@@ -801,6 +826,7 @@ void LAN::ProcessClientEvent(ENetEvent& event)
             TellConnected(event.peer);
             if (Fast)
             {
+                LetPeerBeSilent(event.peer);
                 NewWMConnection(playerid);
                 SendWMCapability(event.peer);
             }
@@ -993,12 +1019,6 @@ void LAN::ProcessLAN(int type)
                 good = false;
             else if (header->SenderID == MyPlayer.ID)
                 good = false;
-            else if (Fast)
-            {
-                // The sender's game runs on the DS's wireless hardware: it
-                // does not take part. (Only WatermelonDS sends these here.)
-                good = false;
-            }
 
             if (!good)
             {
@@ -1019,9 +1039,7 @@ void LAN::ProcessLAN(int type)
         }
         else
         {
-            const size_t wmqueued = WMQueue.size();
             ProcessEvent(event);
-            if (WMQueue.size() != wmqueued) return; // it is waited for
         }
 
         if (type == 2)
@@ -1039,6 +1057,12 @@ void LAN::Process()
 {
     if (!Active) return;
 
+    if (NetThread)
+    {
+        if (!IsHost) ProcessDiscovery();
+        return;
+    }
+
     ProcessDiscovery();
     ProcessLAN(0);
 
@@ -1046,25 +1070,156 @@ void LAN::Process()
     if (FrameCount >= 60)
     {
         FrameCount = 0;
-
-        Platform::Mutex_Lock(PlayersMutex);
-
-        for (int i = 0; i < 16; i++)
-        {
-            if (Players[i].Status == Player_None) continue;
-            if (i == MyPlayer.ID) continue;
-            if (!RemotePeers[i]) continue;
-
-            Players[i].Ping = RemotePeers[i]->roundTripTime;
-        }
-
-        Platform::Mutex_Unlock(PlayersMutex);
+        UpdatePings();
     }
+}
+
+void LAN::UpdatePings()
+{
+    Platform::Mutex_Lock(PlayersMutex);
+
+    for (int i = 0; i < 16; i++)
+    {
+        if (Players[i].Status == Player_None) continue;
+        if (i == MyPlayer.ID) continue;
+        if (!RemotePeers[i]) continue;
+
+        Players[i].Ping = RemotePeers[i]->roundTripTime;
+    }
+
+    Platform::Mutex_Unlock(PlayersMutex);
 }
 
 
 // ---- fast rooms (WMService) ----
 // After WatermelonDS's LAN.cpp, whose rooms understand all of this.
+
+bool LAN::StartNetThread()
+{
+    Platform::Semaphore_Reset(NetWake);
+    NetStop = false;
+    NetAsked = false;
+    WMPeersNow = WMPeers();
+    NetThread = Platform::Thread_Create([this]() { NetLoop(); });
+    if (!NetThread) Platform::Log(Platform::LogLevel::Error, "LAN: no thread for the network\n");
+    return NetThread != nullptr;
+}
+
+void LAN::StopNetThread()
+{
+    if (!NetThread) return;
+    NetStop = true;
+    Platform::Semaphore_Post(NetWake);
+    Platform::Thread_Wait(NetThread);
+    Platform::Thread_Free(NetThread);
+    NetThread = nullptr;
+    SendQueued(); // the last ones
+}
+
+void LAN::LetPeerBeSilent(ENetPeer* peer)
+{
+    // ENet drops a peer that has not answered for 5 s. A Switch 1 does not get
+    // through to the network while it reads a big game (6 s for 512 MB), not
+    // even from a thread of its own. Who leaves says so; and a game knows by
+    // itself when a player is gone (WMService).
+    enet_peer_timeout(peer, 0, 20000, 30000);
+}
+
+void LAN::TakeNetTimes(u32& longestcall, u32& longestgap)
+{
+    longestcall = NetLongestCall.exchange(0);
+    longestgap = NetLongestGap.exchange(0);
+}
+
+void LAN::NetLoop()
+{
+#ifdef __SWITCH__
+    // Before the emulator's own workers, which can keep a core for
+    // milliseconds; threads of one priority do not take turns.
+    svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2B);
+#endif
+    u64 lastpings = Platform::GetMSCount();
+    u64 lastround = Platform::GetUSCount();
+    while (!NetStop)
+    {
+        // It looks for packets every ms, and at once when it is asked to.
+        Platform::Semaphore_TryWait(NetWake, 1);
+        const u64 start = Platform::GetUSCount();
+        if (start - lastround > NetLongestGap) NetLongestGap = (u32)(start - lastround);
+        NetAsked = false; // from here on it has to be asked again
+
+        SendQueued();
+        if (IsHost) ProcessDiscovery();
+
+        ENetEvent event;
+        while (!NetStop && enet_host_service(Host, &event, 0) > 0)
+        {
+            // Frames of the DS's wireless hardware, whose game does not take
+            // part (see SendPacketGeneric): only WatermelonDS sends them here.
+            if (event.type == ENET_EVENT_TYPE_RECEIVE && event.channelID == Chan_MP)
+                enet_packet_destroy(event.packet);
+            else
+                ProcessEvent(event);
+            WMPeersNow = WMPeers();
+        }
+        WMPeersNow = WMPeers();
+        lastround = Platform::GetUSCount();
+        if (lastround - start > NetLongestCall) NetLongestCall = (u32)(lastround - start);
+
+        const u64 now = Platform::GetMSCount();
+        if (now - lastpings >= 1000)
+        {
+            lastpings = now;
+            UpdatePings();
+        }
+    }
+}
+
+void LAN::AskNet()
+{
+    if (!NetAsked.exchange(true))
+        Platform::Semaphore_Post(NetWake);
+}
+
+void LAN::QueueNetSend(u16 peers, std::vector<u8>&& data)
+{
+    Platform::Mutex_Lock(NetLock);
+    NetSends.push_back({peers, std::move(data)});
+    Platform::Mutex_Unlock(NetLock);
+    AskNet();
+}
+
+// ENet sends them when it is served next.
+void LAN::SendQueued()
+{
+    std::vector<NetSend> sends;
+    Platform::Mutex_Lock(NetLock);
+    sends.swap(NetSends);
+    Platform::Mutex_Unlock(NetLock);
+
+    for (const NetSend& send : sends)
+    {
+        if (!send.Peers)
+        {
+            if (send.Data[0] == Cmd_PlayerConnect)
+                ConnectedBitmask |= (1 << MyPlayer.ID);
+            else
+                ConnectedBitmask &= ~(1 << MyPlayer.ID);
+            ENetPacket* pkt = enet_packet_create(send.Data.data(), send.Data.size(), ENET_PACKET_FLAG_RELIABLE);
+            enet_host_broadcast(Host, Chan_Cmd, pkt);
+            continue;
+        }
+
+        const u16 peers = send.Peers & WMPeers(); // some may have left
+        for (int i = 0; i < 16; i++)
+        {
+            if (!(peers & (1 << i))) continue;
+            ENetPacket* pkt = enet_packet_create(send.Data.data(), send.Data.size(), ENET_PACKET_FLAG_RELIABLE);
+            if (pkt && enet_peer_send(RemotePeers[i], Chan_Cmd, pkt) != 0)
+                enet_packet_destroy(pkt);
+        }
+    }
+}
 
 // Asks the network to pass these packets on before others (Wi-Fi: voice).
 void LAN::SetTrafficPriority()
@@ -1078,13 +1233,19 @@ void LAN::SetTrafficPriority()
 
 void LAN::NewWMConnection(int id)
 {
+    ForgetWMConnection(id);
     WMConnection[id] = ++WMConnectionCount;
-    WMCapable &= ~(1 << id);
 }
 
 void LAN::ForgetWMConnection(int id)
 {
     WMCapable &= ~(1 << id);
+
+    // nor what has arrived from the one who has left
+    Platform::Mutex_Lock(NetLock);
+    WMQueue.erase(std::remove_if(WMQueue.begin(), WMQueue.end(),
+        [id](const WMServicePacket& packet) { return packet.SenderID == id; }), WMQueue.end());
+    Platform::Mutex_Unlock(NetLock);
 }
 
 int LAN::FindPeerID(const ENetPeer* peer) const
@@ -1158,7 +1319,7 @@ void LAN::ProcessWMEvent(const ENetEvent& event)
     }
 
     // Cmd_WMData: version, sender, 0, length, 0, 0, then the packet
-    if (WMReceiveFailed || !(WMCapable & (1 << id))) return;
+    if (!(WMCapable & (1 << id))) return;
     if (len < 8 || data[1] != WMServiceVersion || data[2] != id || data[3] || data[6] || data[7]) return;
     WMServicePacket packet;
     packet.SenderID = (u8)id;
@@ -1166,13 +1327,15 @@ void LAN::ProcessWMEvent(const ENetEvent& event)
     packet.Length = data[4] | (data[5] << 8);
     if (packet.Length != len - 8 || packet.Length > packet.Data.size()) return;
     memcpy(packet.Data.data(), &data[8], packet.Length);
-    if (WMQueue.size() >= 256)
-    {
+    Platform::Mutex_Lock(NetLock);
+    const bool full = !WMReceiveFailed && WMQueue.size() >= 256;
+    if (full)
         WMReceiveFailed = true;
+    else if (!WMReceiveFailed)
+        WMQueue.push_back(packet);
+    Platform::Mutex_Unlock(NetLock);
+    if (full)
         Platform::Log(Platform::LogLevel::Error, "LAN: too many WMService packets waiting\n");
-        return;
-    }
-    WMQueue.push(packet);
 }
 
 u16 LAN::WMPeers() const
@@ -1194,64 +1357,62 @@ WMServiceInfo LAN::GetWMServiceInfo() const
     WMServiceInfo ret;
     ret.Session = WMSession;
     ret.LocalID = MyPlayer.ID;
-    ret.Peers = WMPeers();
+    ret.Peers = WMPeersNow;
     return ret;
 }
 
-// Returns whom it was sent to.
+// Returns whom it goes to.
 u16 LAN::SendWMService(u16 peers, const u8* data, u16 length)
 {
-    if (!Host || !Active || !Fast || WMReceiveFailed || length > 2048) return 0;
+    if (!NetThread || length > 2048) return 0;
 
-    u16 ret = 0;
-    peers &= WMPeers();
-    for (int i = 0; i < 16; i++)
-    {
-        if (!(peers & (1 << i))) continue;
-        ENetPacket* pkt = enet_packet_create(nullptr, 8+length, ENET_PACKET_FLAG_RELIABLE);
-        if (!pkt) continue;
-        const u8 header[8] = {Cmd_WMData, WMServiceVersion, (u8)MyPlayer.ID, 0,
-                              (u8)length, (u8)(length >> 8), 0, 0};
-        memcpy(pkt->data, header, sizeof(header));
-        if (length) memcpy(pkt->data + sizeof(header), data, length);
-        if (enet_peer_send(RemotePeers[i], Chan_Cmd, pkt) != 0)
-        {
-            enet_packet_destroy(pkt);
-            continue;
-        }
-        ret |= (1 << i);
-    }
-    if (ret) enet_host_flush(Host);
-    return ret;
+    peers &= WMPeersNow;
+    if (!peers) return 0;
+
+    Platform::Mutex_Lock(NetLock);
+    const bool failed = WMReceiveFailed;
+    Platform::Mutex_Unlock(NetLock);
+    if (failed) return 0;
+
+    std::vector<u8> cmd(8+length);
+    const u8 header[8] = {Cmd_WMData, WMServiceVersion, (u8)MyPlayer.ID, 0,
+                          (u8)length, (u8)(length >> 8), 0, 0};
+    memcpy(cmd.data(), header, sizeof(header));
+    if (length) memcpy(cmd.data() + sizeof(header), data, length);
+    QueueNetSend(peers, std::move(cmd));
+    return peers;
 }
 
 int LAN::ReceiveWMService(WMServicePacket& packet)
 {
-    if (!Host || !Active || !Fast) return 0;
-    if (WMQueue.empty()) ProcessLAN(0);
-    if (WMReceiveFailed) return -1;
+    if (!NetThread) return 0;
 
-    while (!WMQueue.empty())
+    Platform::Mutex_Lock(NetLock);
+    const int ret = WMReceiveFailed ? -1 : !WMQueue.empty();
+    if (ret > 0)
     {
         packet = WMQueue.front();
-        WMQueue.pop();
-        // not from somebody who has left since
-        if (packet.Connection == WMConnection[packet.SenderID] && (WMPeers() & (1 << packet.SenderID)))
-            return 1;
+        WMQueue.pop_front();
     }
-    return 0;
+    Platform::Mutex_Unlock(NetLock);
+
+    if (!ret) AskNet(); // for the next call
+    return ret;
 }
 
 void LAN::ResetWMService()
 {
-    std::queue<WMServicePacket>().swap(WMQueue);
+    Platform::Mutex_Lock(NetLock);
+    WMQueue.clear();
     WMReceiveFailed = false;
+    Platform::Mutex_Unlock(NetLock);
 }
 
 
 void LAN::Begin(int inst)
 {
     if (!Host) return;
+    if (NetThread) return QueueNetSend(0, {Cmd_PlayerConnect});
 
     ConnectedBitmask |= (1 << MyPlayer.ID);
     LastHostID = -1;
@@ -1265,6 +1426,7 @@ void LAN::Begin(int inst)
 void LAN::End(int inst)
 {
     if (!Host) return;
+    if (NetThread) return QueueNetSend(0, {Cmd_PlayerDisconnect});
 
     ConnectedBitmask &= ~(1 << MyPlayer.ID);
 
@@ -1313,6 +1475,7 @@ int LAN::SendPacketGeneric(u32 type, u8* packet, int len, u64 timestamp)
 int LAN::RecvPacketGeneric(u8* packet, bool block, u64* timestamp)
 {
     if (!Host) return 0;
+    if (Fast) return 0; // see NetLoop
 
     ProcessLAN(block ? 2 : 1);
     if (RXQueue.empty()) return 0;

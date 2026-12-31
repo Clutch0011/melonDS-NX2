@@ -79,6 +79,7 @@
 #include "Updater.h"
 #include "Util.h"
 #include "Video.h"
+#include "WirelessPace.h"
 #include "View.h"
 
 using namespace Switch2;
@@ -133,32 +134,6 @@ const char* PacingName(Pacing pacing)
     default: return "?";
     }
 }
-
-// In a fast room, how long a frame may wait for the other players without
-// coming late to the screen: what a refresh leaves beside the work that comes
-// after such a wait (the rest of the game's frame, about a third, as the games
-// start their rounds at the VBlank; then drawing it).
-class WirelessPace
-{
-public:
-    // sinceUS: since the frame before was on its way.
-    u64 Room(u64 sinceUS)
-    {
-        WaitedBefore = melonDS::WMService::ThreadWaitTimeUS();
-        const u64 taken = sinceUS + EmulateUS / 3 + RestUS + kMarginUS;
-        return taken < FrameDelay::kRefreshUS ? FrameDelay::kRefreshUS - taken : 0;
-    }
-    void Frame(u64 emulateUS, u64 restUS)
-    {
-        const u64 waited = melonDS::WMService::ThreadWaitTimeUS() - WaitedBefore;
-        EmulateUS = (EmulateUS * 15 + (emulateUS > waited ? emulateUS - waited : 0)) / 16;
-        RestUS = (RestUS * 15 + restUS) / 16;
-    }
-
-private:
-    static constexpr u64 kMarginUS = 1500; // the GPU's work, and what varies
-    u64 EmulateUS = 6000, RestUS = 2000, WaitedBefore = 0;
-};
 
 // The settings as the parts of the frontend take them.
 BootOptions BootFrom(const SettingValues& v)
@@ -918,7 +893,7 @@ int main(int argc, char* argv[])
             presentStartBox(T("Starting the renderer"), -1);
     };
 
-    WirelessPace wirelessPace;
+    WirelessPace wirelessPace(FrameDelay::kRefreshUS);
 
     // Where the game to start was closed the last time.
     Resume::Place place;
@@ -1119,6 +1094,7 @@ int main(int argc, char* argv[])
     // The in-game menu: the game waits (no frames, no sound, no latency
     // records; the statistics leave the time out) until it closes.
     u64 menuOpenedUS = 0;
+    bool menuLive = false; // the game goes on behind it (openMenu)
     int menuFrames = 0; // since it opened
     auto openMenu = [&]()
     {
@@ -1130,12 +1106,19 @@ int main(int argc, char* argv[])
         report();
         perf.Pause();
         video.SetLatencyActive(false, true);
-        audio.Attach(nullptr);
+        // In a fast room the others play on. A game that stood still would
+        // hold theirs up, and after a moment the wireless would end.
+        menuLive = Network::InFastSession() && emu.WirelessOn();
+        if (menuLive)
+            emu.SetGuitarKeys(0);
+        else
+            audio.Attach(nullptr);
         emu.SetMicBlow(false);
         rumble.Stop();
         playTimes.Pause();
 
         GameMenu::GameInfo info;
+        info.Live = menuLive;
         info.GameKey = currentGame;
         RomInfo rom;
         const std::string path = emu.ROMPath();
@@ -1151,7 +1134,7 @@ int main(int argc, char* argv[])
             info.Detail = (rom.GameCode[0] ? std::string(rom.GameCode) + " \xC2\xB7 " : "") + console;
             if (const u64 played = playTimes.Of(currentGame).Seconds; played >= 60)
                 info.Detail += " \xC2\xB7 " + FormatPlayTime(played);
-            else
+            else if (!menuLive)
                 info.Detail = std::string(T("Paused")) + " \xC2\xB7 " + info.Detail;
             info.StateName = FileNameOf(SaveStates::StatePath(path, 1));
             info.Cheats = emu.Cheats();
@@ -1160,7 +1143,7 @@ int main(int argc, char* argv[])
         else
         {
             info.Title = TF("%s firmware", console);
-            info.Detail = T("Paused");
+            info.Detail = menuLive ? "" : T("Paused");
         }
         menu.Open(info);
         menu.SetGba(gbaView());
@@ -1249,9 +1232,12 @@ int main(int argc, char* argv[])
         inGbaPicker = false;
         menu.Close();
         config.Save();
-        audio.Attach(emu.GetNDS());
-        audio.ResetRate();
-        audio.Prime();
+        if (!menuLive)
+        {
+            audio.Attach(emu.GetNDS());
+            audio.ResetRate();
+            audio.Prime();
+        }
         audio.TakeStats();
         video.TakePresentStats();
         video.SetLatencyActive(true, true);
@@ -1418,15 +1404,16 @@ int main(int argc, char* argv[])
         // fresh as the frame queue allows (see Video::WaitPrevious), and
         // fresher still by the frame delay (see FrameDelay).
         const bool running = inGame && !inMenu;
+        const bool behindMenu = inGame && inMenu && menuLive;
         // In a fast room the game answers the other players meanwhile, and
         // the frame's spare time is for waiting for them, not for the delay.
-        const bool fastRoom = running && Network::InFastSession();
+        const bool fastRoom = (running || behindMenu) && Network::InFastSession();
         std::function<void()> meanwhile;
         if (fastRoom && emu.CanPollWireless())
             meanwhile = [&]() { if (emu.CanPollWireless()) emu.PollWireless(); };
-        const u64 gpuWaitUS = running ? video.WaitPrevious(!fastForward, meanwhile) : 0;
+        const u64 gpuWaitUS = running || behindMenu ? video.WaitPrevious(!fastForward, meanwhile) : 0;
         const u64 frameStartUS = TimeUS();
-        if (inGame && inMenu)
+        if (inGame && inMenu && !behindMenu)
             video.WaitPrevious(true); // the menu's frames keep the queue as short (PresentPaused)
         const u64 delayUS = running ? frameDelay.Wait(gpuWaitUS, video.HeldBeforeSwap(), delayApplies() && !fastForward && !fastRoom) : 0;
         input.Update();
@@ -1631,6 +1618,8 @@ int main(int argc, char* argv[])
             continue;
         }
 
+        if (behindMenu && emu.StopRequested())
+            closeMenu(); // the game has ended behind it: told below
         if (inMenu)
         {
             int touchX = 0, touchY = 0;
@@ -1640,6 +1629,17 @@ int main(int argc, char* argv[])
             auto present = [&]()
             {
                 turnMenus(); // a setting may have turned them
+                // A frame of the game, which gets none of the menu's buttons.
+                const u64 t0 = TimeUS();
+                if (behindMenu)
+                {
+                    emu.SetInput(0xFFF, false, 0, 0);
+                    emu.RunFrame(wirelessPace.Room(t0 - frameStartUS));
+                    achievements.Frame();
+                    if (pacing == Pacing::Vsync)
+                        audio.Regulate(gpuWaitUS);
+                    audio.Push();
+                }
                 video.PresentPaused(*emu.GetNDS(), ui, [&](UiRender& r)
                 {
                     if (inSettings)
@@ -1650,6 +1650,16 @@ int main(int argc, char* argv[])
                         gbaPicker.Render(r);
                 });
                 emu.CheckSaveFlush();
+                if (behindMenu)
+                {
+                    if (pacing == Pacing::OldAudio)
+                        audio.SyncWait();
+                    else
+                        audio.CapWait();
+                    const u64 t1 = TimeUS();
+                    wirelessPace.Frame(t1 - t0);
+                    playTimes.Frame(t1);
+                }
             };
 
             if (inGbaPicker)
@@ -2033,7 +2043,7 @@ int main(int argc, char* argv[])
         lastSwapUS = timing.Swap;
         if (fastRoom)
         {
-            wirelessPace.Frame(t1 - t0, t4 - t1);
+            wirelessPace.Frame(t4 - t0);
             if (emu.WirelessRefused() && !wirelessRefused)
             {
                 wirelessRefused = true;

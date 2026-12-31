@@ -411,6 +411,7 @@ const Entry kSpanish[] = {
     {"Load", "Cargar"},
     {"Switch", "Alternar"},
     {"Paused: the game waits while the menu is open", "En pausa: el juego espera mientras el menú está abierto"},
+    {"Wireless play: the game goes on behind the menu", "Juego inalámbrico: el juego sigue mientras el menú está abierto"},
     {"One moment", "Un momento"},
     {"Paused", "En pausa"},
     {"%s firmware", "Firmware de %s"},

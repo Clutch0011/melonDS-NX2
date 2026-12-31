@@ -411,6 +411,7 @@ const Entry kJapanese[] = {
     {"Load", "ロード"},
     {"Switch", "切り替え"},
     {"Paused: the game waits while the menu is open", "一時停止中：メニューを開いている間、ゲームは止まります"},
+    {"Wireless play: the game goes on behind the menu", "ワイヤレス通信中：メニューを開いている間もゲームは続きます"},
     {"One moment", "お待ちください"},
     {"Paused", "一時停止中"},
     {"%s firmware", "%sファームウェア"},

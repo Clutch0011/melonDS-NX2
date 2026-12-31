@@ -411,6 +411,7 @@ const Entry kKorean[] = {
     {"Load", "불러오기"},
     {"Switch", "켜기/끄기"},
     {"Paused: the game waits while the menu is open", "일시정지: 메뉴가 열려 있는 동안 게임은 멈춥니다"},
+    {"Wireless play: the game goes on behind the menu", "무선 통신 중: 메뉴가 열려 있어도 게임은 계속됩니다"},
     {"One moment", "잠시만 기다리세요"},
     {"Paused", "일시정지"},
     {"%s firmware", "%s 펌웨어"},

@@ -19,6 +19,8 @@
 #ifndef LAN_H
 #define LAN_H
 
+#include <atomic>
+#include <deque>
 #include <string>
 #include <vector>
 #include <map>
@@ -108,6 +110,10 @@ public:
     std::map<u32, DiscoveryData> GetDiscoveryList();
     std::vector<Player> GetPlayerList();
     int GetNumPlayers() { return NumPlayers; }
+
+    // Of a fast room's network thread since the last call, in µs: the longest
+    // time in the network's calls, and the longest from one round to the next.
+    void TakeNetTimes(u32& longestcall, u32& longestgap);
     int GetMaxPlayers() { return MaxPlayers; }
 
     void Process() override;
@@ -143,7 +149,7 @@ private:
     Platform::Mutex* DiscoveryMutex;
 
     Player Players[16];
-    int NumPlayers;
+    std::atomic<int> NumPlayers;
     int MaxPlayers;
     Platform::Mutex* PlayersMutex;
 
@@ -166,8 +172,29 @@ private:
     u16 WMCapable = 0;          // who has said that they have WMService
     u64 WMConnection[16] {};    // told apart from earlier players of the same number
     u64 WMConnectionCount = 0;
+    std::atomic<u16> WMPeersNow {0}; // WMPeers(), for the emulator's thread
+
+    // From its start to its end a fast room's network is a thread's (NetLoop):
+    // ENet, the sockets and everything about the room above. A call into the
+    // network can take long (now and then 60 ms on a Switch 1), and somebody
+    // who loads a game for seconds has to go on answering, or is dropped.
+    // The emulator's thread only uses what is under NetLock, which is never
+    // held during a call into the network.
+    struct NetSend
+    {
+        u16 Peers; // 0: for all, a command that says whether our wifi is on
+        std::vector<u8> Data;
+    };
+    Platform::Thread* NetThread = nullptr;
+    Platform::Semaphore* NetWake;
+    std::atomic<bool> NetStop {false};
+    std::atomic<bool> NetAsked {false}; // NetWake was posted, and not seen yet
+    Platform::Mutex* NetLock;
+    std::vector<NetSend> NetSends;
+    std::deque<WMServicePacket> WMQueue;
     bool WMReceiveFailed = false;
-    std::queue<WMServicePacket> WMQueue;
+    std::atomic<u32> NetLongestCall {0}; // µs, since TakeNetTimes()
+    std::atomic<u32> NetLongestGap {0};
 
     void ProcessDiscovery();
 
@@ -188,6 +215,15 @@ private:
     void DropReplacedPeers();
     int FindPeerID(const ENetPeer* peer) const;
     u16 WMPeers() const;
+
+    bool StartNetThread();
+    void StopNetThread();
+    void NetLoop();
+    void LetPeerBeSilent(ENetPeer* peer);
+    void AskNet();
+    void QueueNetSend(u16 peers, std::vector<u8>&& data);
+    void SendQueued();
+    void UpdatePings();
 
     void ProcessHostEvent(ENetEvent& event);
     void ProcessClientEvent(ENetEvent& event);

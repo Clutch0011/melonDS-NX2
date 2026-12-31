@@ -33,6 +33,7 @@ public:
     void FinishFrameWait();
     void SetFrameDeadline(u64 deadline);
     static u64 ThreadWaitTimeUS();
+    static u64 ThreadSinceWaitUS(); // [NX2] since the end of its last wait
     void Capture(u32 word);
     void ClearFIFO();
     bool BlocksARM7() const;

@@ -36,6 +36,7 @@ u64 Now()
 }
 
 thread_local u64 ThreadWaitUS = 0;
+thread_local u64 ThreadWaitEnd = 0;
 
 u64 SleepForWM(u64 delay)
 {
@@ -43,6 +44,7 @@ u64 SleepForWM(u64 delay)
     Platform::Sleep(delay);
     const u64 end = Now();
     ThreadWaitUS += end - start;
+    ThreadWaitEnd = end;
     return end;
 }
 
@@ -57,6 +59,7 @@ constexpr u64 ScanWakeTicks = ARM7ClockHz * 2048 / 1000000;
 constexpr u64 ScanReturnTicks = 7936;
 constexpr u16 LegacyChildMPLine = 240;
 constexpr u64 HeartbeatInterval = 25000;
+constexpr u64 SilentAfter = 150000; // [NX2] (HoldForSilent)
 std::atomic<u64> EpochCounter{0};
 
 enum class Backend { Undecided, LLE, HLE };
@@ -70,6 +73,7 @@ enum class Message : u8
 constexpr u16 BSSSize = 192;
 constexpr u16 TimedBSSSize = 230;
 constexpr u16 LocalDisconnectReason = 0xF001;
+constexpr u64 ParentEndMS = 134; // [NX2] 8 frames: what the library took (Black 2, White 2)
 constexpr u32 VTSFAddress = 0x0380FFF0;
 constexpr size_t MaxPendingBeacons = 256;
 
@@ -348,6 +352,7 @@ struct Peer
     u16 AID = 0;
     MAC Mac{};
     Bytes BSS;
+    u64 BSSHeard = 0; // [NX2] when that beacon came in
     std::array<u16, 8> ReceivedSequences{0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF,0xFFFF};
 };
 
@@ -1163,7 +1168,8 @@ struct WMService::Impl
             Write16(Status + Layout().PowerSave, 1);
             RadioTransition.Class1At = 0;
         }
-        if (RadioTransition.Address && (Failed || Console.SysTimestamp >= RadioTransition.Deadline))
+        if (RadioTransition.Address && (Failed || Console.SysTimestamp >= RadioTransition.Deadline
+            || (RadioTransition.API == 9 && !Members))) // [NX2] all children are gone
             FinishRadioTransition();
         if (Closing || !(Console.IPCFIFOCnt7 & 0x8000)) return;
         while (BlocksARM7() && Callbacks.size() < MaxCallbacks - 64)
@@ -1286,6 +1292,7 @@ struct WMService::Impl
 
     void InitializePower();
     void FinishRadioTransition();
+    void FinishParentEnd(); // [NX2]
     void FinishReset(u16 api);
     void FinishMPStart();
     void Handle(const Request& request);
@@ -1319,7 +1326,8 @@ struct WMService::Impl
         ScanData = Bytes{};
     }
     void PruneScanEx();
-    void ObserveScanEx(unsigned id, const u8* data, u16 size);
+    void ObserveScanEx(unsigned id, const u8* data, u16 size, bool recalled = false);
+    void RecallScanEx();
     void ProbeScanEx();
     void AdvanceScanEx();
     void FinishScanEx();
@@ -1362,6 +1370,7 @@ struct WMService::Impl
     u64 BeginVBlankWait();
     void WaitForMP(u64 vblankDeadline);
     u64 OperationLifetime() const;
+    void HoldForSilent(u64 ticks);
     void ClearRounds();
     Bytes RoundHeader(unsigned id, u64 round, u64 preparation, u16 header, u16 flags, u16 size) const;
 };
@@ -1531,14 +1540,14 @@ void WMService::Impl::PruneScanEx()
     ScanBytes = bytes;
 }
 
-void WMService::Impl::ObserveScanEx(unsigned id, const u8* data, u16 size)
+void WMService::Impl::ObserveScanEx(unsigned id, const u8* data, u16 size, bool recalled)
 {
     if (!ScanPending) return;
     if (ScanRequest.API() != 38) return;
     if (Failed) return;
     if (ScanEpoch != Epoch) return;
     if (ScanOwner != WM9) return;
-    if (Console.SysTimestamp >= ScanDeadline) return;
+    if (!recalled && Console.SysTimestamp >= ScanDeadline) return;
     if (!Negotiated(id)) return;
     if (size != 192) return;
     const u32 length = u32(U16(data)) * 2;
@@ -1576,6 +1585,20 @@ void WMService::Impl::ObserveScanEx(unsigned id, const u8* data, u16 size)
     if (ScanBudget - ScanBytes < 64 || ScanCount == ScanObservations.size()) FinishScanEx();
 }
 
+// [NX2] A game listens to a channel for 34 ms, a sixth of the time between two
+// beacons, and the library's radio stays there until the next request. Without
+// that, now and then a game in the Union Room heard nobody for 15 s and took the
+// other's figure away. So a parent's last beacon counts until its next is due.
+void WMService::Impl::RecallScanEx()
+{
+    for (unsigned id = 0; id < Peers.size() && ScanPending; ++id)
+    {
+        const auto& peer = Peers[id];
+        if (peer.BSSHeard && peer.BSS.size() == BSSSize && Now() - peer.BSSHeard < U16(peer.BSS.data() + 0x32) * 1024ULL)
+            ObserveScanEx(id, peer.BSS.data(), peer.BSS.size(), true);
+    }
+}
+
 void WMService::Impl::ProbeScanEx()
 {
     if (!ScanPending || (ScanRequest.Half(18) & 1) || Failed) return;
@@ -1597,6 +1620,8 @@ void WMService::Impl::AdvanceScanEx()
     if (!ScanToken || ScanEpoch != Epoch || ScanOwner != WM9)
     { InvalidateScanEx(); return; }
     if (Console.SysTimestamp < ScanDeadline) return;
+    RecallScanEx();
+    if (!ScanPending) return;
     ScanElapsed += ScanInterval;
     if (ScanElapsed >= ScanRequest.Half(10))
     {
@@ -1894,6 +1919,28 @@ void WMService::Impl::FinishReset(u16 api)
     NewEpoch();
 }
 
+void WMService::Impl::FinishParentEnd() // [NX2] was in Handle, case 9
+{
+    Radio.Stop(Console.SysTimestamp);
+    for (unsigned id = 0; id < 16; id++)
+        Disconnect(id, true, Layout().Early ? std::nullopt : std::optional<u16>{3});
+    Parent = false;
+    ParentBSS.clear();
+    if (!Layout().Modern)
+    {
+        Write16(Status + Layout().EffectiveTX, 0);
+        Write16(Status + Layout().EffectiveRX, 0);
+    }
+    if (Layout().LegacyRetail())
+    {
+        Write16(Status + Layout().Indications, 0);
+        Write16(Status + Layout().Ready, 0);
+        for (u16 aid = 0; aid < 16; aid++) LastSeen(aid, 0);
+    }
+    State(2);
+    Queue(Result(9));
+}
+
 void WMService::Impl::FinishRadioTransition()
 {
     const u16 api = RadioTransition.API;
@@ -1901,6 +1948,8 @@ void WMService::Impl::FinishRadioTransition()
         Queue(Result(api, 1));
     else if (api == 2)
         FinishReset(api);
+    else if (api == 9) // [NX2]
+        FinishParentEnd();
     else
     {
         auto result = Result(api);
@@ -2106,24 +2155,16 @@ void WMService::Impl::Handle(const Request& request)
     }
     case 9:
         if (State() != 7) { Queue(Result(api, 3)); break; }
-        Radio.Stop(Console.SysTimestamp);
-        for (unsigned id = 0; id < 16; id++)
-            Disconnect(id, true, Layout().Early ? std::nullopt : std::optional<u16>{3});
-        Parent = false;
-        ParentBSS.clear();
-        if (!Layout().Modern)
+        // [NX2] The library lets its children go after the next beacon, and a
+        // child that was told to close does that by itself meanwhile. One that
+        // is let go first shows a communication error (Pokemon, a drawing that
+        // its leader ends in the Union Room).
+        if (Layout().Modern && Members)
         {
-            Write16(Status + Layout().EffectiveTX, 0);
-            Write16(Status + Layout().EffectiveRX, 0);
+            RadioTransition = {request.Address, api, 0, Console.SysTimestamp + TicksPerMillisecond * ParentEndMS};
+            break;
         }
-        if (Layout().LegacyRetail())
-        {
-            Write16(Status + Layout().Indications, 0);
-            Write16(Status + Layout().Ready, 0);
-            for (u16 aid = 0; aid < 16; aid++) LastSeen(aid, 0);
-        }
-        State(2);
-        Queue(Result(api));
+        FinishParentEnd();
         break;
     case 10:
     {
@@ -2471,6 +2512,24 @@ u64 WMService::Impl::OperationLifetime() const
     const u64 mp = LifeTime == 0xFFFF ? 0 : LifeTime == 0 ? 64 : (33514ULL * LifeTime * 100 / 64) * 64;
     const u64 frame = FrameLifeTime == 0xFFFF ? 0 : (u64(FrameLifeTime) * BeaconPeriod / 100) * 100 * TicksPerMillisecond;
     return mp && frame ? std::min(mp, frame) : mp ? mp : frame;
+}
+
+// [NX2] A console that stands still for a moment (its HOME menu, a slow card)
+// answers nobody, and the library gives a packet up after half a second of
+// that: Mario Kart then waited for its contents for good. So nothing grows old
+// while the player it is for is silent. One who stays silent is disconnected as
+// ever (Tick), which the game knows how to tell.
+void WMService::Impl::HoldForSilent(u64 ticks)
+{
+    u32 silent = 0;
+    const u64 now = Now();
+    for (unsigned id = 0; id < Peers.size(); id++)
+        if (Peers[id].Connected && now > Peers[id].Seen + SilentAfter) silent |= 1u << id;
+    if (!silent) return;
+    const auto hold = [&](u64& started) { started = std::min(started + ticks, Console.SysTimestamp); };
+    for (auto& operation : Operations)
+        if (operation.Pending & silent) hold(operation.Started);
+    if (Round.ID && !Round.Closing && ((Parent ? Round.Remaining : silent) & silent)) hold(Round.Started);
 }
 
 void WMService::Impl::ClearRounds()
@@ -3272,6 +3331,7 @@ void WMService::Impl::Network(const WMServicePacket& packet)
         if (U16(data + 0x36) < 1 || U16(data + 0x36) > 13) return;
         if (!std::equal(peer.Mac.begin(), peer.Mac.end(), data + 4)) return;
         peer.BSS.assign(data, data + BSSSize);
+        peer.BSSHeard = Now();
         if (size == TimedBSSSize && MP && !Parent && ParentID == static_cast<int>(id) && peer.Connected && peer.MP
             && U64(data + 206) == peer.Connection && U64(data + 214) == peer.MPGeneration && U64(data + 222) == MPGeneration)
         {
@@ -3688,6 +3748,7 @@ void WMService::Impl::Tick()
     if (Console.SysTimestamp >= NextNetworkTick)
     {
         if (FrameWait.EndWall) PaceFrameWait(false);
+        const u64 sinceTick = Console.SysTimestamp - (NextNetworkTick - std::min(NextNetworkTick, TicksPerMillisecond));
         NextNetworkTick = Console.SysTimestamp + TicksPerMillisecond;
         const auto info = Platform::MP_WMInfo(Console.UserData);
         if (Mode == Backend::LLE) return; // [NX2] until a library starts (Capture)
@@ -3706,6 +3767,7 @@ void WMService::Impl::Tick()
         if (!Capable && Session && Profile) Fail("HLE room closed");
         ReceivePackets(false);
         if (Terminal) return;
+        HoldForSilent(sinceTick);
         const u64 now = Now();
         if (Capable && Profile && Mode == Backend::HLE && now >= NextOffer)
         {
@@ -3813,6 +3875,7 @@ bool WMService::DeferFrameWait(u64 delay) { return State->DeferFrameWait(delay);
 void WMService::FinishFrameWait() { State->PaceFrameWait(true); }
 void WMService::SetFrameDeadline(u64 deadline) { State->FrameDeadline = deadline; }
 u64 WMService::ThreadWaitTimeUS() { return ThreadWaitUS; }
+u64 WMService::ThreadSinceWaitUS() { return Now() - ThreadWaitEnd; }
 void WMService::Capture(u32 word) { State->Capture(word); StopIfTerminal(); }
 void WMService::ClearFIFO() { State->Requests.clear(); }
 bool WMService::BlocksARM7() const { return State->BlocksARM7(); }
