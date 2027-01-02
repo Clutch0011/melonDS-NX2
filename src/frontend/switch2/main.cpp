@@ -796,7 +796,10 @@ int main(int argc, char* argv[])
         inGame = true;
         toastUntilMS = 0; // before applySettings, whose messages are for this game
         applySettings();
+        // The button that started the game does nothing in it: a game that
+        // goes on where it was closed reads the buttons from its first frame.
         controls.Reset();
+        controls.Suppress(input.Held());
         touchPointer.Reset();
         fastForward = false;
         audio.Attach(emu.GetNDS());
