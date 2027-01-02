@@ -37,6 +37,10 @@ enum class TextKind
 bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, TextKind kind,
              std::string& text);
 
+// The USB test link: the next AskText answers with this at once, and the
+// keyboard does not open (the PC could not close it).
+void TypeForNextAsk(const std::string& text);
+
 }
 
 #endif

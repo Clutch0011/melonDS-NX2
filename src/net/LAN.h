@@ -19,6 +19,8 @@
 #ifndef LAN_H
 #define LAN_H
 
+#include <atomic>
+#include <deque>
 #include <string>
 #include <vector>
 #include <map>
@@ -69,6 +71,7 @@ public:
         u32 Address;
 
         bool IsLocalPlayer;
+        u16 Port;   // [NX2] fast rooms only; where the padding was
         u32 Ping;
     };
 
@@ -81,17 +84,36 @@ public:
         u8 NumPlayers;
         u8 MaxPlayers;
         u8 Status; // 0=idle 1=playing
+
+        // [NX2] A fast room (see StartHost).
+        bool Fast() const;
     };
 
     bool StartDiscovery();
     void EndDiscovery();
-    bool StartHost(const char* player, int numplayers);
-    bool StartClient(const char* player, const char* host);
+
+    // [NX2] fast: a room for WMService in place of the DS's wireless frames,
+    // with WatermelonDS's protocol, which its rooms understand. The other
+    // kind is upstream's, unchanged. Neither lets the other's players in.
+    bool StartHost(const char* player, int numplayers, bool fast = false);
+    bool StartClient(const char* player, const char* host, bool fast = false);
+    bool IsFast() const { return Fast; }
+    // After StartClient failed: that room is of the other kind.
+    bool IsOtherKind() const { return OtherKind; }
     void EndSession();
+
+    // Where host beacons also go besides 255.255.255.255 (network order, 0:
+    // nowhere else). The Switch frontend sets its subnet's broadcast
+    // address: what the Switch sends to 255.255.255.255 never arrives.
+    void SetExtraBroadcast(u32 address) { ExtraBroadcast = address; }
 
     std::map<u32, DiscoveryData> GetDiscoveryList();
     std::vector<Player> GetPlayerList();
     int GetNumPlayers() { return NumPlayers; }
+
+    // Of a fast room's network thread since the last call, in µs: the longest
+    // time in the network's calls, and the longest from one round to the next.
+    void TakeNetTimes(u32& longestcall, u32& longestgap);
     int GetMaxPlayers() { return MaxPlayers; }
 
     void Process() override;
@@ -107,6 +129,11 @@ public:
     int RecvHostPacket(int inst, u8* data, u64* timestamp) override;
     u16 RecvReplies(int inst, u8* data, u64 timestamp, u16 aidmask) override;
 
+    WMServiceInfo GetWMServiceInfo() const override;
+    u16 SendWMService(u16 peers, const u8* data, u16 length) override;
+    int ReceiveWMService(WMServicePacket& packet) override;
+    void ResetWMService() override;
+
 private:
     bool Inited;
     bool Active;
@@ -117,11 +144,12 @@ private:
 
     socket_t DiscoverySocket;
     u32 DiscoveryLastTick;
+    u32 ExtraBroadcast = 0;
     std::map<u32, DiscoveryData> DiscoveryList;
     Platform::Mutex* DiscoveryMutex;
 
     Player Players[16];
-    int NumPlayers;
+    std::atomic<int> NumPlayers;
     int MaxPlayers;
     Platform::Mutex* PlayersMutex;
 
@@ -137,10 +165,65 @@ private:
 
     u32 FrameCount;
 
+    // Fast rooms.
+    bool Fast = false;
+    bool OtherKind = false;
+    u64 WMSession = 0;          // made by the host, the same for all
+    u16 WMCapable = 0;          // who has said that they have WMService
+    u64 WMConnection[16] {};    // told apart from earlier players of the same number
+    u64 WMConnectionCount = 0;
+    std::atomic<u16> WMPeersNow {0}; // WMPeers(), for the emulator's thread
+
+    // From its start to its end a fast room's network is a thread's (NetLoop):
+    // ENet, the sockets and everything about the room above. A call into the
+    // network can take long (now and then 60 ms on a Switch 1), and somebody
+    // who loads a game for seconds has to go on answering, or is dropped.
+    // The emulator's thread only uses what is under NetLock, which is never
+    // held during a call into the network.
+    struct NetSend
+    {
+        u16 Peers; // 0: for all, a command that says whether our wifi is on
+        std::vector<u8> Data;
+    };
+    Platform::Thread* NetThread = nullptr;
+    Platform::Semaphore* NetWake;
+    std::atomic<bool> NetStop {false};
+    std::atomic<bool> NetAsked {false}; // NetWake was posted, and not seen yet
+    Platform::Mutex* NetLock;
+    std::vector<NetSend> NetSends;
+    std::deque<WMServicePacket> WMQueue;
+    bool WMReceiveFailed = false;
+    std::atomic<u32> NetLongestCall {0}; // µs, since TakeNetTimes()
+    std::atomic<u32> NetLongestGap {0};
+
     void ProcessDiscovery();
 
     void HostUpdatePlayerList();
     void ClientUpdatePlayerList();
+
+    // Tells a player who has just come in that this one's wifi is on already:
+    // Begin() told only those who were there.
+    void TellConnected(ENetPeer* peer);
+
+    u32 Protocol() const;
+    void SetTrafficPriority();
+    void NewWMConnection(int id);
+    void ForgetWMConnection(int id);
+    void SendWMCapability(ENetPeer* peer);
+    void ProcessWMEvent(const ENetEvent& event);
+    bool CheckFastPlayerList(const ENetPeer* from, Player* list) const;
+    void DropReplacedPeers();
+    int FindPeerID(const ENetPeer* peer) const;
+    u16 WMPeers() const;
+
+    bool StartNetThread();
+    void StopNetThread();
+    void NetLoop();
+    void LetPeerBeSilent(ENetPeer* peer);
+    void AskNet();
+    void QueueNetSend(u16 peers, std::vector<u8>&& data);
+    void SendQueued();
+    void UpdatePings();
 
     void ProcessHostEvent(ENetEvent& event);
     void ProcessClientEvent(ENetEvent& event);

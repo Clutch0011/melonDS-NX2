@@ -94,6 +94,7 @@ public:
         std::string StateName;    // "<ROM name>.ml1", for the help text
         melonDS::ARCodeFile* Cheats = nullptr;
         std::string CheatName;    // "<ROM name>.mch"
+        bool Live = false;        // the game goes on behind the menu
     };
 
     GameMenu(UiFont& font, Config& config) : Font(font), Cfg(config), AchList(font) {}

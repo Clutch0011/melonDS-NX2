@@ -74,6 +74,10 @@ public:
     // so that the button that closed the menu does nothing in the game.
     void Suppress(u64 held);
 
+    // Fast-forward was refused: in toggle mode it is off again, and does not
+    // come back by itself when the reason has gone.
+    void StopFastForward() { FastForwardOn = false; }
+
     ControlsFrame Update(u64 held);
 
 private:

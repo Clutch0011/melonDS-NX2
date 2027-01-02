@@ -83,15 +83,19 @@ struct BootOptions
     int RenderScale = 1;         // OpenGL: 1 to 4 times the DS's resolution
     bool BetterPolygons = false; // OpenGL: improved polygon splitting
     bool EdgeMarking = false;    // OpenGL: the outlines a game asks for
-    // Wi-Fi: the MAC address of the built-in firmware (config wifi.mac,
-    // made once per console), and of a dumped one too with MacOverride
-    // (config wifi.mac_override = on); otherwise a dump keeps its own.
+    // Wi-Fi: this console's MAC address (config wifi.mac, made once per
+    // console), for the built-in firmware and for a dumped one too, so that
+    // the same firmware.bin on a PC and here gives two MACs; a dump keeps its
+    // own with DumpMac (config wifi.dump_mac = on).
     std::array<u8, 6> Mac = {0x00, 0x09, 0xBF, 0x11, 0x22, 0x33};
-    bool MacOverride = false;
+    bool DumpMac = false;
     // The DS's user: a firmware file keeps its own for what is left open.
     UserInfo User;
     // The GBA slot (a DS only: the DSi has none).
     GbaSlotOptions Gba;
+    // In a fast room, whose games play as on a DS (WMService): a DS for a
+    // game that is not for the DSi only.
+    bool FastRoom = false;
 };
 
 // Where the OpenGL renderer's time on the emulation thread went since the
@@ -204,6 +208,8 @@ public:
     // Once at startup, before CheckBios(): puts back a firmware file whose last
     // write was cut off (RecoverFile).
     static void RecoverFirmwareFiles();
+    // The nickname in firmware.bin's user settings (UTF-8), "" without one.
+    static std::string FirmwareNickname();
 
     // Writes the save and destroys the console.
     void Unload();
@@ -226,7 +232,19 @@ public:
 
     // keyMask is active-low, in melonDS's order (bit 0 = A ... bit 11 = Y).
     void SetInput(u32 keyMask, bool touching, int touchX, int touchY);
-    void RunFrame();
+    // waitUS: in a fast room, until how long from now the frame may wait for
+    // the other players (0: not at all).
+    void RunFrame(melonDS::u64 waitUS = 0);
+    // In a fast room, while the loop waits for the screen: what the other
+    // players sent is taken, and the game's next round goes out. Can: there
+    // is something for it to do.
+    bool CanPollWireless() const;
+    void PollWireless();
+    // The game plays in a fast room now: no states are made or loaded then,
+    // as the others have a part of it.
+    bool WirelessOn() const;
+    // The game's wireless library is not one that a fast room knows.
+    bool WirelessRefused() const;
 
     // Time the renderer spent on this thread since the last call, in system
     // ticks: for the software renderer, drawing scanlines without its waits
@@ -264,6 +282,15 @@ public:
     bool QuickSave();
     bool QuickLoad();
     bool HasQuickState() const { return QuickState != nullptr; }
+
+    // For the USB test link. SetSavesOff: the game's writes to its save, the
+    // GBA slot's save, the firmware and the clock are not kept, until the app
+    // ends. PlayState: loads a state and runs frames of made-up play (UsbPlay.h)
+    // at once, without the Switch's clock, picture or sound, as the PC harness
+    // does; text gets a hash of both screens for each frame (software renderer).
+    void SetSavesOff() { NoSaves = true; }
+    bool SavesOff() const { return NoSaves; }
+    bool PlayState(const std::string& path, int seed, int frames, std::string& text, std::string& err);
 
     // A state of the console in a file (the save state slots), in the Qt
     // frontend's format. Saving writes a temporary file first, so that the
@@ -389,6 +416,8 @@ public:
     // Why, when it was the game choosing the GBA mode in the DS menu (which
     // melonDS does not emulate).
     bool StoppedForGbaMode() const { return StopReasonGba; }
+    // Or its wireless play in a fast room, which could not go on.
+    bool StoppedForWireless() const { return StopReasonWireless; }
 
     void OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength);
     // The GBA slot's add-ons and save (Platform::WriteGBASave, Addon_*).
@@ -419,9 +448,9 @@ private:
     // The hash of the cartridge's ROM with its secure area decrypted.
     std::string HashDecrypted();
 
-    // The user of the DS (BootOptions::User), into the firmware the console
-    // is made with.
-    void SetUser(melonDS::Firmware& firmware, const UserInfo& user, bool generated);
+    // The MAC address, the Wi-Fi settings and the user of the DS (BootOptions)
+    // into the firmware the console is made with.
+    void PrepareFirmware(melonDS::Firmware& firmware, bool generated, const BootOptions& options);
     // Makes the console (and puts the cartridge in, when there is one).
     bool CreateConsole(double audioSampleRate, const BootOptions& options,
                        std::unique_ptr<melonDS::NDSCart::CartCommon> cart, std::string& err);
@@ -471,13 +500,14 @@ private:
     bool MotionRead = false; // the game has read the pak since it was put in
     bool RumbleMoved = false;
     bool StopReasonGba = false;
+    bool StopReasonWireless = false;
     // Made at the first firmware write of a console (few games write).
     std::unique_ptr<SaveManager> FirmwareSave;
     std::string FirmwarePath; // where the console's firmware is kept
-    bool FirmwareGenerated = false;
-    std::unique_ptr<OwnUserData> FileUserData; // of a firmware file, while options.User is in the console's
+    std::unique_ptr<OwnFirmwareData> FileOwn; // of a firmware file; null with the built-in one
 
     bool Stopped = false;
+    bool NoSaves = false; // SetSavesOff
     std::string RomPath;
     std::vector<std::string> Hashes;
     bool DirectBooted = false;

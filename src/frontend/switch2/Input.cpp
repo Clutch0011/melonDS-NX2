@@ -45,8 +45,9 @@ void Input::Init()
 void Input::Update()
 {
     padUpdate(&Pad);
-    ButtonsDown = padGetButtonsDown(&Pad);
-    ButtonsHeld = padGetButtons(&Pad);
+    const u64 heldBefore = ButtonsHeld;
+    ButtonsHeld = padGetButtons(&Pad) | InjectedButtons;
+    ButtonsDown = padGetButtonsDown(&Pad) | (InjectedButtons & ~heldBefore);
 
     HidTouchScreenState state = {};
     const bool wasTouching = Touching;
@@ -62,6 +63,14 @@ void Input::Update()
         Finger = touch->finger_id;
         TouchX = touch->x;
         TouchY = touch->y;
+    }
+    else if (InjectedTouch)
+    {
+        // The link's finger: one finger, kept until it lifts.
+        Touching = true;
+        Finger = 0xFFFFFFFF;
+        TouchX = InjectedX;
+        TouchY = InjectedY;
     }
 }
 

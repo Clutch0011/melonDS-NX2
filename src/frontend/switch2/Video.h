@@ -20,6 +20,7 @@
 #define SWITCH2_VIDEO_H
 
 #include <functional>
+#include <vector>
 
 #include <EGL/egl.h>
 #include <switch/types.h>
@@ -129,7 +130,8 @@ public:
     // FrameQueue::OneFrame and wait set, waits until the previous one is
     // done. Returns the time it waited, in microseconds. Fast-forward does
     // not wait, so that the emulation is not held to the screen's refresh.
-    u64 WaitPrevious(bool wait = true);
+    // meanwhile: called about every half millisecond while it waits.
+    u64 WaitPrevious(bool wait = true, const std::function<void()>& meanwhile = nullptr);
 
     PresentStats TakePresentStats();
 
@@ -178,7 +180,19 @@ public:
     // error.
     bool ReadTopScreen(melonDS::NDS& nds, u8* out);
 
+    // For the USB test link: both DS screens as the renderer has them (the
+    // software one 256x192, OpenGL 256x192 times its scale), RGBA, rows top
+    // to bottom, the top screen first. False on a GL error.
+    bool ReadScreens(melonDS::NDS& nds, std::vector<u8>& out, int& width, int& height);
+    // The whole picture of the next frame shown (interface included), read
+    // back right before its swap: RGBA, rows top to bottom, as the panel
+    // shows it in landscape. TakeCapture gives it once it is there.
+    void RequestCapture() { CaptureWanted = true; }
+    bool TakeCapture(std::vector<u8>& out, int& width, int& height);
+
 private:
+    // Before each eglSwapBuffers: the capture asked for.
+    void CaptureBeforeSwap();
     bool CreateContext(int width, int height);
     bool CreateResources();
     void BeginFrame();
@@ -214,6 +228,10 @@ private:
     int CanvasTexWidth = 0, CanvasTexHeight = 0;
     GLuint OverlayTexture = 0;
     int OverlayTexWidth = 0, OverlayTexHeight = 0;
+
+    bool CaptureWanted = false;
+    bool CaptureReady = false;
+    std::vector<u8> CapturePixels;
 
     // ReadTopScreen: the renderer's texture layer to read from, and a
     // 256x192 target to scale it into. Made at the first use.

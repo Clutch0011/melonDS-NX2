@@ -138,23 +138,32 @@ static std::vector<u8> UserDataOf(const Firmware& firmware)
     return std::vector<u8>(data, data + 2 * sizeof(Firmware::UserData));
 }
 
-OwnUserData::OwnUserData(const Firmware& file) : Own(UserDataOf(file)), OwnType(file.GetHeader().ConsoleType)
+OwnFirmwareData::OwnFirmwareData(const Firmware& file)
+    : Own(UserDataOf(file)), OwnMac(file.GetHeader().MacAddr), OwnMacChecksum(file.GetHeader().WifiConfigChecksum),
+      OwnType(file.GetHeader().ConsoleType)
 {
 }
 
-void OwnUserData::Given(const Firmware& firmware)
+void OwnFirmwareData::Given(const Firmware& firmware)
 {
     Now = UserDataOf(firmware);
+    NowMac = firmware.GetHeader().MacAddr;
 }
 
-std::vector<u8> OwnUserData::ForFile(const Firmware& firmware) const
+std::vector<u8> OwnFirmwareData::ForFile(const Firmware& firmware) const
 {
     std::vector<u8> file(firmware.Buffer(), firmware.Buffer() + firmware.Length());
     if (UserDataOf(firmware) == Now)
         std::copy(Own.begin(), Own.end(), &file[firmware.GetUserDataOffset()]);
     // The file's own in any case: the DS menu changes the user data, never
     // which console it is, and ApplyUserInfo may have made it another one.
-    reinterpret_cast<Firmware::FirmwareHeader*>(file.data())->ConsoleType = OwnType;
+    auto& header = *reinterpret_cast<Firmware::FirmwareHeader*>(file.data());
+    header.ConsoleType = OwnType;
+    if (header.MacAddr == NowMac)
+    {
+        header.MacAddr = OwnMac;
+        header.WifiConfigChecksum = OwnMacChecksum;
+    }
     return file;
 }
 

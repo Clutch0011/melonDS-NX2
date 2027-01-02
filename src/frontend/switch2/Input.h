@@ -48,10 +48,24 @@ public:
     // menus the first one was lifted then, and not moved to the other's place.
     bool TouchChangedFinger() const { return FingerChanged; }
 
+    // Buttons and a touch (in the touch screen's 1280x720) that the USB
+    // test link holds (UsbLink.h), added to the controller's by the next
+    // Update as if they were pressed.
+    void SetInjected(u64 buttons, bool touching, int x, int y)
+    {
+        InjectedButtons = buttons;
+        InjectedTouch = touching;
+        InjectedX = x;
+        InjectedY = y;
+    }
+
 private:
     PadState Pad;
     u64 ButtonsDown = 0;
     u64 ButtonsHeld = 0;
+    u64 InjectedButtons = 0;
+    bool InjectedTouch = false;
+    int InjectedX = 0, InjectedY = 0;
 
     bool Touching = false;
     int TouchX = 0, TouchY = 0;

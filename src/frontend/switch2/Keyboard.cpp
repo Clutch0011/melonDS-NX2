@@ -20,6 +20,7 @@
 
 #include "Log.h"
 
+#include <optional>
 #include <string.h>
 #include <vector>
 
@@ -28,10 +29,24 @@
 namespace Switch2
 {
 
+static std::optional<std::string> Typed;
+
+void TypeForNextAsk(const std::string& text)
+{
+    Typed = text;
+}
+
 bool AskText(const char* header, const char* guide, const std::string& initial, int maxLength, TextKind kind,
              std::string& text)
 {
     text.clear();
+    if (Typed)
+    {
+        text = *Typed;
+        Typed.reset();
+        LogPrint("keyboard: typed over the link\n");
+        return !text.empty();
+    }
     SwkbdConfig keyboard;
     Result rc = swkbdCreate(&keyboard, 0);
     if (R_FAILED(rc))

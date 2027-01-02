@@ -21,6 +21,8 @@
 
 #include <stdarg.h>
 
+#include <string>
+
 namespace Switch2
 {
 
@@ -41,6 +43,12 @@ void LogReportPrevious();
 
 // Writes what is left and stops the writer thread.
 void LogShutdown();
+
+// The whole log up to now. The system does not open a file that is open for
+// writing a second time, so this reads it through the log's own handle.
+// False without a log file (nxlink) or when it cannot be read.
+bool LogReadBack(std::string& text);
+
 // While on (from LogInit until the main loop starts), each message is
 // written to the file at once, so that a crash during startup leaves the
 // log up to it (the writer thread waits up to 250 ms).

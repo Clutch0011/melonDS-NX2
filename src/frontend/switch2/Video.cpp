@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <string>
 
 #include <switch.h>
@@ -735,7 +736,7 @@ void Video::PushFence()
     Fences[FenceCount++] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
-u64 Video::WaitPrevious(bool wait)
+u64 Video::WaitPrevious(bool wait, const std::function<void()>& meanwhile)
 {
     // The GPU passes the fences in order: drop the ones behind it.
     int done = 0;
@@ -761,11 +762,15 @@ u64 Video::WaitPrevious(bool wait)
     // in the driver queue), so that the game does not run on without a
     // screen and pile up sound; give up only after a few seconds.
     constexpr u64 kStepNS = 100'000'000;
-    constexpr int kMaxSteps = 50;
+    constexpr u64 kMaxWaitUS = 5'000'000;
     const u64 start = TimeUS();
     GLenum r = GL_TIMEOUT_EXPIRED;
-    for (int i = 0; i < kMaxSteps && r == GL_TIMEOUT_EXPIRED; i++)
-        r = glClientWaitSync(Fences[FenceCount - 1], GL_SYNC_FLUSH_COMMANDS_BIT, kStepNS);
+    while (r == GL_TIMEOUT_EXPIRED && TimeUS() - start < kMaxWaitUS)
+    {
+        if (meanwhile)
+            meanwhile();
+        r = glClientWaitSync(Fences[FenceCount - 1], GL_SYNC_FLUSH_COMMANDS_BIT, meanwhile ? 500'000 : kStepNS);
+    }
     if (r != GL_TIMEOUT_EXPIRED)
     {
         // The newest fence is the previous frame's: the GPU drew it just now.
@@ -956,6 +961,8 @@ void Video::PresentEmulator(NDS& nds, const Canvas* overlay, bool overlayChanged
         ui->End();
     }
 
+    // Before the fence: the read-back waits for the GPU itself.
+    CaptureBeforeSwap();
     PushFence();
 
     // The layer's free slots right before this swap. The previous frame was
@@ -1094,6 +1101,116 @@ bool Video::ReadTopScreen(NDS& nds, u8* out)
     return true;
 }
 
+bool Video::ReadScreens(NDS& nds, std::vector<u8>& out, int& width, int& height)
+{
+    void* top = nullptr;
+    void* bottom = nullptr;
+    if (nds.GPU.GetFramebuffers(&top, &bottom))
+    {
+        // The software renderer's framebuffers: B, G, R, X bytes.
+        if (!top || !bottom)
+            return false;
+        width = 256;
+        height = 192;
+        out.resize(width * height * 4 * 2);
+        const u8* screens[2] = {static_cast<const u8*>(top), static_cast<const u8*>(bottom)};
+        for (int s = 0; s < 2; s++)
+        {
+            u8* dst = out.data() + s * width * height * 4;
+            for (int i = 0; i < width * height; i++)
+            {
+                dst[i * 4 + 0] = screens[s][i * 4 + 2];
+                dst[i * 4 + 1] = screens[s][i * 4 + 1];
+                dst[i * 4 + 2] = screens[s][i * 4 + 0];
+                dst[i * 4 + 3] = 255;
+            }
+        }
+        return true;
+    }
+    if (!top)
+        return false;
+
+    // An OpenGL renderer's 2-layer array texture (0 top, 1 bottom), each
+    // screen's first line in the texture's first row (see ReadTopScreen).
+    const GLuint texture = *static_cast<GLuint*>(top);
+    while (glGetError() != GL_NO_ERROR) {} // not ours to report
+    if (!ThumbReadFramebuffer)
+        glGenFramebuffers(1, &ThumbReadFramebuffer);
+    GLint w = 0, h = 0;
+    glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_WIDTH, &w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_HEIGHT, &h);
+    if (w <= 0 || h <= 0)
+        return false;
+    width = w;
+    height = h;
+    out.resize((size_t)w * h * 4 * 2);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, ThumbReadFramebuffer);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    for (int layer = 0; layer < 2; layer++)
+    {
+        glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, 0, layer);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, out.data() + (size_t)layer * w * h * 4);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const GLenum err = glGetError();
+    if (err != GL_NO_ERROR)
+    {
+        Log(LogLevel::Warn, "usb link: GL error 0x%x reading the %dx%d screens\n", err, w, h);
+        return false;
+    }
+    for (size_t i = 0; i < out.size(); i += 4)
+        out[i + 3] = 255;
+    return true;
+}
+
+void Video::CaptureBeforeSwap()
+{
+    if (!CaptureWanted)
+        return;
+    CaptureWanted = false;
+    while (glGetError() != GL_NO_ERROR) {} // not ours to report
+    const size_t row = (size_t)SurfaceWidth * 4;
+    CapturePixels.resize(row * SurfaceHeight);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, SurfaceWidth, SurfaceHeight, GL_RGBA, GL_UNSIGNED_BYTE, CapturePixels.data());
+    const GLenum err = glGetError();
+    if (err != GL_NO_ERROR)
+    {
+        Log(LogLevel::Warn, "usb link: GL error 0x%x reading the display\n", err);
+        CapturePixels.clear();
+    }
+    else
+    {
+        // GL's rows go bottom to top.
+        std::vector<u8> line(row);
+        for (int y = 0; y < SurfaceHeight / 2; y++)
+        {
+            u8* a = CapturePixels.data() + y * row;
+            u8* b = CapturePixels.data() + (SurfaceHeight - 1 - y) * row;
+            memcpy(line.data(), a, row);
+            memcpy(a, b, row);
+            memcpy(b, line.data(), row);
+        }
+        for (size_t i = 3; i < CapturePixels.size(); i += 4)
+            CapturePixels[i] = 255;
+    }
+    CaptureReady = true;
+}
+
+bool Video::TakeCapture(std::vector<u8>& out, int& width, int& height)
+{
+    if (!CaptureReady)
+        return false;
+    CaptureReady = false;
+    out = std::move(CapturePixels);
+    CapturePixels.clear();
+    width = SurfaceWidth;
+    height = SurfaceHeight;
+    return true;
+}
+
 void Video::PresentPaused(NDS& nds, UiRender& ui, const std::function<void(UiRender&)>& draw)
 {
     BeginFrame();
@@ -1106,6 +1223,7 @@ void Video::PresentPaused(NDS& nds, UiRender& ui, const std::function<void(UiRen
     // menu filled all seven slots, and the first frame after it waited
     // 66 ms for them to drain.
     PushFence();
+    CaptureBeforeSwap();
     eglSwapBuffers(Display, Surface);
 }
 
@@ -1115,6 +1233,7 @@ void Video::PresentUi(UiRender& ui, const std::function<void(UiRender&)>& draw)
     ui.Begin(SurfaceWidth, SurfaceHeight, Screens.Turn);
     draw(ui);
     ui.End();
+    CaptureBeforeSwap();
     eglSwapBuffers(Display, Surface);
 }
 
@@ -1130,6 +1249,7 @@ void Video::PresentCanvas(const Canvas& canvas)
     float h = (float)(CanvasTexHeight * scale) / SurfaceHeight;
     DrawCanvasTexture(CanvasTexture, -w, -h, w, h, View());
 
+    CaptureBeforeSwap();
     eglSwapBuffers(Display, Surface);
 }
 

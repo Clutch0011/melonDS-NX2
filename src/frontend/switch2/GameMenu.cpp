@@ -1804,7 +1804,10 @@ void GameMenu::DrawFooter(UiRender& ui)
     const bool message = !Message.empty();
     if (g.Tall)
         right = g.W;
-    Font.Draw(ui, 28, g.MessageY, message ? Message.c_str() : T("Paused: the game waits while the menu is open"), 16,
+    Font.Draw(ui, 28, g.MessageY,
+              message ? Message.c_str()
+                      : T(Game.Live ? "Wireless play: the game goes on behind the menu"
+                                    : "Paused: the game waits while the menu is open"), 16,
               message ? (MessageWarn ? c.Warn : c.Accent) : c.Dim, FontWeight::Regular, std::max(0.f, right - 28 - 16));
 }
 

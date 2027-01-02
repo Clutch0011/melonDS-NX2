@@ -39,6 +39,7 @@
 #include "TouchScroll.h"
 #include "UiRender.h"
 #include "Updater.h"
+#include "WirelessUi.h"
 
 namespace Switch2
 {
@@ -47,9 +48,9 @@ class Config;
 class UiFont;
 
 // The screen outside a game: a sidebar (Recent, Favorites, Games, Boot
-// firmware, Settings, About), the list of the current page and a panel with
-// the selected game's details. Controller and touch. The settings screen
-// itself is SettingsScreen. With the Switch held in portrait the details are
+// firmware, Wireless, Settings, About), the list of the current page and a
+// panel with the selected game's details. Controller and touch. The settings
+// screen itself is SettingsScreen, the Wireless page WirelessUi. With the Switch held in portrait the details are
 // below the list, and the pages side by side below them; its Settings page is
 // then the settings' category list itself. About leads to the release notes,
 // which take its place; a newer version of the app is marked there and can be
@@ -154,7 +155,7 @@ public:
     std::string GameTitle(const std::string& path, RomInfo* info);
 
 private:
-    enum class Page { Recent, Favorites, Games, Firmware, Settings, About, Count };
+    enum class Page { Recent, Favorites, Games, Firmware, Wireless, Settings, About, Count };
     enum class Focus { Sidebar, Content };
 
     struct Item
@@ -227,11 +228,12 @@ private:
     };
     Shape Layout() const;
 
-    // The cursor can go into the page: a list, the release notes, in
-    // portrait the settings' categories too.
+    // The cursor can go into the page: a list, wireless play, the release
+    // notes, in portrait the settings' categories too.
     bool HasContent() const
     {
-        return IsListPage() || CurrentPage == Page::About || (CurrentPage == Page::Settings && Layout().Tall);
+        return IsListPage() || CurrentPage == Page::Wireless || CurrentPage == Page::About ||
+               (CurrentPage == Page::Settings && Layout().Tall);
     }
     void EnterContent();
     // On About with the cursor in the page.
@@ -270,7 +272,7 @@ private:
     Action UpdateInput(u64 down, u64 held, bool touching, float touchX, float touchY);
     // Where the cursor is and what a button changes, to hear when the cursor
     // moves or a button does something (UiSound).
-    std::array<int, 14> MenuState() const;
+    std::array<int, 15> MenuState() const;
     std::vector<Item>& Items(int list) { return list == 0 ? RecentItems : list == 1 ? GameItems : FavoriteItems; }
     const std::vector<Item>& Items(int list) const { return const_cast<Library*>(this)->Items(list); }
     std::vector<Item>& ListItems() { return Items(ListIndex()); }
@@ -436,6 +438,8 @@ private:
     std::string AchRom, AchKey, AchTitle; // AtAchievements: the ROM, its Config::GameKey, its title
     AchievementList AchList;
     bool HaveAccount = false;
+
+    WirelessUi Wireless; // Page::Wireless
 
     std::string Message;
     std::string Launched;

@@ -252,8 +252,21 @@ void Wifi::DoSavestate(Savestate* file)
     file->VarArray(RAM, 0x2000);
     file->VarArray(IO, 0x1000);
 
+    const bool wasOn = PowerOn;
     file->Bool32(&Enabled);
     file->Bool32(&PowerOn);
+
+    // The other players' consoles ignore the MP frames of one whose wifi they
+    // were not told is on. UpdatePowerOn() tells them when it changes, but here
+    // it changes without it; in DSi mode, where wifi stays on from the boot
+    // on, nothing would tell them later either.
+    if (!file->Saving && PowerOn != wasOn)
+    {
+        if (PowerOn)
+            Platform::MP_Begin(NDS.UserData);
+        else
+            Platform::MP_End(NDS.UserData);
+    }
 
     file->Var16(&Random);
 

@@ -19,6 +19,7 @@
 #ifndef MPINTERFACE_H
 #define MPINTERFACE_H
 
+#include <array>
 #include <memory>
 #include "types.h"
 
@@ -41,6 +42,26 @@ struct MPPacketHeader
     u32 Type;       // 0=regular 1=CMD 2=reply 3=ack
     u32 Length;
     u64 Timestamp;
+};
+
+// [NX2] What WMService (local wireless answered in place of the game's own
+// wireless library; from WatermelonDS) needs from a room.
+inline constexpr u8 WMServiceVersion = 8;
+
+struct WMServiceInfo
+{
+    u64 Session = 0;        // 0: not a room for WMService
+    int LocalID = -1;
+    u16 Peers = 0;
+    bool Terminal = false;  // something was sent that such a room does not know
+};
+
+struct WMServicePacket
+{
+    u8 SenderID = 0;
+    u64 Connection = 0;
+    u16 Length = 0;
+    std::array<u8, 2048> Data{};
 };
 
 class MPInterface
@@ -68,6 +89,12 @@ public:
     virtual int SendAck(int inst, u8* data, int len, u64 timestamp) = 0;
     virtual int RecvHostPacket(int inst, u8* data, u64* timestamp) = 0;
     virtual u16 RecvReplies(int inst, u8* data, u64 timestamp, u16 aidmask) = 0;
+
+    // [NX2] WMService. ReceiveWMService: 1 a packet, 0 none, -1 the room is lost.
+    virtual WMServiceInfo GetWMServiceInfo() const { return {}; }
+    virtual u16 SendWMService(u16 peers, const u8* data, u16 length) { return 0; }
+    virtual int ReceiveWMService(WMServicePacket& packet) { return 0; }
+    virtual void ResetWMService() {}
 
 protected:
     int RecvTimeout = 25;

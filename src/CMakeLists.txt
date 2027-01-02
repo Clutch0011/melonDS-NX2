@@ -59,6 +59,7 @@ add_library(core STATIC
     Utils.h
     Wifi.cpp
     WifiAP.cpp
+    WMService.cpp
 
     DSP_HLE/UcodeBase.cpp
     DSP_HLE/AACUcode.cpp
@@ -158,6 +159,8 @@ if (ENABLE_JIT)
 endif()
 
 target_include_directories(core INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+# [NX2] it includes net/MPInterface.h, which includes types.h
+set_source_files_properties(WMService.cpp PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
 
 set(MELONDS_VERSION_SUFFIX "$ENV{MELONDS_VERSION_SUFFIX}" CACHE STRING "Suffix to add to displayed melonDS version")
 option(MELONDS_EMBED_BUILD_INFO "Embed detailed build info into the binary" OFF)

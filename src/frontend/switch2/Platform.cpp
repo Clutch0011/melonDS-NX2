@@ -480,42 +480,107 @@ void WriteDateTime(int year, int month, int day, int hour, int minute, int secon
 // Local multiplayer: the MP interface (Network.h), LAN during a session,
 // otherwise upstream's dummy (no other players). One DS: instance 0.
 
+// The calls, timed for Network's log line during a session.
+template <typename F>
+static auto TimedMP(Switch2::Network::MPCall call, F&& f)
+{
+    const u64 start = Switch2::TimeUS();
+    const auto result = f();
+    Switch2::Network::NoteMPCall(call, Switch2::TimeUS() - start);
+    return result;
+}
+
 void MP_Begin(void* userdata) { MPInterface::Get().Begin(0); }
 void MP_End(void* userdata) { MPInterface::Get().End(0); }
 
 int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata)
 {
-    return MPInterface::Get().SendPacket(0, data, len, timestamp);
+    return TimedMP(Switch2::Network::MPCall::Send, [&] { return MPInterface::Get().SendPacket(0, data, len, timestamp); });
 }
+
+// The core asks for packets every 512 us of emulated time, and in a session
+// each ask is a service of ENet: 1644 asks a second at 34 us, 5.6% of the
+// main thread in Pokemon's Union Room (docs/SWITCH2-WIFI.md). While none
+// comes, at most one ask a real millisecond goes through; after a packet the
+// next one goes at once (there may be more).
+static u64 NextRecvUS = 0;
 
 int MP_RecvPacket(u8* data, u64* timestamp, void* userdata)
 {
-    return MPInterface::Get().RecvPacket(0, data, timestamp);
+    if (!Switch2::Network::InSession())
+        return MPInterface::Get().RecvPacket(0, data, timestamp);
+    const u64 start = Switch2::TimeUS();
+    if (start < NextRecvUS)
+    {
+        Switch2::Network::NoteMPCall(Switch2::Network::MPCall::Skipped, 0);
+        return 0;
+    }
+    const int got = MPInterface::Get().RecvPacket(0, data, timestamp);
+    const u64 end = Switch2::TimeUS();
+    Switch2::Network::NoteMPCall(Switch2::Network::MPCall::Receive, end - start);
+    NextRecvUS = got > 0 ? 0 : end + 1000;
+    return got;
 }
 
 int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata)
 {
-    return MPInterface::Get().SendCmd(0, data, len, timestamp);
+    return TimedMP(Switch2::Network::MPCall::Send, [&] { return MPInterface::Get().SendCmd(0, data, len, timestamp); });
 }
 
 int MP_SendReply(u8* data, int len, u64 timestamp, u16 aid, void* userdata)
 {
-    return MPInterface::Get().SendReply(0, data, len, timestamp, aid);
+    return TimedMP(Switch2::Network::MPCall::Send,
+                   [&] { return MPInterface::Get().SendReply(0, data, len, timestamp, aid); });
 }
 
 int MP_SendAck(u8* data, int len, u64 timestamp, void* userdata)
 {
-    return MPInterface::Get().SendAck(0, data, len, timestamp);
+    return TimedMP(Switch2::Network::MPCall::Send, [&] { return MPInterface::Get().SendAck(0, data, len, timestamp); });
 }
 
 int MP_RecvHostPacket(u8* data, u64* timestamp, void* userdata)
 {
-    return MPInterface::Get().RecvHostPacket(0, data, timestamp);
+    return TimedMP(Switch2::Network::MPCall::Receive,
+                   [&] { return MPInterface::Get().RecvHostPacket(0, data, timestamp); });
 }
 
+// The host waits here for its clients' replies (up to the MP interface's
+// timeout, 25 ms): the call that slows a session down.
 u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata)
 {
-    return MPInterface::Get().RecvReplies(0, data, timestamp, aidmask);
+    const u64 start = Switch2::TimeUS();
+    const u16 got = MPInterface::Get().RecvReplies(0, data, timestamp, aidmask);
+    Switch2::Network::NoteMPCall(Switch2::Network::MPCall::Replies, Switch2::TimeUS() - start,
+                                 (got & aidmask) != aidmask);
+    return got;
+}
+
+// WMService (fast rooms): what the games' wireless libraries exchange. The
+// interface answers "no such room" outside of one, and the DS's own wireless
+// hardware is used.
+WMServiceInfo MP_WMInfo(void* userdata)
+{
+    return MPInterface::Get().GetWMServiceInfo();
+}
+
+// The core stops the game right after this, and OnStop says why. The room
+// stays: another game can be started in it.
+void MP_WMAbort(void* userdata) {}
+
+u16 MP_WMSend(u16 peers, const u8* data, u16 length, void* userdata)
+{
+    return TimedMP(Switch2::Network::MPCall::Send,
+                   [&] { return MPInterface::Get().SendWMService(peers, data, length); });
+}
+
+int MP_WMReceive(WMServicePacket& packet, void* userdata)
+{
+    return TimedMP(Switch2::Network::MPCall::Receive, [&] { return MPInterface::Get().ReceiveWMService(packet); });
+}
+
+void MP_WMReset(void* userdata)
+{
+    MPInterface::Get().ResetWMService();
 }
 
 // The DS's traffic through melonAP: to the internet through libslirp, as on
