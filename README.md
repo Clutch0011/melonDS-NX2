@@ -48,8 +48,16 @@ and play at full speed. DSi mode is experimental.
   a game first goes online and stops when the game ends. Enter the server's DNS in the game's WFC connection settings: with an automatic DNS, names are looked up
   by the Switch's own DNS server (90DNS, for example, blocks Nintendo's names) and each lookup pauses the game for a
   moment. Checked with Pokémon Black 2: the login, the GTS, and the Wi-Fi Club and GTS Negotiations with a real DS,
-  both on the same network and between different networks. Local multiplayer over the LAN is not supported yet. DSi-mode Wi-Fi is upstream's partial
+  both on the same network and between different networks. DSi-mode Wi-Fi is upstream's partial
   emulation: homebrew built with BlocksDS (DSWiFi 0.4.2) cannot connect in DSi mode, as in upstream, so use DS mode
+- **Local wireless play** over the network the consoles are on (Wireless, on the game list): one console hosts a room,
+  the others join it from the list or by IP address, then each starts the same game and uses the game's own wireless
+  menu. There are two kinds of room. A fast room is for consoles with this app: the game does not wait for every reply
+  (WMService, from WatermelonDS), so it keeps its speed on a slow network. Games run as on a DS there, fast-forward is
+  refused while the game's wireless is on, and a game whose wireless the room does not know says so: use the other
+  kind for it. A PC-compatible room is upstream's LAN play, which melonDS 1.1 on a PC can join too: the game waits
+  for the reply to every message, so it slows down with the network, and the games are to be started once everyone is
+  in the room. Checked in fast rooms with Pokémon's Union Room and Mario Kart DS: 60 fps on both consoles
 - **Microphone:** the DS hears the Switch's microphone while a game uses it, as melonDS on PC hears the computer's
   (Settings > Audio > Microphone; works docked too). The Switch takes steady noise out of its microphone, so a long
   blow fades at once: holding L Stick Click sends the sound of blowing instead. "Blowing sound only" uses just that,
