@@ -824,8 +824,10 @@ struct WMService::Impl
             else if ((offset & 3) == 0 && U32(code) == 0xE92D4FF8 && U32(code + 4) == 0xE24DD008
                 && U32(code + 0x10) == 0xE5904004
                 && U32(code + 0xA8) == 0xE59100CC && U32(code + 0xB4) == 0xE591010C
-                && ((U32(code + 8) == 0xE59F0388 && U32(code + 0xFC) == 0xE59A101C
-                        && U32(code + 0x190) == 0xE5901018)
+                // [NX2] 0xE59F0384: a build whose end is four bytes shorter (Mario & Sonic at the
+                // Olympic Winter Games, Beyblade: Metal Fusion), all else where it is in 0x388's
+                && (((U32(code + 8) == 0xE59F0388 || U32(code + 8) == 0xE59F0384)
+                        && U32(code + 0xFC) == 0xE59A101C && U32(code + 0x190) == 0xE5901018)
                     || (U32(code + 0xCC) == 0xE1D117B2 && U32(code + 0x140) == 0xE1D117B2
                         && U32(code + 0xF8) == 0xE59A101C
                         && ((U32(code + 8) == 0xE59F0388 && U32(code + 0x184) == 0xE5901018)
