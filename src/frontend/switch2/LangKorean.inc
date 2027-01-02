@@ -696,6 +696,7 @@ const Entry kKorean[] = {
     {"Fast room: the game runs as on a DS", "빠른 방: 게임을 DS로 실행합니다"},
     {"This game's wireless does not work in a fast room: use a PC-compatible room", "이 게임의 무선 통신은 빠른 방에서 쓸 수 없습니다. PC 호환 방을 이용하세요"},
     {"The game was closed: its wireless play in the fast room failed", "빠른 방의 무선 통신에 문제가 생겨 게임을 종료했습니다"},
+    {"The USB test link is on (debug.usb_link in config.ini)", "USB 테스트 링크가 켜져 있습니다 (config.ini의 debug.usb_link)"},
     {"Looking for games…", "방을 찾는 중…"},
     {"%d of %d players", "%d/%d명"},
     {"playing", "게임 중"},

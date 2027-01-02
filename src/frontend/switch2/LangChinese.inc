@@ -696,6 +696,7 @@ const Entry kChinese[] = {
     {"Fast room: the game runs as on a DS", "快速房间：游戏以DS运行"},
     {"This game's wireless does not work in a fast room: use a PC-compatible room", "此游戏的无线功能不能在快速房间中使用，请使用PC兼容房间"},
     {"The game was closed: its wireless play in the fast room failed", "快速房间的无线联机出现问题，游戏已关闭"},
+    {"The USB test link is on (debug.usb_link in config.ini)", "USB 测试连接已开启（config.ini 的 debug.usb_link）"},
     {"Looking for games…", "正在寻找游戏…"},
     {"%d of %d players", "%d/%d人"},
     {"playing", "游戏中"},

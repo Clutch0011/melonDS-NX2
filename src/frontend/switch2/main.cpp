@@ -955,8 +955,13 @@ int main(int argc, char* argv[])
         }
         if (config.HasGame(key))
             LogPrint("settings: %s has settings of its own\n", key.c_str());
-        library->NoteLaunched(path);
-        playTimes.Start(key);
+        // After the link's "nosave" a game leaves nothing behind: it is not
+        // in the recent games either, and its time is not counted.
+        if (!emu.SavesOff())
+        {
+            library->NoteLaunched(path);
+            playTimes.Start(key);
+        }
         currentGame = key;
         beginSession(path);
 
@@ -1333,7 +1338,10 @@ int main(int argc, char* argv[])
             self = "sdmc:" + self;
         if (self.compare(0, 6, "sdmc:/"))
             self = DataPath("melonDS-NX2.nro");
-        link.Start(self);
+        // Said in the game list: the link keeps the console awake, and the
+        // PC at the cable reads and writes the card.
+        if (link.Start(self))
+            library->SetMessage(T("The USB test link is on (debug.usb_link in config.ini)"));
     }
     bool quitFromLink = false;
     // The link's command that waits for the next frame's picture.
@@ -1523,7 +1531,8 @@ int main(int argc, char* argv[])
             emu.SetSavesOff();
             applySettings(); // turns the achievements off
             Network::BlockInternet();
-            ok("no save, firmware or clock changes are kept, no internet and no achievements, until the app starts again");
+            ok("no save, firmware or clock changes are kept, no internet, no achievements, no recent games and no play "
+               "time, until the app starts again");
             return false;
         }
         if (cmd == "type")

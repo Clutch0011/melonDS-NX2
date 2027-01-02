@@ -696,6 +696,7 @@ const Entry kJapanese[] = {
     {"Fast room: the game runs as on a DS", "高速ルーム：ゲームをDSとして実行します"},
     {"This game's wireless does not work in a fast room: use a PC-compatible room", "このゲームのワイヤレスは高速ルームでは使えません。PC対応ルームを使ってください"},
     {"The game was closed: its wireless play in the fast room failed", "高速ルームのワイヤレス通信に問題が起きたため、ゲームを終了しました"},
+    {"The USB test link is on (debug.usb_link in config.ini)", "USBテストリンクがオンです（config.iniのdebug.usb_link）"},
     {"Looking for games…", "ゲームを探しています…"},
     {"%d of %d players", "%d/%d人"},
     {"playing", "プレイ中"},

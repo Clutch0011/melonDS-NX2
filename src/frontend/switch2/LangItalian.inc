@@ -696,6 +696,7 @@ const Entry kItalian[] = {
     {"Fast room: the game runs as on a DS", "Stanza veloce: il gioco gira come su un DS"},
     {"This game's wireless does not work in a fast room: use a PC-compatible room", "Il wireless di questo gioco non funziona in una stanza veloce: usa una stanza per PC"},
     {"The game was closed: its wireless play in the fast room failed", "Il gioco è stato chiuso: il suo gioco wireless nella stanza veloce non è riuscito"},
+    {"The USB test link is on (debug.usb_link in config.ini)", "Il collegamento di prova USB è attivo (debug.usb_link in config.ini)"},
     {"Looking for games…", "Ricerca di partite…"},
     {"%d of %d players", "%d su %d giocatori"},
     {"playing", "in gioco"},
