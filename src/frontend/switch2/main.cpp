@@ -563,6 +563,7 @@ int main(int argc, char* argv[])
     TouchPointer touchPointer;
     bool stickPointer = false; // Right stick pointer
     bool fastForward = false;     // this frame
+    bool fastWasRefused = false;  // the frame before: the game's wireless was on in a fast room
     int fastForwardFrames = 0;    // frames per shown frame; 0: as many as fit (Max)
     // What a stretch of fast-forward achieved, logged when it ends.
     u64 ffStartUS = 0, ffEmulated = 0, ffShown = 0;
@@ -1916,9 +1917,18 @@ int main(int argc, char* argv[])
             emu.SetSolarLevel(emu.SolarLevel() + (ctl.SunUp ? 1 : -1));
             showToast(TF("Sunlight %d / 10", emu.SolarLevel()));
         }
-        if (ctl.FastForward != fastForward)
+        // Not while the game's wireless is on in a fast room: the others play
+        // at their own speed, and the rounds are exchanged at the host's.
+        bool wantFast = ctl.FastForward;
+        const bool fastRefused = wantFast && Network::InFastSession() && emu.WirelessOn();
+        if (fastRefused)
         {
-            fastForward = ctl.FastForward;
+            wantFast = false;
+            controls.StopFastForward();
+        }
+        if (wantFast != fastForward)
+        {
+            fastForward = wantFast;
             if (fastForward)
             {
                 startFastForward();
@@ -1928,11 +1938,14 @@ int main(int argc, char* argv[])
             {
                 endFastForward();
                 audio.ResetRate();
-                showToast(T("Normal speed"));
+                showToast(T(fastRefused ? "Not during wireless play" : "Normal speed"));
             }
         }
         else if (fastForward)
             measureFastForward(); // where it started in the loop: whole turns only
+        else if (fastRefused && !fastWasRefused)
+            showToast(T("Not during wireless play")); // once for each press
+        fastWasRefused = fastRefused;
 
         const DisplaySettings& shown = video.GetDisplay();
         const int buttonRotation = rotateButtons ? (shown.Turn + (int)shown.Rotation) % 4 : 0;
