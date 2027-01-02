@@ -690,7 +690,7 @@ const Entry kJapanese[] = {
     {"Fast room", "高速ルーム"},
     {"PC-compatible room", "PC対応ルーム"},
     {"For Switches with this app. The game does not wait for every reply, so it keeps its speed. Games run as on a DS, and DS Download Play does not work. If a game finds nobody here, use a PC-compatible room.", "このアプリを使うSwitch同士の部屋です。ゲームが応答を一つずつ待たないので、速度が保たれます。ゲームはDSとして動き、DSダウンロードプレイは使えません。相手が見つからないゲームは、PC対応ルームで遊んでください。"},
-    {"melonDS 1.1 on a PC can join this one too. The game waits for the reply to every wireless packet, which can slow it down, the more so on a slow network.", "PCのmelonDS 1.1も参加できる部屋です。ゲームが無線パケットごとに応答を待つため、遅くなることがあり、ネットワークが遅いほど影響が大きくなります。"},
+    {"melonDS 1.1 on a PC can join this one too. The game waits for the reply to every wireless packet, which can slow it down, the more so on a slow network. Start the games once everyone is in the room.", "PCのmelonDS 1.1も参加できる部屋です。ゲームが無線パケットごとに応答を待つため、遅くなることがあり、ネットワークが遅いほど影響が大きくなります。全員が部屋に入ってからゲームを始めてください。"},
     {"Now start the same game on every console and use its wireless menu (local trades, battles or races). Games run as on a DS here, and DS Download Play does not work.", "すべての本体で同じゲームを起動し、ゲームのワイヤレスメニューを使ってください（ローカルでの交換・対戦・レースなど）。この部屋ではゲームがDSとして動き、DSダウンロードプレイは使えません。"},
     {"Not during wireless play", "ワイヤレス通信中はできません"},
     {"Fast room: the game runs as on a DS", "高速ルーム：ゲームをDSとして実行します"},

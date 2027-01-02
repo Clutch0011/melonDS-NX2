@@ -396,7 +396,7 @@ void WirelessUi::Hints(const std::function<void(const char*, const char*, u64)>&
         add("B", "Back", HidNpadButton_B);
         break;
     case Mode::Host:
-        add("A", "Start", HidNpadButton_A);
+        add("A", "Host a game", HidNpadButton_A);
         add("B", "Back", HidNpadButton_B);
         break;
     case Mode::Browse:
@@ -519,7 +519,8 @@ void WirelessUi::Render(UiRender& ui, const Area& list, float titleY, bool focus
                                 "speed. Games run as on a DS, and DS Download Play does not work. If a game finds "
                                 "nobody here, use a PC-compatible room.")
                             : T("melonDS 1.1 on a PC can join this one too. The game waits for the reply to every "
-                                "wireless packet, which can slow it down, the more so on a slow network.");
+                                "wireless packet, which can slow it down, the more so on a slow network. Start the games once "
+                                "everyone is in the room.");
         }
         break;
     }

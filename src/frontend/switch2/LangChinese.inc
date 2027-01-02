@@ -690,7 +690,7 @@ const Entry kChinese[] = {
     {"Fast room", "快速房间"},
     {"PC-compatible room", "PC兼容房间"},
     {"For Switches with this app. The game does not wait for every reply, so it keeps its speed. Games run as on a DS, and DS Download Play does not work. If a game finds nobody here, use a PC-compatible room.", "供使用本应用的Switch之间联机。游戏不会逐个等待回应，因此能保持速度。游戏以DS运行，不能使用DS下载游戏。如果游戏在这里找不到对方，请使用PC兼容房间。"},
-    {"melonDS 1.1 on a PC can join this one too. The game waits for the reply to every wireless packet, which can slow it down, the more so on a slow network.", "PC上的melonDS 1.1也可以加入此房间。游戏每个无线数据包都要等待回应，因此可能变慢，网络越慢越明显。"},
+    {"melonDS 1.1 on a PC can join this one too. The game waits for the reply to every wireless packet, which can slow it down, the more so on a slow network. Start the games once everyone is in the room.", "PC上的melonDS 1.1也可以加入此房间。游戏每个无线数据包都要等待回应，因此可能变慢，网络越慢越明显。请等所有人都进入房间后再开始游戏。"},
     {"Now start the same game on every console and use its wireless menu (local trades, battles or races). Games run as on a DS here, and DS Download Play does not work.", "现在在所有主机上启动同一款游戏，并使用游戏中的无线菜单（本地交换、对战或竞速）。在此房间中游戏以DS运行，不能使用DS下载游戏。"},
     {"Not during wireless play", "无线联机期间无法进行"},
     {"Fast room: the game runs as on a DS", "快速房间：游戏以DS运行"},
