@@ -130,7 +130,7 @@ void LogInit(bool toStdout)
     if (!toStdout)
     {
         KeptPrevious = KeepPreviousFile(kLogName, kPreviousLogName);
-        Out = fopen(DataPath(kLogName).c_str(), "w");
+        Out = fopen(DataPath(kLogName).c_str(), "w+"); // read too: LogReadBack
         OwnsOut = Out != nullptr;
     }
     if (!Out)
@@ -174,6 +174,39 @@ void LogShutdown()
     }
     Out = nullptr;
     OwnsOut = false;
+}
+
+bool LogReadBack(std::string& text)
+{
+    text.clear();
+    if (!Started)
+        return false;
+
+    // WriteLock keeps the writer away from the file while its position is
+    // moved; LogPrint goes on into memory meanwhile.
+    mutexLock(&WriteLock);
+    mutexLock(&Lock);
+    std::string chunk;
+    chunk.swap(Pending);
+    const size_t dropped = DroppedBytes;
+    DroppedBytes = 0;
+    mutexUnlock(&Lock);
+    WriteOut(chunk, dropped);
+
+    bool ok = false;
+    if (OwnsOut && fseek(Out, 0, SEEK_END) == 0)
+    {
+        const long size = ftell(Out);
+        if (size >= 0 && fseek(Out, 0, SEEK_SET) == 0)
+        {
+            text.resize((size_t)size);
+            ok = fread(text.data(), 1, text.size(), Out) == text.size();
+        }
+        clearerr(Out);
+        fseek(Out, 0, SEEK_END);
+    }
+    mutexUnlock(&WriteLock);
+    return ok;
 }
 
 void LogPrintV(const char* fmt, va_list args)

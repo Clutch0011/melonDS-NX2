@@ -77,6 +77,8 @@
 #include "UnlockCard.h"
 #include "UpdateNotice.h"
 #include "Updater.h"
+#include "UsbLink.h"
+#include "UsbPlay.h"
 #include "Util.h"
 #include "Video.h"
 #include "WirelessPace.h"
@@ -779,7 +781,9 @@ int main(int argc, char* argv[])
         rumbleAmplitude = kRumbleAmplitude[std::clamp(get(SettingId::Rumble), 0, 2)];
         controls.SetGuitarGrip(emu.GuitarGripInserted());
         UiSound::SetLevel(get(SettingId::MenuSounds));
-        achievements.SetEnabled(get(SettingId::Achievements) != 0);
+        // Not while the USB link plays (nosave): what made-up input unlocks
+        // would go to the player's account.
+        achievements.SetEnabled(!emu.SavesOff() && get(SettingId::Achievements) != 0);
         showProgress = get(SettingId::AchievementProgress) != 0;
         // One game's settings may be open: the level there is not v's.
         const bool ofGame = inSettings && !settings.Game().empty();
@@ -1024,7 +1028,7 @@ int main(int argc, char* argv[])
         // While everything is still there; written when the save is on the
         // card, which counts more.
         const std::string rom = emu.ROMPath();
-        const bool keeps = closed && !rom.empty() && config.Get(SettingId::Resume, currentGame) != kResumeOff;
+        const bool keeps = closed && !emu.SavesOff() && !rom.empty() && config.Get(SettingId::Resume, currentGame) != kResumeOff;
         std::unique_ptr<melonDS::Savestate> state;
         const bool inWireless = emu.WirelessOn();
         place = Resume::Place();
@@ -1067,7 +1071,7 @@ int main(int argc, char* argv[])
             LogPrint("resume: only %llu frames since the start; the earlier place stays\n", (unsigned long long)gameFrames);
         else if (state)
             Resume::Keep(rom, *state, place, placeError);
-        else if (!rom.empty())
+        else if (!rom.empty() && !emu.SavesOff())
             Resume::Forget(rom);
         if (keeps && !state)
             placeError = T(inWireless ? "Not during wireless play" : "The state could not be made");
@@ -1319,12 +1323,346 @@ int main(int argc, char* argv[])
         break;
     }
     int menuFramesShown = 0; // of the game list, up to kMenuWorksFrames
+    // The USB test link, by hand in config.ini: a PC drives the app over
+    // the cable (UsbLink.h, tools/switch2-link.sh).
+    UsbLink link;
+    if (config.Extra("debug.usb_link") == "1")
+    {
+        std::string self = argc > 0 && argv[0] ? argv[0] : "";
+        if (!self.empty() && self[0] == '/')
+            self = "sdmc:" + self;
+        if (self.compare(0, 6, "sdmc:/"))
+            self = DataPath("melonDS-NX2.nro");
+        link.Start(self);
+    }
+    bool quitFromLink = false;
+    // The link's command that waits for the next frame's picture.
+    LinkRequest linkCapture;
+    bool linkCaptureWaiting = false;
+    // "record": each frame's part of the two screens, kept until all are there.
+    LinkRequest linkRecord;
+    int linkRecordLeft = 0, linkRecordFrames = 0;
+    int linkRecordRect[4] = {}; // x, y, width, height in DS pixels, the bottom screen from y 192
+    std::vector<u8> linkRecordData;
+    // "autoplay": made-up play through the normal frame loop (UsbPlay.h).
+    LinkRequest autoplayRequest;
+    MadeUpPlay autoplay(1);
+    int autoplayLeft = 0, autoplayFrames = 0, autoplaySlow = 0;
+    u64 autoplayStart = 0, autoplayLast = 0, autoplayWorst = 0;
+    // A path from the link: "sdmc:/..." as it is, "/..." on the SD card,
+    // the others in the library's folder.
+    auto linkRomPath = [&](const std::string& p)
+    {
+        if (!p.compare(0, 6, "sdmc:/"))
+            return p;
+        if (!p.empty() && p[0] == '/')
+            return "sdmc:" + p;
+        return library->CurrentDir() + "/" + p;
+    };
+    // The link's commands for the main loop, one per turn. True when the
+    // game started or stopped: the turn then ends, as after the library's
+    // Launch.
+    auto serveLink = [&]() -> bool
+    {
+        if (linkCaptureWaiting)
+        {
+            std::vector<u8> pixels;
+            int w = 0, h = 0;
+            if (video.TakeCapture(pixels, w, h))
+            {
+                linkCaptureWaiting = false;
+                if (pixels.empty())
+                    link.Reply(linkCapture, "error the display could not be read (GL error, see melonDS.log)");
+                else
+                    link.Reply(linkCapture, "ok display " + std::to_string(w) + " " + std::to_string(h) + " rgba",
+                               std::move(pixels));
+            }
+            return false;
+        }
+        if (autoplayLeft > 0)
+        {
+            if (!inGame || inMenu)
+            {
+                autoplayLeft = 0;
+                link.Reply(autoplayRequest, "error the play stopped (the game closed or the menu opened)");
+            }
+            return false;
+        }
+        if (linkRecordLeft > 0)
+        {
+            std::vector<u8> pixels;
+            int w = 0, h = 0;
+            if (!inGame || !video.ReadScreens(*emu.GetNDS(), pixels, w, h))
+            {
+                linkRecordLeft = 0;
+                linkRecordData = {};
+                link.Reply(linkRecord, "error the recording stopped (the game closed or the screens could not be read)");
+                return false;
+            }
+            const int scale = w / 256;
+            const int x0 = linkRecordRect[0] * scale, y0 = linkRecordRect[1] * scale;
+            const int rw = linkRecordRect[2] * scale, rh = linkRecordRect[3] * scale;
+            const size_t frameSize = (size_t)rw * rh * 3;
+            if (linkRecordLeft == linkRecordFrames)
+            {
+                if (frameSize * linkRecordFrames > (1u << 30))
+                {
+                    linkRecordLeft = 0;
+                    link.Reply(linkRecord, "error more than 1 GiB: fewer frames or a smaller part");
+                    return false;
+                }
+                linkRecordData.reserve(frameSize * linkRecordFrames);
+            }
+            const size_t at = linkRecordData.size();
+            linkRecordData.resize(at + frameSize);
+            u8* dst = linkRecordData.data() + at;
+            for (int y = 0; y < rh; y++)
+            {
+                const u8* src = pixels.data() + ((size_t)(y0 + y) * w + x0) * 4;
+                for (int x = 0; x < rw; x++, src += 4, dst += 3)
+                    memcpy(dst, src, 3);
+            }
+            if (--linkRecordLeft == 0)
+            {
+                link.Reply(linkRecord, "ok record " + std::to_string(rw) + " " + std::to_string(rh) + " " +
+                                           std::to_string(linkRecordFrames) + " rgb", std::move(linkRecordData));
+                linkRecordData = {};
+            }
+            return false;
+        }
+        LinkRequest req;
+        if (!link.TakeRequest(req))
+            return false;
+        const std::string& cmd = req.Arg(0);
+        auto ok = [&](const std::string& text = "") { link.Reply(req, text.empty() ? "ok" : "ok " + text); };
+        auto fail = [&](const std::string& text) { link.Reply(req, "error " + text); };
+        auto slotPath = [&](const std::string& arg, std::string& path)
+        {
+            if (arg.empty())
+                return false;
+            const int slot = atoi(arg.c_str());
+            if (arg.find_first_not_of("0123456789") == std::string::npos && slot >= 1 && slot <= SaveStates::kSlots)
+                path = emu.ROMPath().empty() ? "" : SaveStates::StatePath(emu.ROMPath(), slot);
+            else
+                path = linkRomPath(arg);
+            return !path.empty();
+        };
+
+        if (cmd == "status")
+        {
+            std::string screen;
+            if (!inGame)
+                screen = notice.IsOpen() ? "notice" : inGbaPicker ? "gba-list" : inSettings ? "settings" : "library";
+            else
+                screen = !inMenu ? "game" : inGbaPicker ? "gba-list" : inSettings ? "game-settings" : "menu";
+            std::string out = "screen=" + screen + "\n";
+            out += "rom=" + (inGame ? (emu.ROMPath().empty() ? std::string("firmware") : emu.ROMPath()) : std::string()) + "\n";
+            out += "game_key=" + currentGame + "\n";
+            out += "frames=" + std::to_string(link.EmulatedFrameCount()) + "\n";
+            out += "renderer=" + (inGame ? emu.RendererLabel() : std::string()) + "\n";
+            out += "fast_forward=" + std::to_string(fastForward ? 1 : 0) + "\n";
+            out += "library_dir=" + library->CurrentDir() + "\n";
+            out += "display=" + std::to_string(video.Width()) + "x" + std::to_string(video.Height()) + " turn " +
+                   std::to_string(video.GetDisplay().Turn) + "\n";
+            link.Reply(req, "ok", std::vector<u8>(out.begin(), out.end()));
+            return false;
+        }
+        if (cmd == "load" || cmd == "firmware")
+        {
+            std::string path;
+            if (cmd == "load")
+            {
+                if (req.Arg(1).empty())
+                {
+                    fail("usage: load ROM (sdmc:/..., /..., or in the library's folder)");
+                    return false;
+                }
+                path = linkRomPath(req.Arg(1));
+                std::string zip, inner;
+                if (!FileExists(Archive::Split(path, zip, inner) ? zip : path))
+                {
+                    fail("no file " + path);
+                    return false;
+                }
+            }
+            if (notice.IsOpen())
+                notice.Close();
+            stopGame(true);
+            inSettings = false;
+            inGbaPicker = false;
+            if (cmd == "load")
+                startGame(path, false);
+            else
+                startFirmware();
+            if (!inGame)
+                fail("it did not start (see melonDS.log)");
+            else
+            {
+                link.ResetEmulatedFrames();
+                ok(emu.RendererLabel());
+            }
+            return true;
+        }
+        if (cmd == "quit" || cmd == "restart")
+        {
+            std::string args;
+            if (cmd == "restart" && !req.Arg(1).empty())
+                args = "\"" + linkRomPath(req.Arg(1)) + "\"";
+            link.RequestExit(cmd == "restart", args);
+            ok(cmd == "quit" ? "quitting" : "restarting");
+            return false;
+        }
+        if (cmd == "nosave")
+        {
+            // Until the app starts again.
+            if (inGame)
+            {
+                fail("close the game first");
+                return false;
+            }
+            emu.SetSavesOff();
+            applySettings(); // turns the achievements off
+            Network::BlockInternet();
+            ok("no save, firmware or clock changes are kept, no internet and no achievements, until the app starts again");
+            return false;
+        }
+        if (cmd == "type")
+        {
+            TypeForNextAsk(req.Arg(1));
+            ok("the next question for a text gets this");
+            return false;
+        }
+        if (cmd == "display")
+        {
+            linkCapture = req;
+            linkCaptureWaiting = true;
+            video.RequestCapture();
+            return false;
+        }
+        if (!inGame)
+        {
+            fail("no game running (load ROM first)");
+            return false;
+        }
+        if (cmd == "close")
+        {
+            stopGame(true);
+            ok();
+            return true;
+        }
+        if (cmd == "reset")
+        {
+            emu.Reset();
+            link.ResetEmulatedFrames();
+            ok();
+        }
+        else if (cmd == "screen")
+        {
+            std::vector<u8> pixels;
+            int w = 0, h = 0;
+            if (video.ReadScreens(*emu.GetNDS(), pixels, w, h))
+                link.Reply(req, "ok screens " + std::to_string(w) + " " + std::to_string(h) + " rgba", std::move(pixels));
+            else
+                fail("the screens could not be read (see melonDS.log)");
+        }
+        else if (cmd == "record")
+        {
+            // Every frame from the next one on; the game runs slower meanwhile.
+            int n[5] = {0, 0, 0, 256, 384};
+            for (int i = 0; i < 5; i++)
+                if (!req.Arg(i + 1).empty())
+                    n[i] = atoi(req.Arg(i + 1).c_str());
+            if (inMenu)
+                fail("the menu is open (continue closes it)");
+            else if (n[0] <= 0 || n[1] < 0 || n[2] < 0 || n[3] <= 0 || n[4] <= 0 || n[1] + n[3] > 256 || n[2] + n[4] > 384)
+                fail("usage: record FRAMES [X Y W H], DS pixels of the two screens, 0-255 0-383");
+            else
+            {
+                linkRecord = req;
+                linkRecordFrames = linkRecordLeft = n[0];
+                std::copy(n + 1, n + 5, linkRecordRect);
+            }
+        }
+        else if (cmd == "autoplay" || cmd == "play")
+        {
+            const int seed = atoi(req.Arg(1).c_str()), frames = atoi(req.Arg(2).c_str());
+            std::string path;
+            if (!emu.SavesOff())
+                fail("nosave first: made-up play would change the saves");
+            else if (inMenu)
+                fail("the menu is open (continue closes it)");
+            else if (seed <= 0 || frames <= 0 || frames > 36000 || (cmd == "play" && !slotPath(req.Arg(3), path)))
+                fail("usage: autoplay SEED FRAMES, play SEED FRAMES STATE");
+            else if (cmd == "autoplay")
+            {
+                autoplayRequest = req;
+                autoplay = MadeUpPlay(seed);
+                autoplayLeft = autoplayFrames = frames;
+                autoplaySlow = 0;
+                autoplayWorst = 0;
+            }
+            else
+            {
+                std::string text, err;
+                if (emu.PlayState(path, seed, frames, text, err))
+                    link.Reply(req, "ok play", std::vector<u8>(text.begin(), text.end()));
+                else
+                    fail(err);
+                audio.ResetRate();
+            }
+        }
+        else if (cmd == "savestate" || cmd == "loadstate")
+        {
+            std::string path, err;
+            if (!slotPath(req.Arg(1), path))
+                fail("usage: " + cmd + " SLOT (1-" + std::to_string(SaveStates::kSlots) + ", the menu's) or PATH");
+            else if (cmd == "savestate")
+            {
+                std::vector<u8> picture(SaveStates::kThumbWidth * SaveStates::kThumbHeight * 4);
+                const bool havePicture = emu.TopScreenRGBA(picture.data()) || video.ReadTopScreen(*emu.GetNDS(), picture.data());
+                if (!emu.SaveStateFile(path, err))
+                    fail(err);
+                else
+                {
+                    SaveStates::WriteThumb(path, UTCNow(), havePicture ? picture.data() : nullptr);
+                    ok(path);
+                }
+            }
+            else if (!emu.LoadStateFile(path, err))
+                fail(err);
+            else
+            {
+                audio.ResetRate();
+                ok(path);
+            }
+        }
+        else if (cmd == "menu")
+        {
+            if (!inMenu)
+                openMenu();
+            ok();
+        }
+        else if (cmd == "continue")
+        {
+            if (inMenu)
+                closeMenu();
+            ok();
+        }
+        else
+            fail("unknown command " + cmd + " (the list: tools/switch2-link.sh)");
+        return false;
+    };
 
     LogPrint("startup: done, main loop\n");
     LogSetImmediate(false); // the writer thread from here on (see Log.h)
 
     while (appletMainLoop())
     {
+        if (link.ExitRequested())
+        {
+            quitFromLink = true;
+            break;
+        }
         // Local multiplayer's network events, in the menus too (upstream's
         // dummy interface when no session is on: nothing).
         melonDS::MPInterface::Get().Process();
@@ -1420,6 +1758,13 @@ int main(int argc, char* argv[])
         if (inGame && inMenu && !behindMenu)
             video.WaitPrevious(true); // the menu's frames keep the queue as short (PresentPaused)
         const u64 delayUS = running ? frameDelay.Wait(gpuWaitUS, video.HeldBeforeSwap(), delayApplies() && !fastForward && !fastRoom) : 0;
+        if (link.Running())
+        {
+            link.Frame();
+            int panelX = 0, panelY = 0;
+            const bool panel = link.PanelTouch(panelX, panelY);
+            input.SetInjected(link.PadButtons(), panel, panelX, panelY);
+        }
         input.Update();
         video.MarkInput();
         const u64 down = input.Down();
@@ -1458,6 +1803,9 @@ int main(int argc, char* argv[])
             View{video.GetDisplay().Turn, (int)UiRender::kWidth, (int)UiRender::kHeight}.FromSurface(x, y);
         };
         turnMenus();
+
+        if (link.Running() && serveLink())
+            continue;
 
         if (!inGame)
         {
@@ -1973,6 +2321,29 @@ int main(int argc, char* argv[])
         // by Game rotation. A controller is held the same way as ever.
         if (motion.Active())
             emu.SetMotion(motion.Reading((motion.OnConsole() ? shown.Turn : 0) + (int)shown.Rotation));
+        if (link.Running())
+            link.ApplyDS(keys, touching, touchX, touchY);
+        if (autoplayLeft > 0)
+        {
+            autoplay.Next(keys, touching, touchX, touchY);
+            const u64 now = TimeUS();
+            if (autoplayLeft == autoplayFrames)
+                autoplayStart = now;
+            else
+            {
+                autoplayWorst = std::max(autoplayWorst, now - autoplayLast);
+                autoplaySlow += now - autoplayLast > 25000;
+            }
+            autoplayLast = now;
+            if (--autoplayLeft == 0)
+            {
+                char text[160];
+                const double seconds = (now - autoplayStart) / 1000000.0;
+                snprintf(text, sizeof(text), "ok autoplay %d frames %.2f fps, over 25 ms %d, worst %.1f ms", autoplayFrames,
+                         seconds > 0 ? (autoplayFrames - 1) / seconds : 0.0, autoplaySlow, autoplayWorst / 1000.0);
+                link.Reply(autoplayRequest, text);
+            }
+        }
 
         // One frame, timed by stage (see FrameTiming in Perf.h). With
         // fast-forward, several (2, 3, 4, or for kFastForwardBudgetUS), and
@@ -1996,6 +2367,7 @@ int main(int argc, char* argv[])
             ffEmulated += framesRun;
             ffShown++;
         }
+        link.AddEmulatedFrames(framesRun);
         const u64 t1 = TimeUS();
         // The Rumble Pak's motor moved this frame: a frame of vibration.
         rumble.Set(emu.TakeRumble() ? rumbleAmplitude : 0.f);
@@ -2088,7 +2460,8 @@ int main(int argc, char* argv[])
     // eglDestroyContext after capture read-backs, 2026-12-07, see
     // GPU_OpenGL.cpp). The writes add about 60 ms.
     LogSetImmediate(true);
-    LogPrint("exit: %s\n", quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
+    LogPrint("exit: %s\n", quitFromLink ? "asked over the USB link"
+                            : quitFromMenu ? "from the menu" : "asked by the system (closed from the HOME menu)");
     ExitTrace trace;
     trace.Step("stop the game");
     stopGame(true);
@@ -2106,6 +2479,8 @@ int main(int argc, char* argv[])
     releases.Stop(); // the same
     trace.Step("update");
     updater.Stop();
+    trace.Step("usb link");
+    link.Stop(); // the next program may start its own USB device
     trace.Step("network");
     Network::Shutdown();
     trace.Step("save the settings");
@@ -2134,6 +2509,7 @@ int main(int argc, char* argv[])
     trace.Step("applet hook");
     appletUnhook(&appletHookCookie);
     trace.Done();
+    link.FinishExit(); // the next program, when the link asked to restart
     LogPrint("exiting\n");
     LogShutdown();
     CloseStdio();

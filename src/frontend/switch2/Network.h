@@ -66,6 +66,9 @@ melonDS::Net& DSNet();
 // its network: games tell it to players behind the same router, who then
 // connect to it directly.
 bool EnsureInternet();
+// For the USB test link: no internet until the app ends, so that made-up play
+// cannot reach a server. Before the game starts.
+void BlockInternet();
 void StopInternet();
 bool InternetOn();
 

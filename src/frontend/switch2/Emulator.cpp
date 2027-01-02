@@ -58,6 +58,7 @@
 #include "Log.h"
 #include "RomHash.h"
 #include "SafeFile.h"
+#include "UsbPlay.h"
 #include "SaveManager.h"
 #include "SaveStates.h"
 #include "Util.h"
@@ -1221,12 +1222,16 @@ Emulator::SaveNotice Emulator::TakeSaveNotice()
 
 void Emulator::OnSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength)
 {
+    if (NoSaves)
+        return;
     if (Save)
         Save->RequestFlush(data, length, writeOffset, writeLength);
 }
 
 void Emulator::OnFirmwareWrite(const Firmware& firmware, u32 writeOffset, u32 writeLength)
 {
+    if (NoSaves)
+        return;
     if (FirmwarePath.empty())
         return;
     if (!FirmwareSave)
@@ -1407,6 +1412,76 @@ bool Emulator::LoadStateFile(const std::string& path, std::string& err)
         err = T("This state does not fit this game or this version");
         return false;
     }
+    return true;
+}
+
+bool Emulator::PlayState(const std::string& path, int seed, int frames, std::string& text, std::string& err)
+{
+    if (!NDS || Stopped)
+    {
+        err = "no running game";
+        return false;
+    }
+    std::vector<u8> data;
+    if (FILE* f = fopen(path.c_str(), "rb"))
+    {
+        fseek(f, 0, SEEK_END);
+        const long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        data.resize(size > 0 ? size : 0);
+        if (data.empty() || fread(data.data(), data.size(), 1, f) != 1)
+            data.clear();
+        fclose(f);
+    }
+    if (data.empty())
+    {
+        err = "cannot read " + path;
+        return false;
+    }
+    Savestate state(data.data(), (u32)data.size(), false);
+    if (state.Error || !NDS->DoSavestate(&state) || state.Error)
+    {
+        err = "the state does not fit this game or this version";
+        return false;
+    }
+
+    const u64 start = TimeUS();
+    MadeUpPlay play(seed);
+    static s16 sound[2048 * 2];
+    char line[96];
+    int i = 0;
+    for (; i < frames && !Stopped; i++)
+    {
+        u32 keys = 0xFFF;
+        bool touching = false;
+        int x = 0, y = 0;
+        play.Next(keys, touching, x, y);
+        SetInput(keys, touching, x, y);
+        NDS->RunFrame();
+        while (NDS->SPU.ReadOutput(sound, 2048) > 0) {}
+        void* screens[2] = {};
+        if (!NDS->GPU.GetFramebuffers(&screens[0], &screens[1]))
+            continue;
+        for (int s = 0; s < 2; s++)
+        {
+            // FNV-1a over R, G, B of every pixel, as the harness (HASHONLY).
+            const u32* src = (const u32*)screens[s];
+            u64 h = 1469598103934665603ULL;
+            for (int p = 0; p < 256 * 192; p++)
+            {
+                const u32 c = src[p];
+                h = (h ^ ((c >> 16) & 0xFF)) * 1099511628211ULL;
+                h = (h ^ ((c >> 8) & 0xFF)) * 1099511628211ULL;
+                h = (h ^ (c & 0xFF)) * 1099511628211ULL;
+            }
+            snprintf(line, sizeof(line), "hash %d %s %016llx\n", i, s == 0 ? "top" : "bot", (unsigned long long)h);
+            text += line;
+        }
+    }
+    snprintf(line, sizeof(line), "played %d frames in %.1f s%s\n", i, (TimeUS() - start) / 1000000.0,
+             Stopped ? ", the console stopped" : "");
+    text += line;
+    Log(LogLevel::Info, "usb link: %s: %s", FileNameOf(path).c_str(), line);
     return true;
 }
 
@@ -1965,6 +2040,8 @@ bool Emulator::TakeRumble()
 
 void Emulator::OnGbaSaveWrite(const u8* data, u32 length, u32 writeOffset, u32 writeLength)
 {
+    if (NoSaves)
+        return;
     if (GbaSave)
         GbaSave->RequestFlush(data, length, writeOffset, writeLength);
 }
@@ -2152,6 +2229,8 @@ void Emulator::SyncRTC(bool force)
 
 void Emulator::OnRTCWrite(int year, int month, int day, int hour, int minute, int second)
 {
+    if (NoSaves)
+        return;
     s64 host = 0;
     if (!HostLocalSeconds(host))
         return;

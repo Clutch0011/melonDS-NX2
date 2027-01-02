@@ -73,6 +73,7 @@ set(SOURCES_SWITCH2
     Rumble.cpp
     SafeFile.cpp
     SaveManager.cpp
+    UsbLink.cpp
     TitleText.cpp
     Util.cpp
 
@@ -213,9 +214,11 @@ target_compile_definitions(melonDS-NX2 PRIVATE
     "MELONDS_NX2_VERSION=\"${MELONDS_NX2_VERSION}\""
     "MELONDS_NX2_UPSTREAM=\"${MELONDS_NX2_UPSTREAM}\"")
 
+# Another name tells a test build apart in the loader's list.
+set(SWITCH2_APP_NAME "melonDS NX2" CACHE STRING "The app's name in the loader")
 nx_generate_nacp(
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/melonDS-NX2.nacp"
-    NAME "melonDS NX2"
+    NAME "${SWITCH2_APP_NAME}"
     AUTHOR "Clutch0011"
     VERSION "${MELONDS_NX2_VERSION}"
 )

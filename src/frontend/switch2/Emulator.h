@@ -283,6 +283,15 @@ public:
     bool QuickLoad();
     bool HasQuickState() const { return QuickState != nullptr; }
 
+    // For the USB test link. SetSavesOff: the game's writes to its save, the
+    // GBA slot's save, the firmware and the clock are not kept, until the app
+    // ends. PlayState: loads a state and runs frames of made-up play (UsbPlay.h)
+    // at once, without the Switch's clock, picture or sound, as the PC harness
+    // does; text gets a hash of both screens for each frame (software renderer).
+    void SetSavesOff() { NoSaves = true; }
+    bool SavesOff() const { return NoSaves; }
+    bool PlayState(const std::string& path, int seed, int frames, std::string& text, std::string& err);
+
     // A state of the console in a file (the save state slots), in the Qt
     // frontend's format. Saving writes a temporary file first, so that the
     // old state survives a failed write. On failure they return false and
@@ -498,6 +507,7 @@ private:
     std::unique_ptr<OwnFirmwareData> FileOwn; // of a firmware file; null with the built-in one
 
     bool Stopped = false;
+    bool NoSaves = false; // SetSavesOff
     std::string RomPath;
     std::vector<std::string> Hashes;
     bool DirectBooted = false;

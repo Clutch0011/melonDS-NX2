@@ -616,8 +616,18 @@ melonDS::Net& DSNet()
     return net;
 }
 
+static bool InternetBlocked = false;
+
+void BlockInternet()
+{
+    InternetBlocked = true;
+    LogPrint("net: the internet stays off until the app starts again (USB test link)\n");
+}
+
 bool EnsureInternet()
 {
+    if (InternetBlocked)
+        return false;
     if (Internet)
         return true;
     if (InternetFailed)
